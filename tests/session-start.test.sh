@@ -706,22 +706,23 @@ J_CTX=$(printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' 2>/de
 check_contains "the context holds the drift" "drifted: $TARGET" "$J_CTX"
 check_contains "and the mod notice" "Mod loading from this session: $TMP/mods/sess-drift/m2" "$J_CTX"
 check_not_contains "and the drift is not in the shown message" "Resume drift" "$(printf '%s' "$OUT" | jq -r '.systemMessage' 2>/dev/null)"
-# The budget line is written by the EXIT trap. A slow rm in claim() runs after the disk
-# notice, so the later sections are skipped. Drift and a skip cannot meet (SECONDS only
-# grows, and resume-drift is the last section), so this run has the notice, a mod and the skip.
-SLOWSH="$TMP/slowsh"; mkdir -p "$SLOWSH"
-printf '#!/bin/sh\nsleep "$SLOW_RM"\nexec /bin/rm "$@"\n' > "$SLOWSH/rm"; chmod +x "$SLOWSH/rm"
+# The budget line is written by the EXIT trap. Not timed: a busy machine spent a 3 s budget
+# before the disk notice. In a copy, in_budget skips only the two sections after the notice,
+# so this run has the notice, a mod and the skip. The older budget test times the mechanism.
 T2="$TMP/tree2"; mkdir -p "$T2"; cp -R hooks "$T2/hooks"
-sed "s#^export PATH=\"#export PATH=\"$SLOWSH:#" hooks/lib.sh > "$T2/hooks/lib.sh"
+sed 's/^in_budget() {.*/in_budget() { case "$1" in guard-timing|resume-drift) SKIPPED="$SKIPPED $1"; return 1 ;; esac; return 0; }/' \
+  hooks/session-start.sh > "$T2/hooks/session-start.sh"
+check_eq "the copy's in_budget skips by name (a renamed line fails here, not silently)" "1 changed" \
+  "$(grep -c '^in_budget() { case' "$T2/hooks/session-start.sh") $(cmp -s hooks/session-start.sh "$T2/hooks/session-start.sh" && echo same || echo changed)"
 printf 'small\n' > "$CLAUDE_GUARD_TIMING_LOG"
 due; dstamp 145500000000 0 3600; printf 'transcripts_idle=7 5240000000 30\ntranscript_mb=150\n' >> "$DSTAMP"
 rm -f "$CLAUDE_STATE_DIR"/transcripts-warning*; : > "$CLAUDE_STATE_DIR/transcripts-warning.claim.old"
 OUT=$(jq -nc '{source:"resume", session_id:"sess-drift", hook_event_name:"SessionStart"}' \
-  | env CLAUDE_DISK_STAMP="$DSTAMP" CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_DEV_MODS_DIR="$TMP/mods" SLOW_RM=3 CLAUDE_SESSION_START_BUDGET=3 \
+  | env CLAUDE_DISK_STAMP="$DSTAMP" CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_DEV_MODS_DIR="$TMP/mods" \
     bash "$T2/hooks/session-start.sh" 2>/dev/null)
 check_eq "a start past its budget with a notice: parses whole" "yes" "$(is_json "$OUT")"
 J_CTX=$(printf '%s' "$OUT" | jq -r '.hookSpecificOutput.additionalContext' 2>/dev/null)
-check_contains "the trap's skipped line is in the context" "session-start: past its 3 s budget, skipped:" "$J_CTX"
+check_contains "the trap's skipped line is in the context" "budget, skipped: guard-timing resume-drift" "$J_CTX"
 check_contains "and the notice came first" "## Disk, as harness-update.sh measured" "$J_CTX"
 check_not_contains "and the skipped line is not shown as a notice" "past its" "$(printf '%s' "$OUT" | jq -r '.systemMessage' 2>/dev/null)"
 check_contains "the mod notice is in the context too" "Mod loading from this session" "$J_CTX"
