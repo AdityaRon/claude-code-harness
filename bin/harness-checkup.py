@@ -9,7 +9,8 @@ Runs, from beside this file (installed: ~/.claude; in the clone: bin/):
   permission-friction.py --json      time calls were held by a prompt that was then approved
   hook-latency.py --total --json     the slowest Bash guard's p95 (bash-guards' timing log)
   disk-space.py report --json        what the job folders hold
-and reads each memory index itself against its load limit. memory-verify.sh is left to its own
+  harness-update.sh --scheduled      whether the daily update is installed (local files, no network)
+and reads each memory index itself against its load limit, and the disk stamp's measured= epoch. memory-verify.sh is left to its own
 command: it took 214 of a 240 s checkup on a machine with many stores (work machine, 2026-11-23).
 
 Each cost is measured against a line: the one session-start already warns at where there is one,
@@ -40,6 +41,8 @@ LINES = {
     'memory': (100.0, '% of its load limit', "Claude Code's 200 lines or 25,000 bytes"),
 }
 TIMEOUT = 600
+STALE_STAMP_DAYS = 2   # session-start's notices say nothing past this age
+SCHEDULE_CMD = '~/.claude/harness-update.sh --schedule'
 
 
 def run(name, argv, env=None):
@@ -154,6 +157,37 @@ def memory(projects):
                 'its findings: bash ~/.claude/memory-verify.sh --offline')
 
 
+def findings(now, errors):
+    """Why session-start's disk notices could be silent: no daily update, or a stamp over two days old."""
+    out = []
+    try:
+        rc = subprocess.run(['bash', tool('harness-update.sh'), '--scheduled'], capture_output=True,
+                            timeout=30, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1')).returncode
+    except (OSError, subprocess.SubprocessError):
+        rc = 2
+    if rc == 1:
+        out.append(f'no daily update is scheduled, so the disk stamp is written only when harness-update.sh '
+                   f'is run by hand: {SCHEDULE_CMD} schedules it')
+    elif rc != 0:
+        errors.append('schedule: harness-update.sh --scheduled could not be read')
+    path = os.path.join(HOME, '.claude', 'state', 'disk-usage')
+    try:
+        with open(path) as f:
+            m = re.search(r'^measured=(\d+)$', f.read(), re.M)
+    except OSError:
+        m = None
+    if not m:
+        out.append('there is no disk stamp (~/.claude/state/disk-usage), so the disk, idle-transcript and '
+                   'guard notices are silent until a run of harness-update.sh writes one')
+        return out
+    age = (now.timestamp() - int(m[1])) / 86400
+    if age > STALE_STAMP_DAYS:
+        out.append(f'the disk stamp is {age:.1f} days old (measured= in ~/.claude/state/disk-usage), so the disk, '
+                   f'idle-transcript and guard notices are silent until a fresh stamp; '
+                   f'bash ~/.claude/harness-update.sh writes one')
+    return out
+
+
 def gather(days):
     now = dt.datetime.now(dt.timezone.utc)
     window = f"last {days:g} days, {(now - dt.timedelta(days=days)):%Y-%m-%d} to {now:%Y-%m-%d}"
@@ -201,8 +235,8 @@ def gather(days):
         else:
             errors.append('memory: no memory index to measure')
     costs.sort(key=lambda c: -c['x'])
-    return {'generated': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'days': days, 'costs': costs, 'errors': errors,
-            'steps': timings}
+    return {'generated': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'days': days, 'costs': costs,
+            'findings': findings(now, errors), 'errors': errors, 'steps': timings}
 
 
 def number(v, unit):
@@ -223,6 +257,8 @@ def text(r):
         out.append(f'Only {len(top)} of 5 costs could be measured.')
     if rest:
         out.append('Below these: ' + '; '.join(f"{c['name']} {c['x']:.2f}x" for c in rest) + '.')
+    for f in r['findings']:
+        out.append(f'Finding: {f}.')
     for e in r['errors']:
         out.append(f'Not measured: {e}.')
     return '\n'.join(out)
