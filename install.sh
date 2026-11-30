@@ -290,3 +290,8 @@ echo ""
 echo "Done. Open Claude Code and run /hooks to verify."
 echo "Audit log:   ~/.claude/logs/audit.log"
 echo "Transcripts: ~/.claude/transcripts/"
+# The disk stamp and its notification come from a run of harness-update.sh; only a
+# schedule makes that daily. Local check, never fails the install.
+if ! bash ~/.claude/harness-update.sh --scheduled >/dev/null 2>&1; then
+  echo "No daily update is scheduled: ~/.claude/harness-update.sh --schedule installs releases and keeps the disk stamp current."
+fi

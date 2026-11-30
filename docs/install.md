@@ -74,12 +74,12 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
   session-route.sh         ← which session owns this PR
   net-allowlist.sh  sandbox.sh  sandbox-trial.sh
   spend-report.py          ← what sessions, subagents and loop ticks cost; comms-hub's tick runs it daily
-  disk-space.py            ← what job folders and Bazel output bases hold; harness-update.sh runs its
-                             stamp once a day, and again after each install, into state/disk-usage (sizes, idle transcripts of 150 MB
+  disk-space.py            ← what job folders and Bazel output bases hold; a run of harness-update.sh
+                             writes its stamp (daily only once `harness-update.sh --schedule` is set up), and again after each install, into state/disk-usage (sizes, idle transcripts of 150 MB
                              or more, the guards' p90), which session-start reads; report also
                              sizes ~/.claude/projects and pre-compact.sh's copies;
                              prune, clone and bazel --sweep delete by digest, behind ask rules
-                             after a stamp it wrote, harness-update.sh posts one desktop notification per
+                             after a stamp it wrote, so only on a run of it, harness-update.sh posts one desktop notification per
                              condition that was not true at the previous stamp (jobs or Bazel past their limit, idle
                              transcripts), edge-triggered through state/disk-notified; background-only machines see no
                              session-start notice

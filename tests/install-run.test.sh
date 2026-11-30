@@ -18,6 +18,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"
 unset XDG_CONFIG_HOME XDG_DATA_HOME
+export HARNESS_SCHEDULER=launchd   # harness-update.sh --scheduled then reads a file under this HOME, not a crontab
 mkdir -p "$HOME/.claude/rules"
 
 # A machine-local rule, and a stray file the installer has never heard of.
@@ -271,6 +272,16 @@ KEPT=$(jq -r '[(.hooks // {})[] | .[]? | (.hooks // [])[]? | .command] | index("
   || fail "the iTerm2-style hook is still registered" "$(jq -c .hooks "$HOME/.claude/settings.json" 2>/dev/null)"
 [ "$(jq -r '.env.MINE' "$HOME/.claude/settings.json" 2>/dev/null)" = "1" ] \
   && pass "unrelated settings keys survive" || fail "unrelated settings keys survive" "env.MINE lost"
+
+echo ""
+echo "=== the closing output names --schedule when no daily update is installed ==="
+LINE='~/.claude/harness-update.sh --schedule installs releases and keeps the disk stamp current'
+grep -qF "$LINE" <<<"$OUT2" && pass "no schedule: the install names the command and what it does" || fail "schedule line" "$(tail -4 <<<"$OUT2")"
+PL="$HOME/Library/LaunchAgents/com.claude-code-harness.update.plist"
+mkdir -p "${PL%/*}"; : > "$PL"
+OUT4=$(cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); RC4=$?
+! grep -qF "$LINE" <<<"$OUT4" && [ "$RC4" -eq 0 ] \
+  && pass "a schedule installed: the line is absent, and the install exits 0" || fail "schedule line absent" "rc=$RC4 $(tail -4 <<<"$OUT4")"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

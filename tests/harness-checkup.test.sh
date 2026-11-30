@@ -43,6 +43,14 @@ M="$H/.claude/projects/-work-proj/memory"; mkdir -p "$M"
 { echo "- [Fix](fix.md) — the fix"; for i in $(seq 2 150); do echo "- line $i"; done; } > "$M/MEMORY.md"
 printf -- '---\nname: fix\ndescription: d\nmetadata:\n  type: project\n---\nverify:\n  - gh acme/api#1 merged\n\nLanded.\n' > "$M/fix.md"
 
+# A schedule (a launchd agent file, as HARNESS_SCHEDULER=launchd reads it) and a stamp measured now:
+# the baseline, in which neither finding is reported.
+export HARNESS_SCHEDULER=launchd
+PLIST="$H/Library/LaunchAgents/com.claude-code-harness.update.plist"
+mkdir -p "${PLIST%/*}" "$H/.claude/state"; : > "$PLIST"
+stamp() { printf 'jobs_bytes=1\nmeasured=%s\n' "$1" > "$H/.claude/state/disk-usage"; }
+stamp "$(date +%s)"
+
 # Every network client on PATH logs and fails; git logs its subcommand and runs.
 STUB="$TMP/stub"; LOG="$TMP/net.log"; mkdir -p "$STUB"; : > "$LOG"
 for c in gh curl wget claude ssh nc; do
@@ -131,6 +139,25 @@ PY
 OUT=$(HOME="$H" PATH="$STUB:$PATH" CLAUDE_GUARD_TIMING_LOG="" MEMORY_INDEX_MAX_LINES=abc python3 "$H/.claude/harness-checkup.py" 2>&1); RC=$?
 has 'Not measured: memory: the indexes could not be measured (ValueError).' "a bad memory limit is named as not measured"
 [[ $RC -eq 0 && "$OUT" != *Traceback* ]] && pass "and the checkup still exits 0" || fail "bad memory limit" "$OUT"
+
+echo ""
+echo "=== the schedule and the disk stamp ==="
+cp "$REPO/bin/harness-update.sh" "$H/.claude/"
+check "$H/.claude/harness-checkup.py"
+[[ "$OUT" != *'Finding:'* && "$OUT" != *'Not measured: schedule'* ]] \
+  && pass "a schedule and a fresh stamp: neither is reported" || fail "baseline findings" "$OUT"
+rm "$PLIST"
+check "$H/.claude/harness-checkup.py"
+has 'Finding: no daily update is scheduled' "no schedule is reported"
+has '~/.claude/harness-update.sh --schedule schedules it' "and names the command"
+python3 -c 'import json,sys; assert len(json.loads(sys.argv[1])["findings"]) == 1' "$JSON" 2>/dev/null \
+  && pass "--json carries it as one finding" || fail "--json findings" "$JSON"
+: > "$PLIST"; stamp $(( $(date +%s) - 3 * 86400 ))
+check "$H/.claude/harness-checkup.py"
+has 'Finding: the disk stamp is 3.0 days old' "a stamp 3 days old is reported with its age"
+has 'notices are silent until a fresh stamp' "and says the notices are silent"
+stamp $(( $(date +%s) - 86400 )); check "$H/.claude/harness-checkup.py"
+[[ "$OUT" != *'Finding:'* ]] && pass "a stamp 1 day old is not reported" || fail "a 1-day stamp" "$OUT"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

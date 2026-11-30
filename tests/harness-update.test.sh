@@ -241,7 +241,9 @@ if command -v plutil >/dev/null; then plutil -lint -s "$PLIST" >/dev/null && pas
 [[ "$OUT" == *"at 01:17, 07:17, 13:17 and 19:17 local, with the CLI upgrade via launchd"* ]] \
   && pass "names the four times and the CLI upgrade" || fail "schedule message" "$OUT"
 grep -q "^bootstrap gui/" "$TMP/launchctl.log" && pass "launchctl bootstrap called" || fail "bootstrap" "$(cat "$TMP/launchctl.log")"
+HARNESS_SCHEDULER=launchd bash "$UPD" --scheduled && pass "--scheduled: exit 0 with the agent file there" || fail "--scheduled with a plist" ""
 OUT=$(HARNESS_SCHEDULER=launchd bash "$UPD" --unschedule 2>&1)
+HARNESS_SCHEDULER=launchd bash "$UPD" --scheduled; [ "$?" = 1 ] && pass "--scheduled: exit 1 once it is removed" || fail "--scheduled without a plist" ""
 [ ! -f "$PLIST" ] && grep -q "^bootout gui/" "$TMP/launchctl.log" && pass "--unschedule removes the agent" || fail "unschedule" ""
 [[ "$OUT" == *"the CLI upgrade stays on for runs by hand"* ]] && pass "and says the CLI choice stays" || fail "unschedule message" "$OUT"
 
@@ -269,7 +271,9 @@ HARNESS_SCHEDULER=cron bash "$UPD" --schedule >/dev/null 2>&1
 grep -q '^0 0 \* \* \* /bin/true$' "$TMP/crontab.txt" && pass "the existing line survives" || fail "existing line" "$(cat "$TMP/crontab.txt")"
 grep -q "^17 1,7,13,19 \* \* \* /bin/bash $HOME/.claude/harness-update.sh >> " "$TMP/crontab.txt" \
   && pass "at 17 past 1, 7, 13 and 19, no arguments" || fail "cron entry" "$(cat "$TMP/crontab.txt")"
+HARNESS_SCHEDULER=cron bash "$UPD" --scheduled && pass "--scheduled: exit 0 with the tagged crontab line" || fail "--scheduled cron" "$(cat "$TMP/crontab.txt")"
 HARNESS_SCHEDULER=cron bash "$UPD" --unschedule >/dev/null 2>&1
+HARNESS_SCHEDULER=cron bash "$UPD" --scheduled; [ "$?" = 1 ] && pass "--scheduled: exit 1 without the line" || fail "--scheduled cron removed" ""
 [ "$(grep -c 'com.claude-code-harness.update' "$TMP/crontab.txt")" = 0 ] && grep -q '/bin/true' "$TMP/crontab.txt" \
   && pass "--unschedule removes only its line" || fail "cron unschedule" "$(cat "$TMP/crontab.txt")"
 

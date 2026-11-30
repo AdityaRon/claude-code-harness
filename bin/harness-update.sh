@@ -4,6 +4,7 @@
 #   harness-update.sh [--repo DIR] [--check] [--full] [--with-cli | --no-cli]
 #   harness-update.sh --schedule | --unschedule   01:17, 07:17, 13:17, 19:17 local
 #   harness-update.sh --newer A B                 exit 0 when tag A is newer
+#   harness-update.sh --scheduled                 exit 0 when a schedule is installed
 # --with-cli first upgrades a Homebrew-cask Claude Code, on later runs too, until
 # --no-cli. Uses --repo DIR, else $HARNESS_UPDATE_CLONE or ~/.claude/harness-src.
 # --full gates the install on every doctor suite, not the smoke set.
@@ -27,7 +28,7 @@ DEFAULT_URL=${HARNESS_UPDATE_URL:-https://github.com/AdityaRon/claude-code-harne
 # Local time, minute 17: a tag is installed within six hours.
 HOURS="1 7 13 19"
 
-usage() { sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2; }
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 # doctor's SUMMARY line and the suites it names, on one line, then where its log is.
 doctor_says() {
@@ -339,6 +340,15 @@ EOF
   esac
 }
 
+# Is this scheduler's entry there? Local files and the crontab only, no network.
+scheduled() {
+  case "$(scheduler)" in
+    launchd) [[ -f "$HOME/Library/LaunchAgents/$LABEL.plist" ]] ;;
+    systemd) [[ -f "$HOME/.config/systemd/user/$LABEL.timer" ]] ;;
+    cron) crontab -l 2>/dev/null | grep -qF "# $LABEL" ;;
+  esac
+}
+
 unschedule() {
   case "$(scheduler)" in
     launchd)
@@ -363,6 +373,7 @@ while [[ $# -gt 0 ]]; do
     --no-cli) CLI=0; shift ;;
     --schedule) MODE=schedule; shift ;;
     --unschedule) MODE=unschedule; shift ;;
+    --scheduled) scheduled; exit $? ;;
     --newer) newer "${2:-}" "${3:-}"; exit $? ;;
     -h|--help) usage ;;
     *) echo "unknown option: $1" >&2; usage ;;
