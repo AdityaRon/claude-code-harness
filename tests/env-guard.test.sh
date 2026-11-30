@@ -25,9 +25,9 @@ check() {
   fi
   # A hook that crashes prints nothing, which would otherwise read as allow.
   [[ $rc -ne 0 ]] && got="exit $rc"
-  # A bare `env` is in shadow mode (hooks/lib/shadow.sh); every other deny is live.
-  [[ "$result" != *'"shadow":'* && "$result" =~ \"Blocked:\ \`env(\ -[^\`]*)?\`\ prints ]] && got="live bare env"
-  [[ "$result" == *'"shadow":'* && "$result" != *'"shadow":"bare-env"'* ]] && got="shadowed $got"
+  # Every env-guard deny is live, a bare `env` included since #237 step 9, so a
+  # decision shadow mode (hooks/lib/shadow.sh) would only log fails its check.
+  [[ "$result" == *'"shadow":'* ]] && got="shadowed $got"
   if [[ "$got" = "$expect" ]]; then
     echo "  OK ($expect): $label"
     PASS=$((PASS+1))

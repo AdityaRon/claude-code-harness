@@ -27,7 +27,6 @@ covers one rule.
 | `interpreter-guard` | Auto mode drops interpreter allow wildcards such as `Bash(python3:*)`, so the classifier sees inline code. |
 | `network-guard:` each ask but one | No allow rule covers curl, wget, scp, rsync or sftp, so the classifier sees each call. |
 | `rm-guard:rf-outside-scratch` | `rm` has no allow rule, so the classifier sees it. |
-| `env-guard:bare-env` | `env` has no allow rule, so the classifier sees it. |
 | `peer-redirect:redirect-uds` | Not a guard: it removes a prompt, so shadowing it leaves Claude Code's own `isolatePeerMachines` prompt. Auto mode's classifier refused 4 of 5 resends to a `uds:` path named only in a hook's deny (headless haiku, CLI 2.1.330, 2026-11-22; [permissions.md](permissions.md)). |
 
 These stay live:
@@ -38,7 +37,10 @@ These stay live:
   rule, so nothing else would read it, and a widened allowlist would also hide
   later asks from the shadow log;
 - rm-guard's denies on catastrophic targets (`/`, `~`, `.`, a top-level folder);
-- every other env-guard deny (`printenv`, `export -p`, reading `.env`, `nc`, …);
+- every env-guard deny (`printenv`, `export -p`, reading `.env`, `nc`, …). A bare
+  `env` was shadowed until #237 step 9 restored it: in auto mode the classifier
+  ran an `env | grep | sed` that printed a session token, 1 of 10 would-be denies
+  on one Mac from 2026-11-15 to 11-30 (the other 9 were benign);
 - git-guard's broad `git add` deny. `Bash(git add:*)` is allowed, so nothing
   else would read the call;
 - every fail-closed deny: a payload that does not parse, no jq, a guard that dies;
