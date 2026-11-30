@@ -68,7 +68,7 @@ parallel; a deny beats an ask, and an ask beats an allow.
 
 | Guard | Deny | Ask | Shadow |
 |---|---|---|---|
-| `env-guard` | reading, dumping, copying or sending env values and dotfiles (`cat .env`, `printenv`, `nc`) | | a bare `env` |
+| `env-guard` | reading, dumping, copying or sending env values and dotfiles (a bare `env`, `cat .env`, `printenv`, `nc`) | | |
 | `git-guard` | force push in any spelling, `reset --hard`, `clean -f`, hook tampering, a broad `git add` it cannot check | deleting a remote branch no other ref holds, remote changes, stash drop | |
 | `interpreter-guard` | | | inline code (`python -c`, `node -e`, heredocs) that touches env, dotfiles or sockets, and long inline scripts |
 | `kubectl-guard` | | a Secret read in any spelling, kubeconfig credentials, kubectl behind a function | its verb rules; native ask rules ask before every mutating verb |
