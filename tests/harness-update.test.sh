@@ -122,8 +122,13 @@ head_is v1.0.1 && [ ! -e "$HOME/.claude/installed-v1.0.2" ] && pass "clone and i
 
 echo ""
 echo "=== red doctor: nothing installed, clone back where it was ==="
-OUT=$(bash "$UPD" 2>&1); RC=$?
+OUT=$(CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1); RC=$?
 [ "$RC" = 1 ] && [[ "$OUT" == *"doctor.sh failed on v1.0.2"* ]] && pass "exit 1 and says why" || fail "red doctor" "rc=$RC $OUT"
+[[ "$(grep -cx 'Claude Code harness' <<< "$OUT")" == 1 && "$OUT" == *"v1.0.2 was not installed: a smoke test failed"* ]] \
+  && pass "a refusal posts a desktop notification" || fail "refusal notification" "$OUT"
+OUT2=$(CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1)
+[[ "$OUT2" == *"doctor.sh failed on v1.0.2"* && "$(grep -cx 'Claude Code harness' <<< "$OUT2")" == 0 ]] \
+  && pass "the same tag refused again posts none" || fail "refusal once a tag" "$OUT2"
 DL="$HOME/.claude/logs/harness-update-doctor.log"
 [[ "$OUT" == *"SUMMARY: stub; FAILED: tests/stub.test.sh, 1 case(s); first: FAIL (expected=ask got=allow): stub case; log: $DL"* ]] \
   && pass "names the failed suite and its first case, and where the log is" || fail "names the suite" "$OUT"

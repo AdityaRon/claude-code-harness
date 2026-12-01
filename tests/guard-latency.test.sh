@@ -7,18 +7,24 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 export CLAUDE_AUDIT_LOG="$TMP/audit.log" CLAUDE_GUARD_TIMING_LOG="$TMP/timing.log"
 export CLAUDE_SHADOW_LOG="$TMP/shadow.log"  # shadow mode lines (hooks/lib/shadow.sh), out of the real log too
 LIMIT=${GUARD_LATENCY_LIMIT:-10}
+WALL_CAP=${GUARD_LATENCY_WALL_CAP:-120}
 PASS=0; FAIL=0
 
-now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
+# LIMIT is CPU time (user + system, of the hook and all it waited for), not wall time:
+# the slowdowns guarded here (#304's 155 s) burn CPU, and a busy machine stretches wall
+# time (an install was refused at load 15 to 25 on 2026-12-01). WALL_CAP stops a hang.
 timed() {   # timed HOOK PAYLOAD LABEL
-  local t0 t1 secs
-  t0=$(now)
-  # alarm caps a hang so one slow guard cannot stall doctor
-  printf '%s' "$2" | perl -e 'alarm shift; exec @ARGV' $((LIMIT + 5)) bash "hooks/$1.sh" >/dev/null 2>&1
-  t1=$(now)
-  secs=$(perl -e "printf '%.2f', $t1 - $t0")
-  if perl -e "exit !($secs < $LIMIT)"; then echo "  OK (${secs}s): $3"; PASS=$((PASS + 1))
-  else echo "  FAIL (${secs}s, limit ${LIMIT}s): $3"; FAIL=$((FAIL + 1)); fi
+  local r cpu wall hung
+  r=$(printf '%s' "$2" | perl -MTime::HiRes=time -e '
+    my $cap = shift; my $t0 = time; my $pid = fork; defined $pid or exit 2;
+    if (!$pid) { open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; exec @ARGV or exit 127 }
+    my $hung = 0; local $SIG{ALRM} = sub { $hung = 1; kill "KILL", $pid }; alarm $cap;
+    waitpid $pid, 0; alarm 0; my @t = times;
+    printf "%.2f %.2f %d", $t[2] + $t[3], time - $t0, $hung' "$WALL_CAP" bash "hooks/$1.sh")
+  read -r cpu wall hung <<< "$r"
+  if [[ "$hung" == 0 ]] && perl -e "exit !($cpu < $LIMIT)"; then echo "  OK (${cpu}s CPU, ${wall}s wall): $3"; PASS=$((PASS + 1))
+  elif [[ "$hung" == 1 ]]; then echo "  FAIL (stopped after ${WALL_CAP}s wall): $3"; FAIL=$((FAIL + 1))
+  else echo "  FAIL (${cpu}s CPU, limit ${LIMIT}s; ${wall}s wall): $3"; FAIL=$((FAIL + 1)); fi
 }
 each_guard() {
   local payload g

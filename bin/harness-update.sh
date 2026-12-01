@@ -277,6 +277,12 @@ update() {
   if ! bash "$REPO/doctor.sh" $SET > "$DOC" 2>&1; then
     git -C "$REPO" checkout --quiet "$PREV" 2>/dev/null
     say "doctor.sh failed on $LATEST; back on $PREV, nothing installed: $(doctor_says "$DOC")"
+    # A refusal left in the log only kept a machine two releases behind unseen
+    # (2026-12-01). Once a tag: each later run retries the same tag.
+    if [[ "$(cat "$HOME/.claude/state/update-refused" 2>/dev/null)" != "$LATEST" ]]; then
+      notify_desktop "$LATEST was not installed: a smoke test failed (log: $DOC). The next update retries it."
+      mkdir -p "$HOME/.claude/state" && printf '%s\n' "$LATEST" > "$HOME/.claude/state/update-refused"
+    fi
     exit 1
   fi
   say "$(doctor_says "$DOC")"
