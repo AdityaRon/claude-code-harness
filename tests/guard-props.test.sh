@@ -90,7 +90,25 @@ gp --only fastpath --n 0 --corpus "$TMP/ig.jsonl" --hooks "$TMP/ig-no-python" --
 [ "$RC" = 1 ] && grep -q ": 1 answered differently" "$TMP/out" \
   && pass "default mode: the same mutant answers differently" || fail "ig mutant, default" "rc=$RC $(cat "$TMP/out")"
 gp --only fastpath --n 0 --corpus "$TMP/ig.jsonl"
-[ "$RC" = 0 ] && pass "auto mode: the shipped interpreter-guard filter answers as its full read, alone" || fail "ig shipped, auto" "rc=$RC $(cat "$TMP/out")"
+[ "$RC" = 0 ] && grep -q '^  and alone in default mode, .*: interpreter-guard$' "$TMP/out" \
+  && pass "auto mode: the shipped interpreter-guard filter answers as its full read, alone" || fail "ig shipped, auto" "rc=$RC $(cat "$TMP/out")"
+# An approval of a row seen alone in default mode makes each of its check calls in that mode,
+# where the guard runs (the approved list's rules make a real entry hard to build here).
+D=$(python3 -c 'import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("gp", sys.argv[1]); gp = importlib.util.module_from_spec(spec); spec.loader.exec_module(gp)
+e = json.loads(open(sys.argv[2]).readline())
+seen = []
+class Rec:
+    def answer(self, hooks, cmd, extra=None, mode=None):
+        seen.append(mode)
+        return (("deny", 0, ()), "") if cmd == e["command"] else (("allow", 0, ()), "")
+gp.approval(e, e["command"], (("allow", 0, ()), ""), (("deny", 0, ()), ""), "hooks", "hooks", Rec(), sys.argv[3], "default")
+print(" ".join(map(str, seen)))' "$GP" tests/guard-props-approved.jsonl "$TMP" 2>&1)
+[[ "$D" == "default default default" ]] && pass "an approval of an alone row checks in default mode" || fail "ig approval" "$D"
+mutant skip-unread bash-guards.sh 's/^BG_AUTO_SKIP=\(interpreter-guard\)$/BG_AUTO_SKIP=interpreter-guard/'
+gp --only fastpath --n 0 --corpus "$TMP/ig.jsonl" --hooks "$TMP/skip-unread"
+[ "$RC" = 2 ] && grep -q 'BG_AUTO_SKIP= line in bash-guards.sh that is not a' "$TMP/out" \
+  && pass "a BG_AUTO_SKIP line it cannot read stops the run" || fail "skip unread" "rc=$RC $(cat "$TMP/out")"
 # The generator spells a protected path each way the filter must see: a glob, //, /./,
 # /DIR/../, and ~, $HOME, ${HOME}, the home path, . or "$PWD" before it.
 D=$(python3 -c 'import importlib.util, random, sys
@@ -220,7 +238,13 @@ echo ""
 echo "=== heredoc: a body strip_inert_heredocs drops cannot change an answer ==="
 gp --only heredoc --n 0
 [ "$RC" = 0 ] && grep -q ': 0 answered differently' "$TMP/out" && ! grep -q 'rm-guard' "$TMP/out" \
+  && grep -q '^  and alone in default mode, .*: interpreter-guard: 0 answered differently' "$TMP/out" \
   && pass "the shipped strip, rm-guard (it reads prose bodies) left out" || fail "heredoc" "rc=$RC $(cat "$TMP/out")"
+# interpreter-guard not stripping its heredocs shows only alone, in default mode: auto mode never runs it.
+mutant ig-no-strip interpreter-guard.sh 's/^CMD=\$\(strip_inert_heredocs "\$CMD"\)$/: # strip_inert_heredocs, not called/'
+gp --only heredoc --n 0 --hooks "$TMP/ig-no-strip"
+[ "$RC" = 1 ] && grep -q '^  and alone in default mode, .*: interpreter-guard: [1-9][0-9]* answered differently' "$TMP/out" \
+  && pass "interpreter-guard without its strip fails the heredoc property, alone in default mode" || fail "ig no strip" "rc=$RC $(cat "$TMP/out")"
 mutant strip-bash lib/command.sh "s/^INERT_SEG='\^\(\(cat\|/INERT_SEG='^((bash|sh|cat|/"
 gp --only heredoc --n 0 --hooks "$TMP/strip-bash"
 [ "$RC" = 1 ] && grep -q "| bash" "$TMP/out" \
