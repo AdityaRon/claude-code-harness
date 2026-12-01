@@ -22,7 +22,7 @@ bash-guards was installed, when each guard was its own hook, lands there too, th
 that guard's alone. Its timing log has each guard's seconds for every call, answered or not, and
 does not depend on Claude Code writing a record, so its table comes first. A line is dated by its
 at= epoch, or, on a line from before that column, by joining its tool_use_id to the call in the
-transcripts. Those seconds are wall time with the seven running at once, so they overstate a
+transcripts. Those seconds are wall time with the seven (six in auto mode) running at once, so they overstate a
 guard's own cost.
 
 A week whose hook records fall under a tenth of the prior weeks' median is flagged: one machine's
@@ -232,7 +232,7 @@ def main():
         print(f"Bash guards inside bash-guards, from its timing log: {len(timing)} calls logged, {in_window} in the window "
               f"({by_at} dated by their at= column, the rest by their call in the transcripts), "
               f"{undated} with no at= and no call found in these transcripts. Every call counts, answered or not; the seconds")
-        print("are each guard's wall time with the seven running at once, so they overstate its own cost.")
+        print("are each guard's wall time with the seven (six in auto mode) running at once, so they overstate its own cost.")
         if grows:
             w = max(len(r["guard"]) for r in grows)
             print(("" if a.total else f"{'day':<11} ") + f"{'guard':<{w}}  {'n':>5}  {'p50':>7}  {'p95':>7}  {'max':>7}  {'not 0':>5}")

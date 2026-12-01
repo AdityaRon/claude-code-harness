@@ -22,8 +22,8 @@ check() {
   fi
   # A hook that crashes prints nothing, which would otherwise read as allow.
   [[ $rc -ne 0 ]] && got="exit $rc"
-  # The whole guard is in shadow mode (hooks/lib/shadow.sh): an answer it gives live is a miss.
-  [[ ( "$got" == ask || "$got" == deny ) && "$result" != *'"shadow":'* ]] && got="live $got"
+  # Not in shadow mode since #237 step 9: a shadow line here is a miss.
+  [[ "$result" == *'"shadow":'* ]] && got="shadowed $got"
   if [[ "$got" = "$expect" ]]; then
     echo "  OK ($expect): $label"
     PASS=$((PASS+1))

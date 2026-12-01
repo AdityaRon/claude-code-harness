@@ -9,7 +9,7 @@
 # exfil APIs, or an env-dumping command. A shell-out alone (subprocess,
 # os.system, child_process) runs. It sees through common command runners
 # (poetry run, env, timeout, nohup, …) so wrapping an interpreter doesn't
-# evade the check.
+# evade the check. bash-guards.sh does not run it in auto mode (BG_AUTO_SKIP).
 #
 # The hook is conservative: only triggers when BOTH an interpreter is used
 # AND the payload contains a sensitive token. Running "python script.py"

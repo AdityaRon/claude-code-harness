@@ -33,15 +33,15 @@ redacted() { bash -c 'source hooks/lib.sh; printf "%s\n" "$1" | redact_secrets' 
 
 echo "=== the shipped list ==="
 # Pinned here, so a line added or dropped is a change this suite sees (step 9 of #237).
-WANT="kubectl-guard:mutating-verb kubectl-guard:subverb-change kubectl-guard:exec kubectl-guard:unknown-verb kubectl-guard:input-verb kubectl-guard:ambiguous-var kubectl-guard:inline-unreadable kubectl-guard:inline-opaque kubectl-guard:inline-unchecked interpreter-guard network-guard:monitor-ws-host network-guard:remote-copy network-guard:http-server network-guard:curl-reroute network-guard:proxy-unlisted network-guard:sends-body network-guard:no-scheme network-guard:local-admin-api network-guard:host-unlisted network-guard:unreadable rm-guard:rf-outside-scratch peer-redirect:redirect-uds"
+WANT="kubectl-guard:mutating-verb kubectl-guard:subverb-change kubectl-guard:exec kubectl-guard:unknown-verb kubectl-guard:input-verb kubectl-guard:ambiguous-var kubectl-guard:inline-unreadable kubectl-guard:inline-opaque kubectl-guard:inline-unchecked network-guard:monitor-ws-host network-guard:remote-copy network-guard:http-server network-guard:curl-reroute network-guard:proxy-unlisted network-guard:sends-body network-guard:no-scheme network-guard:local-admin-api network-guard:host-unlisted network-guard:unreadable rm-guard:rf-outside-scratch peer-redirect:redirect-uds"
 GOT=$(bash -c 'source hooks/lib.sh; printf "%s" "${SHADOW[*]}"')
-[[ "$GOT" == "$WANT" ]] && pass "the list is the one #237 step 4 names" || fail "the list" "$GOT"
+[[ "$GOT" == "$WANT" ]] && pass "the list is the one #237 step 4 names, less what step 9 took off" || fail "the list" "$GOT"
 
 echo ""
 echo "=== each entry answers nothing and writes one line with every field ==="
 E=e; E="${E}nv"
 UNREAD='echo "${x:-"it'\''s"}"'
-# guard rule would tool command: one row per entry, and per rule of a guard shadowed whole that a row reaches.
+# guard rule would tool command: one row per entry (no guard is shadowed whole since #237 step 9).
 while IFS='|' read -r g rule would tool cmd; do
   [[ -n "$g" ]] || continue
   run "$g" "$(call "$tool" "$cmd")"
@@ -60,8 +60,6 @@ kubectl-guard|subverb-change|ask|Bash|kubectl config use-context prod
 kubectl-guard|exec|ask|Bash|kubectl exec -it web -- sh
 kubectl-guard|unknown-verb|ask|Bash|kubectl frobnicate pod web
 kubectl-guard|ambiguous-var|ask|Bash|K=kubectl; [ -n "\$X" ] && K=echo; \$K get pods
-interpreter-guard|sensitive-token|ask|Bash|python3 -c "import os; print(os.environ)"
-interpreter-guard|long-inline|ask|Bash|python3 -c "print('$(printf 'x%.0s' $(seq 1 220))')"
 network-guard|monitor-ws-host|ask|Monitor-ws|wss://feed.unlisted.example/events
 network-guard|remote-copy|ask|Bash|scp notes.txt user@host.example:/srv/
 network-guard|http-server|ask|Bash|python3 -m http.server 8000
@@ -168,10 +166,11 @@ moded() {   # moded LABEL MODE HOOK WANT-DECISION WANT-SHADOW-LINES COMMAND
   else fail "$1" "out=$OUT log=$(cat "$CLAUDE_SHADOW_LOG")"; fi
 }
 moded "default: a shadowed kubectl delete asks"                default kubectl-guard ask 0 'kubectl delete pod web'
-moded "acceptEdits: interpreter-guard, shadowed whole, asks"   acceptEdits interpreter-guard ask 0 'python3 -c "import os; print(os.environ)"'
+moded "acceptEdits: interpreter-guard asks"                    acceptEdits interpreter-guard ask 0 'python3 -c "import os; print(os.environ)"'
 moded "bypassPermissions: rm -rf outside scratch denies"       bypassPermissions rm-guard deny 0 'rm -rf build'
 moded "plan: a bare env denies"                                plan env-guard deny 0 "$E"
 moded "auto: still shadowed"                                   auto kubectl-guard allow 1 'kubectl delete pod web'
+moded "auto: interpreter-guard run alone asks, unshadowed"     auto interpreter-guard ask 0 'python3 -c "import os; print(os.environ)"'
 moded "no permission_mode (older Claude Code, the bench): shadowed" none kubectl-guard allow 1 'kubectl delete pod web'
 moded "through bash-guards.sh: the preset's mode"              default bash-guards ask 0 'kubectl delete pod web'
 moded "default: the joined pass sees the mode"                 default kubectl-guard ask 0 $'echo "a\nb"; kubectl delete pod web'

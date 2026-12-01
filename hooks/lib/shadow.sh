@@ -3,8 +3,8 @@
 # An entry logs what it would have decided to shadow.log and decides nothing.
 # A guard name covers all its rules; guard:rule one. Delete a line to restore it.
 # Only in auto mode: each entry counts on auto mode's classifier, and another
-# mode has none (default mode runs Bash(python3:*) with no prompt), so there
-# the rule is live.
+# mode has none, so there the rule is live. interpreter-guard left this list
+# in #237 step 9: bash-guards.sh does not run it in auto mode (BG_AUTO_SKIP).
 SHADOW=(
   kubectl-guard:mutating-verb      # these verbs ask natively, verb first or behind flags.
   kubectl-guard:subverb-change     # Not the credential reads: `get Secret`, `describe secret`
@@ -18,7 +18,6 @@ SHADOW=(
   kubectl-guard:inline-unreadable
   kubectl-guard:inline-opaque
   kubectl-guard:inline-unchecked
-  interpreter-guard                # auto mode drops Bash(python3:*), so the classifier sees inline code
   network-guard:monitor-ws-host    # the asks below: no network allow rule, so the classifier sees each.
                                    # Not allowlist-edit: a cp or echo into local-settings is allow-ruled.
   network-guard:remote-copy

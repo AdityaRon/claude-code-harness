@@ -7,6 +7,10 @@
 
 # The shipped list, in the order the seven entries had in settings.json.
 BG_GUARDS=(env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard)
+# Not run when the payload's permission_mode is exactly auto: auto mode drops
+# Bash(python3:*), so its classifier reads inline code (#237 step 9). Any other
+# mode, or none, runs them.
+BG_AUTO_SKIP=(interpreter-guard)
 
 # An exit before the end is made exit 2, a block on every Claude Code. A signal
 # runs this but keeps its own status (143, 129, 130), and SIGKILL runs nothing:
@@ -104,7 +108,7 @@ fi
 [[ -n "$PRESET_JBARE" ]] && PRESET_NLBARE=""
 # bash-guards.skip beside this hook (~/.claude/hooks/) names guards to leave out,
 # one a line. It only takes names off the list above, so a missing or empty file
-# runs all seven, and a symlink is not read. In the hooks folder, a write to it is
+# runs all seven (six in auto mode, BG_AUTO_SKIP), and a symlink is not read. In the hooks folder, a write to it is
 # one config-guard asks about as it does for the guards themselves.
 BG_SKIP=" "
 if [[ -f "$BG_DIR/bash-guards.skip" && ! -L "$BG_DIR/bash-guards.skip" ]]; then
@@ -113,6 +117,7 @@ if [[ -f "$BG_DIR/bash-guards.skip" && ! -L "$BG_DIR/bash-guards.skip" ]]; then
     [[ -n "$bg_l" ]] && BG_SKIP="$BG_SKIP$bg_l "
   done < "$BG_DIR/bash-guards.skip"
 fi
+[[ "$PRESET_MODE" == auto ]] && BG_SKIP="$BG_SKIP${BG_AUTO_SKIP[*]} "
 BG_RUN=()
 for bg_g in "${BG_GUARDS[@]}"; do [[ "$BG_SKIP" == *" $bg_g "* ]] || BG_RUN[${#BG_RUN[@]}]=$bg_g; done
 unset bg_l

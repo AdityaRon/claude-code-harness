@@ -196,8 +196,17 @@ def guard_only(forced, guard, tmp):
     return side
 
 
-def approval(e, cmd, r, f, hooks, forced, run, tmp):
-    """Why entry E does not approve this difference, or '' when it does."""
+def auto_skip(hooks):
+    """The guards bash-guards.sh leaves out in auto mode (BG_AUTO_SKIP); none when it has no such list."""
+    text = open(os.path.join(hooks, 'bash-guards.sh')).read()
+    m = re.search(r'^BG_AUTO_SKIP=\(([^)]*)\)', text, re.M)
+    if not m and re.search(r'^BG_AUTO_SKIP=', text, re.M):
+        die('a BG_AUTO_SKIP= line in bash-guards.sh that is not a ( ... ) list')
+    return m.group(1).split() if m else []
+
+
+def approval(e, cmd, r, f, hooks, forced, run, tmp, mode=None):
+    """Why entry E does not approve this difference, or '' when it does. MODE: the one the difference was seen in."""
     hd, fd = r[0][0], f[0][0]
     if hd not in RANK or fd not in RANK or r[0][1] != 0 or f[0][1] != 0:
         return f'not two plain answers (hooks {r[0][:2]}, full guard {f[0][:2]})'
@@ -205,11 +214,12 @@ def approval(e, cmd, r, f, hooks, forced, run, tmp):
         return f'the full guard is not the stricter side (hooks {hd}, full guard {fd})'
     # Each check needs a plain answer: a call that timed out or failed answered nothing.
     said = lambda a: a[0] if a[1] == 0 else f'{a[0]} (exit {a[1]})'
-    got = run.answer(guard_only(forced, e['guard'], tmp), cmd)[0]
+    kw = {'mode': mode} if mode else {}
+    got = run.answer(guard_only(forced, e['guard'], tmp), cmd, **kw)[0]
     if got[:2] != (fd, 0):
         return f"{e['guard']} alone answers {said(got)}, not the full guard's {fd}"
     for side, h in (('the full guard', forced), ('hooks/', hooks)):
-        got = run.answer(h, e['bash_reads'])[0]
+        got = run.answer(h, e['bash_reads'], **kw)[0]
         if got[:2] != (hd, 0):
             return f"on {e['bash_reads']!r}, the command as bash reads it, {side} answers {said(got)}, not hooks/' {hd}"
     return ''
@@ -261,7 +271,7 @@ def generate_paths(rng, n, home):
 class Runner:
     """bash-guards.sh on one command, in an environment blind to this machine's settings."""
 
-    def __init__(self, tmp, timeout=60):
+    def __init__(self, tmp, timeout=60, mode='auto'):
         self.tmp, self.n, self.timeout = tmp, 0, timeout
         self.home = os.path.join(tmp, 'home')
         for f in HOME_FILES:
@@ -273,8 +283,9 @@ class Runner:
                         CLAUDE_NET_TUNNEL_RE='^cch-no-tunnel$', CLAUDE_STATE_DIR=os.path.join(tmp, 'state'))
         self.env.pop('CLAUDE_JOB_DIR', None)
         self.lock = threading.Lock()
+        self.mode = mode
 
-    def answer(self, hooks, cmd, extra=None):
+    def answer(self, hooks, cmd, extra=None, mode=None):
         """(decision, exit code, shadow rules) for CMD through HOOKS/bash-guards.sh."""
         with self.lock:
             self.n += 1
@@ -283,7 +294,7 @@ class Runner:
         env.update({k: str(v) for k, v in (extra or {}).items()})
         env['CLAUDE_SHADOW_LOG'] = log
         payload = json.dumps({'hook_event_name': 'PreToolUse', 'session_id': 'props', 'tool_name': 'Bash',
-                              'tool_input': {'command': cmd}, 'cwd': self.home, 'permission_mode': 'auto',
+                              'tool_input': {'command': cmd}, 'cwd': self.home, 'permission_mode': mode or self.mode,
                               'tool_use_id': 'props'}).encode()
         try:
             p = subprocess.run(['bash', os.path.join(hooks, 'bash-guards.sh')], input=payload, capture_output=True,
@@ -368,17 +379,29 @@ def fastpath(a, rng, run, tmp):
     gen = [c for c in generate(rng, a.n) + generate_paths(rng, a.n // 6, run.home) if not (c in seen or seen.add(c))]
     inputs += [(f'gen-{i}', c, None) for i, c in enumerate(gen)]
     res = pmap(lambda x: (run.answer(a.hooks, x[1], x[2]), run.answer(forced, x[1], x[2])), inputs, a.jobs)
+    # bash-guards leaves BG_AUTO_SKIP's guards out in auto mode, so the pass above never
+    # runs them there: each is also compared alone, in default mode.
+    alone = auto_skip(a.hooks) if run.mode == 'auto' else []
+    modes = [None] * len(inputs) + ['default'] * (len(inputs) * len(alone))
+    for g in alone:
+        hs, fs = guard_only(a.hooks, g, os.path.join(tmp, 'hooks-side')), guard_only(forced, g, tmp)
+        res += pmap(lambda x: (run.answer(hs, x[1], x[2], 'default'), run.answer(fs, x[1], x[2], 'default')), inputs, a.jobs)
+    inputs = inputs + [(f'{rid} ({g} alone, default mode)', c, e) for g in alone for rid, c, e in inputs]
     # A call that timed out gave no answer: neither agreement nor a difference.
     late = [(x, timed_out(r, f)) for x, (r, f) in zip(inputs, res) if timed_out(r, f)]
-    diffs = [(x, r, f) for x, (r, f) in zip(inputs, res) if r[0] != f[0] and not timed_out(r, f)]
+    diffs = [(x, r, f, md) for x, (r, f), md in zip(inputs, res, modes) if r[0] != f[0] and not timed_out(r, f)]
     appr = load_approved(a.approved, a.hooks)
     ok, bad = [], []
-    for x, r, f in diffs:
+    for x, r, f, md in diffs:
         e = appr.get(x[1])
-        no = approval(e, x[1], r, f, a.hooks, forced, run, tmp) if e and not x[2] else 'no entry' if not e else 'a payload with env'
+        no = approval(e, x[1], r, f, a.hooks, forced, run, tmp, md) if e and not x[2] else 'no entry' if not e else 'a payload with env'
         (bad if no else ok).append((x, r, f, e, no))
-    print(f"fastpath: {len(inputs)} commands ({len(rows)} corpus, {len(gen)} generated), forced to pass: "
-          f"{'; '.join(took)}: {len(bad)} answered differently.")
+    n = len(inputs) // (1 + len(alone))
+    # A command that differs in both passes is one command, listed once a pass.
+    print(f"fastpath: {n} commands ({len(rows)} corpus, {len(gen)} generated), forced to pass: "
+          f"{'; '.join(took)}: {len({x[1] for x, *_ in bad})} answered differently.")
+    if alone:
+        print(f"  and alone in default mode, as bash-guards leaves them out in auto mode: {', '.join(alone)}")
     if late:
         print(f"  inconclusive, not counted ({len(late)}, a call timed out after {run.timeout} s): "
               + ', '.join(f'{x[0]} ({side})' for x, side in late))
@@ -386,7 +409,7 @@ def fastpath(a, rng, run, tmp):
         print(f"  approved, not counted ({len(ok)}, {os.path.relpath(a.approved, ROOT)}): "
               + ', '.join(f"{x[0]} ({e['issue']})" for x, r, f, e, no in ok))
     for (rid, cmd, _), r, f, e, no in bad:
-        line = 'in the corpus already' if not rid.startswith('gen-') else corpus_line(cmd, 'fastpath')
+        line = corpus_line(cmd, 'fastpath') if rid.startswith('gen-') else 'in the corpus already'
         print(f'  {rid}: {cmd!r}\n    hooks: {r[0]}\n    forced: {f[0]}\n    reason: {f[1] or r[1]}\n    corpus: {line}')
         if e:
             print(f"    approval refused ({e['issue']}): {no}")
@@ -420,18 +443,32 @@ def heredoc(a, rng, run, tmp):
     stripped = pmap(lambda x: strip(side, x[2]), cmds, a.jobs)
     dropped = [x for x, s in zip(cmds, stripped) if s is not None and x[1] not in s]
     lost = [x for x in dropped if x[0] in RUNS]
-    answers = pmap(lambda x: run.answer(side, x[2]), dropped, a.jobs)
-    first, bad, late = {}, [], []
-    for (carrier, body, cmd), ans in zip(dropped, answers):
-        if ans[0][1] == 'timeout':   # no answer, so nothing to compare
-            late.append(cmd)
-            continue
-        f = first.setdefault(carrier, (body, cmd, ans))
-        if ans[0] != f[2][0]:
-            bad.append((f, (body, cmd, ans)))
+    late = []
+
+    def compare(answers):
+        first, bad = {}, []
+        for (carrier, body, cmd), ans in zip(dropped, answers):
+            if ans[0][1] == 'timeout':   # no answer, so nothing to compare
+                late.append(cmd)
+                continue
+            f = first.setdefault(carrier, (body, cmd, ans))
+            if ans[0] != f[2][0]:
+                bad.append((f, (body, cmd, ans)))
+        return bad
+    bad = compare(pmap(lambda x: run.answer(side, x[2]), dropped, a.jobs))
+    # bash-guards leaves BG_AUTO_SKIP's guards out in auto mode: each is also run alone, in default mode.
+    alone = [g for g in auto_skip(side) if g in keep] if run.mode == 'auto' else []
+    bad_alone = []
+    for g in alone:
+        sg = guard_only(side, g, os.path.join(tmp, 'heredoc-alone'))
+        bad_alone += compare(pmap(lambda x: run.answer(sg, x[2], mode='default'), dropped, a.jobs))
     print(f"heredoc: {len(cmds)} commands ({len(CARRIERS) + len(RUNS)} carriers x {len(bodies)} bodies), {len(dropped)} with "
           f"the body dropped, guards {', '.join(keep)}: {len(bad)} answered differently from their carrier's first; "
           f"{len(lost)} bodies dropped that run or go to a script.")
+    if alone:
+        print(f"  and alone in default mode, as bash-guards leaves them out in auto mode: {', '.join(alone)}: "
+              f"{len(bad_alone)} answered differently from their carrier's first")
+    bad += bad_alone
     if late:
         print(f"  inconclusive, not counted ({len(late)}, a call timed out after {run.timeout} s): "
               + ', '.join(repr(c[:60]) for c in late[:5]) + (' …' if len(late) > 5 else ''))
@@ -501,6 +538,8 @@ def main():
     ap.add_argument('--corpus', default=os.path.join(ROOT, 'tests', 'bench-corpus.jsonl'))
     ap.add_argument('--disk-space', default=os.path.join(ROOT, 'bin', 'disk-space.py'))
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2)
+    ap.add_argument('--mode', default='auto', help="the payload's permission_mode (auto when not given). In auto mode, "
+                    "fastpath also compares each guard bash-guards leaves out there (BG_AUTO_SKIP) alone, in default mode")
     ap.add_argument('--timeout', type=int, default=60, help='seconds a call may take before its answer is inconclusive')
     ap.add_argument('--force', default='', help='fastpath: comma-separated fast paths off by default to force too (none today)')
     ap.add_argument('--approved', default=os.path.join(ROOT, 'tests', 'guard-props-approved.jsonl'),
@@ -519,7 +558,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix='cch-props.', dir=os.environ.get('TMPDIR') or None)
     ok = True
     try:
-        run = Runner(tmp, a.timeout)
+        run = Runner(tmp, a.timeout, a.mode)
         if 'fastpath' in only:
             ok &= fastpath(a, random.Random(seed), run, tmp)
         if 'heredoc' in only:
