@@ -75,15 +75,27 @@ PY"
 if [[ -z "$U8" ]]; then
   echo "  SKIP: no UTF-8 locale in locale -a, for the ${#CMD}-byte shadowed heredoc"
 else
-  echo "=== a shadowed ask on a ${#CMD}-byte heredoc of 260 lines under $U8, in under ${LIMIT}s ==="
-  payload=$(jq -nc --arg c "$CMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test",permission_mode:"auto"}')
-  for g in interpreter-guard bash-guards; do
+  # interpreter-guard left the shadow list at #237 step 9, so a rule still on it
+  # carries the long command to shadow_note: kubectl-guard's mutating-verb.
+  KCMD="kubectl delete pod web; $CMD"
+  echo "=== a shadowed ask on a ${#KCMD}-byte command with that heredoc under $U8, in under ${LIMIT}s ==="
+  payload=$(jq -nc --arg c "$KCMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test",permission_mode:"auto"}')
+  for g in kubectl-guard bash-guards; do
     : > "$CLAUDE_SHADOW_LOG"
     LC_ALL=$U8 timed "$g" "$payload" "$g"
     # Not a pass that skipped the slow path: the guard reached shadow_note.
-    [[ "$(jq -r '.guard + ":" + .rule' "$CLAUDE_SHADOW_LOG" 2>/dev/null)" == interpreter-guard:sensitive-token ]] \
+    jq -r '.guard + ":" + .rule' "$CLAUDE_SHADOW_LOG" 2>/dev/null | grep -qx kubectl-guard:mutating-verb \
       && { echo "  OK: $g wrote its shadow line"; PASS=$((PASS + 1)); } \
       || { echo "  FAIL: $g wrote no shadow line: $(cat "$CLAUDE_SHADOW_LOG" 2>/dev/null)"; FAIL=$((FAIL + 1)); }
+  done
+  # Outside auto mode interpreter-guard runs and asks on it, and in time.
+  echo "=== interpreter-guard's ask on the ${#CMD}-byte heredoc in default mode under $U8, in under ${LIMIT}s ==="
+  payload=$(jq -nc --arg c "$CMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test",permission_mode:"default"}')
+  for g in interpreter-guard bash-guards; do
+    LC_ALL=$U8 timed "$g" "$payload" "$g"
+    d=$(printf '%s' "$payload" | LC_ALL=$U8 bash "hooks/$g.sh" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision' 2>/dev/null)
+    [[ "$d" == ask ]] && { echo "  OK: $g asks"; PASS=$((PASS + 1)); } \
+      || { echo "  FAIL: $g answered ${d:-nothing}, not ask"; FAIL=$((FAIL + 1)); }
   done
 fi
 

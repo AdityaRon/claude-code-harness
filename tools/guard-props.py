@@ -261,7 +261,7 @@ def generate_paths(rng, n, home):
 class Runner:
     """bash-guards.sh on one command, in an environment blind to this machine's settings."""
 
-    def __init__(self, tmp, timeout=60):
+    def __init__(self, tmp, timeout=60, mode='auto'):
         self.tmp, self.n, self.timeout = tmp, 0, timeout
         self.home = os.path.join(tmp, 'home')
         for f in HOME_FILES:
@@ -273,6 +273,7 @@ class Runner:
                         CLAUDE_NET_TUNNEL_RE='^cch-no-tunnel$', CLAUDE_STATE_DIR=os.path.join(tmp, 'state'))
         self.env.pop('CLAUDE_JOB_DIR', None)
         self.lock = threading.Lock()
+        self.mode = mode
 
     def answer(self, hooks, cmd, extra=None):
         """(decision, exit code, shadow rules) for CMD through HOOKS/bash-guards.sh."""
@@ -283,7 +284,7 @@ class Runner:
         env.update({k: str(v) for k, v in (extra or {}).items()})
         env['CLAUDE_SHADOW_LOG'] = log
         payload = json.dumps({'hook_event_name': 'PreToolUse', 'session_id': 'props', 'tool_name': 'Bash',
-                              'tool_input': {'command': cmd}, 'cwd': self.home, 'permission_mode': 'auto',
+                              'tool_input': {'command': cmd}, 'cwd': self.home, 'permission_mode': self.mode,
                               'tool_use_id': 'props'}).encode()
         try:
             p = subprocess.run(['bash', os.path.join(hooks, 'bash-guards.sh')], input=payload, capture_output=True,
@@ -501,6 +502,8 @@ def main():
     ap.add_argument('--corpus', default=os.path.join(ROOT, 'tests', 'bench-corpus.jsonl'))
     ap.add_argument('--disk-space', default=os.path.join(ROOT, 'bin', 'disk-space.py'))
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2)
+    ap.add_argument('--mode', default='auto', help="the payload's permission_mode; default runs every guard live, "
+                    "interpreter-guard too, which bash-guards leaves out in auto mode")
     ap.add_argument('--timeout', type=int, default=60, help='seconds a call may take before its answer is inconclusive')
     ap.add_argument('--force', default='', help='fastpath: comma-separated fast paths off by default to force too (none today)')
     ap.add_argument('--approved', default=os.path.join(ROOT, 'tests', 'guard-props-approved.jsonl'),
@@ -519,7 +522,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix='cch-props.', dir=os.environ.get('TMPDIR') or None)
     ok = True
     try:
-        run = Runner(tmp, a.timeout)
+        run = Runner(tmp, a.timeout, a.mode)
         if 'fastpath' in only:
             ok &= fastpath(a, random.Random(seed), run, tmp)
         if 'heredoc' in only:

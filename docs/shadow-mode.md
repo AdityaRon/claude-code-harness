@@ -14,6 +14,8 @@ before. A headless probe on Claude Code 2.1.325 in default mode, with hooks
 disabled and `Bash(python3:*)` allowed, ran `python3 -c 'print(6*7)'` with no
 prompt; without that rule it needed approval. A payload with no
 `permission_mode` (an older Claude Code, the bench corpus) counts as auto.
+interpreter-guard's skip (below) is stricter: only a payload whose
+`permission_mode` is exactly `auto` leaves it out.
 
 ## What is shadowed, and what covers it meanwhile
 
@@ -24,10 +26,17 @@ covers one rule.
 | Entry | Cover while it is shadowed |
 |---|---|
 | `kubectl-guard:` its verb rules (`mutating-verb`, `subverb-change`, `exec`, `unknown-verb`, `input-verb`, `ambiguous-var`, `inline-*`) | #241 narrowed `Bash(kubectl:*)` to read verbs and added native ask rules for mutating verbs in both orders (`kubectl delete *`, `kubectl * delete *`). kubectl's verb from xargs or an inline script's opaque shell-out matches no allow rule, so the classifier sees it. Its credential rules stay live: a 2.1.325 headless probe ran `get Secret`, `get SECRETS` and `describe secret` with no prompt, because each matches a read allow rule and no ask rule (native rules are case-sensitive, and none covers describe). |
-| `interpreter-guard` | Auto mode drops interpreter allow wildcards such as `Bash(python3:*)`, so the classifier sees inline code. |
 | `network-guard:` each ask but one | No allow rule covers curl, wget, scp, rsync or sftp, so the classifier sees each call. |
 | `rm-guard:rf-outside-scratch` | `rm` has no allow rule, so the classifier sees it. |
 | `peer-redirect:redirect-uds` | Not a guard: it removes a prompt, so shadowing it leaves Claude Code's own `isolatePeerMachines` prompt. Auto mode's classifier refused 4 of 5 resends to a `uds:` path named only in a hook's deny (headless haiku, CLI 2.1.330, 2026-11-22; [permissions.md](permissions.md)). |
+
+interpreter-guard left the list at step 9 (2026-12-01): on its shadow log, the
+classifier allowed 75 of its 99 would-be asks on the personal machine, and a
+hand read of 74 found none harmful. `hooks/bash-guards.sh` now does not run it
+when `permission_mode` is `auto` (`BG_AUTO_SKIP`), which also takes its time
+off each call. Auto mode drops interpreter allow wildcards such as
+`Bash(python3:*)`, so the classifier sees inline code. In every other mode,
+and with no mode, it runs and asks as before.
 
 These stay live:
 

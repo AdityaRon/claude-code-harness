@@ -7,6 +7,10 @@
 
 # The shipped list, in the order the seven entries had in settings.json.
 BG_GUARDS=(env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard)
+# Not run when the payload's permission_mode is exactly auto: auto mode drops
+# Bash(python3:*), so its classifier reads inline code (#237 step 9). Any other
+# mode, or none, runs them.
+BG_AUTO_SKIP=(interpreter-guard)
 
 # An exit before the end is made exit 2, a block on every Claude Code. A signal
 # runs this but keeps its own status (143, 129, 130), and SIGKILL runs nothing:
@@ -113,6 +117,7 @@ if [[ -f "$BG_DIR/bash-guards.skip" && ! -L "$BG_DIR/bash-guards.skip" ]]; then
     [[ -n "$bg_l" ]] && BG_SKIP="$BG_SKIP$bg_l "
   done < "$BG_DIR/bash-guards.skip"
 fi
+[[ "$PRESET_MODE" == auto ]] && BG_SKIP="$BG_SKIP${BG_AUTO_SKIP[*]} "
 BG_RUN=()
 for bg_g in "${BG_GUARDS[@]}"; do [[ "$BG_SKIP" == *" $bg_g "* ]] || BG_RUN[${#BG_RUN[@]}]=$bg_g; done
 unset bg_l

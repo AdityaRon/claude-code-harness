@@ -663,7 +663,8 @@ def render(d):
 
 def decide(hook, tool, inp, extra_env=None):
     """Run one PreToolUse guard on a recorded call: its decision, or allow when it is silent. A rule in
-    shadow mode (hooks/lib/shadow.sh) answers what it would have decided: its line comes to stdout."""
+    shadow mode (hooks/lib/shadow.sh) answers what it would have decided: its line comes to stdout.
+    interpreter-guard, which bash-guards leaves out in auto mode, answers here as in any other mode."""
     payload = json.dumps(dict(tool_name=tool, tool_input=inp, hook_event_name='PreToolUse', cwd=HOME, permission_mode='auto'))
     # Out of the real audit and shadow logs, and blind to this machine's allowlists
     # and to any tunnel running now (a port-forward turns a loopback POST into an

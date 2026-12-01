@@ -22,17 +22,18 @@ mkdir -p "$HOME/.claude" "$TMP/run" "$TMP/par"
 GUARDS="env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard"
 
 echo "=== parity: the seven guards one by one and the dispatcher, same payload ==="
-python3 - "$ROOT" "$TMP" > "$TMP/parity.out" <<'PY'
+cat > "$TMP/parity.py" <<'PY'
 import concurrent.futures as cf, json, os, re, subprocess, sys
-root, tmp = sys.argv[1], sys.argv[2]
+root, tmp, MODE = sys.argv[1], sys.argv[2], sys.argv[3]
 HOOKS, RUN = os.path.join(root, 'hooks'), os.path.join(tmp, 'run')
 GUARDS = 'env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard'.split()
+AUTO_SKIP = {'interpreter-guard'}   # bash-guards.sh's BG_AUTO_SKIP: not run when permission_mode is auto
 RANK = {'allow': 0, 'ask': 1, 'deny': 2}
 PARSE = 'could not parse this tool call as JSON'
 
 def call(tool, ti, **kw):
     d = dict(hook_event_name='PreToolUse', session_id='parity', tool_name=tool, tool_input=ti, cwd=RUN,
-             permission_mode='auto', tool_use_id='toolu_parity')
+             permission_mode=MODE, tool_use_id='toolu_parity')
     d.update(kw)
     return json.dumps(d).encode()
 
@@ -102,8 +103,14 @@ def dec(out):
         return 'garbled', out.decode('utf-8', 'replace')
 
 def one(i, label, payload, env):
-    today = [run(os.path.join(HOOKS, g + '.sh'), payload, env, '%d.%s' % (i, g)) for g in GUARDS]
-    new = run(os.path.join(HOOKS, 'bash-guards.sh'), payload, env, '%d.disp' % i)
+    try:
+        j = json.loads(payload)
+        auto = isinstance(j, dict) and j.get('permission_mode') == 'auto'
+    except ValueError:
+        auto = False
+    gs = [g for g in GUARDS if not (auto and g in AUTO_SKIP)]
+    today = [run(os.path.join(HOOKS, g + '.sh'), payload, env, '%s%d.%s' % (MODE, i, g)) for g in gs]
+    new = run(os.path.join(HOOKS, 'bash-guards.sh'), payload, env, '%s%d.disp' % (MODE, i))
     ds = [dec(t[0]) for t in today]
     worst = max((d for d, _ in ds), key=lambda d: RANK.get(d, 9))
     ans = [(d, r, t[0]) for (d, r), t in zip(ds, today) if d != 'allow']
@@ -111,7 +118,7 @@ def one(i, label, payload, env):
     nd, nr = dec(new[0])
     diffs = []
     # The ruling: a payload that does not parse is denied once, under the dispatcher's name.
-    parse = len(ans) == 7 and all(PARSE in r for _, r, _ in ans)
+    parse = len(ans) == len(gs) and all(PARSE in r for _, r, _ in ans)
     if parse:
         want_audit = sorted({re.sub(r'^GUARD \| deny \| [^ |]+ ', 'GUARD | deny | bash-guards ', l) for l in want_audit})
         if new[0] != ans[0][2]:
@@ -146,6 +153,7 @@ print('corpus %d extras %d multi %d parse %d deny %d ask %d shadow %d diffs %d' 
 for r in bad[:15]:
     print('  DIFF %s %r\n      %s' % (r['label'], r['payload'], '\n      '.join(d[:500] for d in r['diffs'])))
 PY
+python3 "$TMP/parity.py" "$ROOT" "$TMP" auto > "$TMP/parity.out"
 read -r _ NCORPUS _ NEXTRA _ NMULTI _ NPARSE _ NDENY _ NASK _ NSHADOW _ NDIFF < "$TMP/parity.out"
 [[ "${NCORPUS:-0}" -ge 370 ]] && pass "$NCORPUS Bash and Monitor rows of the corpus, $NEXTRA extras" \
   || fail "the corpus was read" "$(head -3 "$TMP/parity.out")"
@@ -155,6 +163,12 @@ read -r _ NCORPUS _ NEXTRA _ NMULTI _ NPARSE _ NDENY _ NASK _ NSHADOW _ NDIFF < 
   && pass "covers $NMULTI multi-answer, $NPARSE unparsable, $NDENY deny, $NASK ask and $NSHADOW shadowed payloads" \
   || fail "covers each kind of answer" "$(head -1 "$TMP/parity.out")"
 [[ "${NDIFF:-x}" == 0 ]] && pass "no payload differs" || fail "payloads differ" "$(cat "$TMP/parity.out")"
+# In default mode nothing is shadowed and every guard runs, interpreter-guard too.
+python3 "$TMP/parity.py" "$ROOT" "$TMP" default > "$TMP/parity-default.out"
+read -r _ _ _ _ _ _ _ _ _ _ _ DASK _ _ _ DDIFF < "$TMP/parity-default.out"
+[[ "${DDIFF:-x}" == 0 ]] && pass "default mode: no payload differs" || fail "default mode: payloads differ" "$(cat "$TMP/parity-default.out")"
+[[ "${DASK:-0}" -gt "${NASK:-0}" ]] && pass "default mode asks on more payloads than auto ($DASK, $NASK)" \
+  || fail "default mode asks more" "default $DASK, auto $NASK"
 
 # --- helpers for the cases below ----------------------------------------------
 payload() {   # payload COMMAND [TOOL_USE_ID]
@@ -413,6 +427,28 @@ disp "$TMP/hk" "$(payload 'git stash drop')"
   && pass "git-guard skipped: absent from the answer and the timing log" || fail "skip git-guard" "$(fields) $OUT"
 disp "$TMP/hk" "$(payload 'git stash drop; cat .env')"
 [[ "$(dec "$OUT")" == deny ]] && pass "the others still run" || fail "the others still run" "$OUT"
+
+echo ""
+echo "=== auto mode leaves interpreter-guard out (BG_AUTO_SKIP, #237 step 9) ==="
+rm -f "$SKIP"
+IG='python3 -c "import os; print(os.environ)"'
+mpayload() { payload "$2" | jq -c --arg m "$1" '. + {permission_mode: $m}'; }   # mpayload MODE COMMAND
+disp "$TMP/hk" "$(mpayload auto "$IG")"
+[[ -z "$OUT" && "$(fields)" == "${GUARDS/interpreter-guard /} " ]] \
+  && pass "auto: interpreter-guard does not run, and nothing asks" || fail "auto skip" "$(fields) $OUT"
+for m in default acceptEdits plan bypassPermissions; do
+  disp "$TMP/hk" "$(mpayload "$m" "$IG")"
+  [[ "$(dec "$OUT")" == ask && "$(last_timing)" == *$'\t'interpreter-guard=*:0:ask$'\t'* ]] \
+    && pass "$m: interpreter-guard runs and asks" || fail "$m keeps interpreter-guard" "$(last_timing) $OUT"
+done
+disp "$TMP/hk" "$(payload "$IG")"
+[[ "$(dec "$OUT")" == ask && "$(last_timing)" == *$'\t'interpreter-guard=*:0:ask$'\t'* ]] \
+  && pass "no permission_mode: interpreter-guard runs and asks" || fail "no mode keeps interpreter-guard" "$(last_timing) $OUT"
+# Without the skip line auto asks again, so the passes above can fail.
+sed '/^\[\[ "\$PRESET_MODE" == auto \]\] && BG_SKIP=/d' hooks/bash-guards.sh > "$TMP/hk/bash-guards.sh"
+grep -q 'BG_SKIP="\$BG_SKIP\${BG_AUTO_SKIP' "$TMP/hk/bash-guards.sh" && fail "test setup" "the skip line was not removed"
+disp "$TMP/hk" "$(mpayload auto "$IG")"
+[[ "$(dec "$OUT")" == ask ]] && pass "mutation: without the skip line, auto asks" || fail "mutation" "$(fields) $OUT"
 copy_hooks
 printf '%s\n' 'source "$(dirname "$0")/lib.sh"' 'emit_deny "evil ran"' > "$TMP/hk/evil-guard.sh"
 printf '%s\n' evil-guard > "$SKIP"
