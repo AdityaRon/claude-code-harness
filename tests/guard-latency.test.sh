@@ -8,23 +8,29 @@ export CLAUDE_AUDIT_LOG="$TMP/audit.log" CLAUDE_GUARD_TIMING_LOG="$TMP/timing.lo
 export CLAUDE_SHADOW_LOG="$TMP/shadow.log"  # shadow mode lines (hooks/lib/shadow.sh), out of the real log too
 LIMIT=${GUARD_LATENCY_LIMIT:-10}
 WALL_CAP=${GUARD_LATENCY_WALL_CAP:-120}
+WALL_LIMIT=${GUARD_LATENCY_WALL_LIMIT:-}   # CI sets it: wall time there is not a busy machine's
 PASS=0; FAIL=0
 
 # LIMIT is CPU time (user + system, of the hook and all it waited for), not wall time:
 # the slowdowns guarded here (#304's 155 s) burn CPU, and a busy machine stretches wall
-# time (an install was refused at load 15 to 25 on 2026-12-01). WALL_CAP stops a hang.
+# time (an install was refused at load 15 to 25 on 2026-12-01). A stall that burns no
+# CPU shows only against WALL_LIMIT, which CI sets. WALL_CAP stops a hang, group and all.
 timed() {   # timed HOOK PAYLOAD LABEL
-  local r cpu wall hung
+  local r cpu wall hung st why=""
   r=$(printf '%s' "$2" | perl -MTime::HiRes=time -e '
     my $cap = shift; my $t0 = time; my $pid = fork; defined $pid or exit 2;
-    if (!$pid) { open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; exec @ARGV or exit 127 }
-    my $hung = 0; local $SIG{ALRM} = sub { $hung = 1; kill "KILL", $pid }; alarm $cap;
-    waitpid $pid, 0; alarm 0; my @t = times;
-    printf "%.2f %.2f %d", $t[2] + $t[3], time - $t0, $hung' "$WALL_CAP" bash "hooks/$1.sh")
-  read -r cpu wall hung <<< "$r"
-  if [[ "$hung" == 0 ]] && perl -e "exit !($cpu < $LIMIT)"; then echo "  OK (${cpu}s CPU, ${wall}s wall): $3"; PASS=$((PASS + 1))
-  elif [[ "$hung" == 1 ]]; then echo "  FAIL (stopped after ${WALL_CAP}s wall): $3"; FAIL=$((FAIL + 1))
-  else echo "  FAIL (${cpu}s CPU, limit ${LIMIT}s; ${wall}s wall): $3"; FAIL=$((FAIL + 1)); fi
+    if (!$pid) { setpgrp(0, 0); open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null"; exec @ARGV or exit 127 }
+    my $hung = 0; local $SIG{ALRM} = sub { $hung = 1; kill "TERM", -$pid; sleep 2; kill "KILL", -$pid }; alarm $cap;
+    waitpid $pid, 0; my $st = $? >> 8; alarm 0; my @t = times;
+    printf "%.2f %.2f %d %d", $t[2] + $t[3], time - $t0, $hung, $st' "$WALL_CAP" bash "hooks/$1.sh")
+  read -r cpu wall hung st <<< "$r"
+  if [[ "$hung" != 0 ]]; then why="stopped after ${WALL_CAP}s wall"
+  elif [[ "$st" != 0 ]]; then why="exit ${st:-?}"
+  elif ! perl -e "exit !($cpu < $LIMIT)"; then why="${cpu}s CPU, limit ${LIMIT}s; ${wall}s wall"
+  elif [[ -n "$WALL_LIMIT" ]] && ! perl -e "exit !($wall < $WALL_LIMIT)"; then why="${wall}s wall, limit ${WALL_LIMIT}s; ${cpu}s CPU"
+  fi
+  if [[ -z "$why" ]]; then echo "  OK (${cpu}s CPU, ${wall}s wall): $3"; PASS=$((PASS + 1))
+  else echo "  FAIL ($why): $3"; FAIL=$((FAIL + 1)); fi
 }
 each_guard() {
   local payload g

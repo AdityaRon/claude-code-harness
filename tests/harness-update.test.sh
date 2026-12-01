@@ -124,11 +124,14 @@ echo ""
 echo "=== red doctor: nothing installed, clone back where it was ==="
 OUT=$(CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1); RC=$?
 [ "$RC" = 1 ] && [[ "$OUT" == *"doctor.sh failed on v1.0.2"* ]] && pass "exit 1 and says why" || fail "red doctor" "rc=$RC $OUT"
-[[ "$(grep -cx 'Claude Code harness' <<< "$OUT")" == 1 && "$OUT" == *"v1.0.2 was not installed: a smoke test failed"* ]] \
+[[ "$(grep -cx 'Claude Code harness' <<< "$OUT")" == 1 && "$OUT" == *"v1.0.2 was not installed: doctor.sh failed on it"* ]] \
   && pass "a refusal posts a desktop notification" || fail "refusal notification" "$OUT"
 OUT2=$(CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1)
 [[ "$OUT2" == *"doctor.sh failed on v1.0.2"* && "$(grep -cx 'Claude Code harness' <<< "$OUT2")" == 0 ]] \
   && pass "the same tag refused again posts none" || fail "refusal once a tag" "$OUT2"
+printf 'v0.9.9\n' > "$HOME/.claude/state/update-refused"   # an older tag's refusal on record
+OUT2=$(CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1)
+[[ "$(grep -cx 'Claude Code harness' <<< "$OUT2")" == 1 ]] && pass "a refusal of another tag on record: this one posts" || fail "keyed by tag" "$OUT2"
 DL="$HOME/.claude/logs/harness-update-doctor.log"
 [[ "$OUT" == *"SUMMARY: stub; FAILED: tests/stub.test.sh, 1 case(s); first: FAIL (expected=ask got=allow): stub case; log: $DL"* ]] \
   && pass "names the failed suite and its first case, and where the log is" || fail "names the suite" "$OUT"
@@ -139,6 +142,7 @@ head_is v1.0.1 && pass "back at v1.0.1" || fail "back at v1.0.1" "$(git -C "$U" 
 [ "$(cut -d' ' -f1 "$HOME/.claude/state/harness-latest")" = v1.0.2 ] && pass "harness-latest still names v1.0.2" || fail "latest" ""
 push_tag v1.0.3 0
 bash "$UPD" --full >/dev/null 2>&1; head_is v1.0.3 && [ "$(installed)" = v1.0.3 ] && pass "the next green tag installs" || fail "v1.0.3" "$(installed)"
+[ ! -e "$HOME/.claude/state/update-refused" ] && pass "an install clears the refusal on record" || fail "refusal kept" "$(cat "$HOME/.claude/state/update-refused")"
 [ -z "$(cat "$HOME/doctor.args")" ] && pass "--full gates on every suite" || fail "--full" "$(cat "$HOME/doctor.args")"
 
 echo ""

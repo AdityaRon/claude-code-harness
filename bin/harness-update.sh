@@ -169,8 +169,9 @@ notify_desktop() {
   if [[ -n "${CLAUDE_NOTIFY_DRY_RUN:-}" ]]; then printf '%s\n%s\n' "$title" "$1"
   elif command -v osascript >/dev/null 2>&1; then
     osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
-      -e 'end run' "$title" "$1" 2>/dev/null || true
-  elif command -v notify-send >/dev/null 2>&1; then notify-send -- "$title" "$1" 2>/dev/null || true
+      -e 'end run' "$title" "$1" 2>/dev/null
+  elif command -v notify-send >/dev/null 2>&1; then notify-send -- "$title" "$1" 2>/dev/null
+  else return 1   # nothing to show it with
   fi
 }
 
@@ -278,9 +279,9 @@ update() {
     git -C "$REPO" checkout --quiet "$PREV" 2>/dev/null
     say "doctor.sh failed on $LATEST; back on $PREV, nothing installed: $(doctor_says "$DOC")"
     # A refusal left in the log only kept a machine two releases behind unseen
-    # (2026-12-01). Once a tag: each later run retries the same tag.
-    if [[ "$(cat "$HOME/.claude/state/update-refused" 2>/dev/null)" != "$LATEST" ]]; then
-      notify_desktop "$LATEST was not installed: a smoke test failed (log: $DOC). The next update retries it."
+    # (2026-12-01). Once a tag, recorded only when shown: each run retries it.
+    if [[ "$(cat "$HOME/.claude/state/update-refused" 2>/dev/null)" != "$LATEST" ]] \
+       && notify_desktop "$LATEST was not installed: doctor.sh failed on it (log: $DOC). The next update retries it."; then
       mkdir -p "$HOME/.claude/state" && printf '%s\n' "$LATEST" > "$HOME/.claude/state/update-refused"
     fi
     exit 1
@@ -291,6 +292,7 @@ update() {
   fi
   if [[ "$OWN" == 1 ]]; then say "installed $LATEST (was ${INSTALLED:-none}) from $REPO"
   else say "installed $LATEST (was ${INSTALLED:-none}); to work on the clone again: git -C $REPO checkout $PREV"; fi
+  rm -f "$HOME/.claude/state/update-refused"   # a later refusal of any tag is news again
   disk_stamp force   # cp -p can date the new tool before today's stamp
 }
 
