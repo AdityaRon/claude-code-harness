@@ -445,17 +445,19 @@ tracker() {  # FILE STAMP CRONS_BLOCK [EXTRA_SECTION]
   { printf '# t\n\nSTATE: %s\n\n## Scope\nx\n\n## Open\nx\n\n## Owed\nx\n\n## Settled\nx\n\n## Next on restart\n%s\n' "$2" "$3"
     [ -n "${4:-}" ] && printf '%s\n' "$4"; } > "$1"
 }
-NOWS=$(date -u +%Y-%m-%dT%H:%MZ)
+# A STATE: stamp taken at each write: one taken once goes stale on a slow run, and Stop
+# reports a stamp more than 300 s older than its write (hooks/memory-lint-stop.sh).
+nows() { date -u +%Y-%m-%dT%H:%MZ; }
 CR=$'Crons:\n- */30 9-17 * * 1-5 check the PR queue\n- 0 8 * * * morning re-gate'
-tracker "$TRK/good.md" "$NOWS" "$CR"
+tracker "$TRK/good.md" "$(nows)" "$CR"
 check_eq "a well-formed tracker: silent, exit 0" "0" "$(lint_rc "$TRK/good.md")"
 tracker "$TRK/none.md" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "Crons: none"
 check_eq "Crons: none and a stamp with seconds: silent" "0" "$(lint_rc "$TRK/none.md")"
-tracker "$TRK/twice.md" "$NOWS" "$CR" $'\n## Scope\ny'
+tracker "$TRK/twice.md" "$(nows)" "$CR" $'\n## Scope\ny'
 check_contains "a second Scope: appended, not replaced" "once each, in that order" "$(lint "$TRK/twice.md")"
-tracker "$TRK/order.md" "$NOWS" "$CR"; sed -i.bak 's/^## Owed$/## Debts/' "$TRK/order.md"
+tracker "$TRK/order.md" "$(nows)" "$CR"; sed -i.bak 's/^## Owed$/## Debts/' "$TRK/order.md"
 check_contains "a renamed heading" "Scope|Open|Debts|Settled|Next on restart" "$(lint "$TRK/order.md")"
-tracker "$TRK/big.md" "$NOWS" "$CR" "$(head -c 6000 /dev/zero | tr '\0' x)"
+tracker "$TRK/big.md" "$(nows)" "$CR" "$(head -c 6000 /dev/zero | tr '\0' x)"
 check_contains "past 5,000 bytes" "past 5000" "$(lint "$TRK/big.md")"
 check_eq "TRACKER_MAX_BYTES raises it" "" "$(TRACKER_MAX_BYTES=9000 lint "$TRK/big.md" | grep 'past ')"
 tracker "$TRK/ahead.md" "$(date -u -r $(( $(date +%s) + 720 )) +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -d @$(( $(date +%s) + 720 )) +%Y-%m-%dT%H:%MZ)" "$CR"
@@ -467,15 +469,15 @@ tracker "$TRK/bad.md" "yesterday afternoon" "$CR"
 check_contains "a stamp that is not UTC ISO" "is not a UTC time" "$(lint "$TRK/bad.md")"
 { printf '## Scope\n## Open\n## Owed\n## Settled\n## Next on restart\nCrons: none\n'; } > "$TRK/nostamp.md"
 check_contains "no STATE line" "no \`STATE:\` line" "$(lint "$TRK/nostamp.md")"
-tracker "$TRK/nocron.md" "$NOWS" "next: merge"
+tracker "$TRK/nocron.md" "$(nows)" "next: merge"
 check_contains "no Crons line" "no \`Crons:\` line" "$(lint "$TRK/nocron.md")"
-tracker "$TRK/prose.md" "$NOWS" $'Crons:\n- every half hour, check the queue'
+tracker "$TRK/prose.md" "$(nows)" $'Crons:\n- every half hour, check the queue'
 check_contains "a cron in prose, not five fields" "without five fields and a prompt" "$(lint "$TRK/prose.md")"
-tracker "$TRK/inline.md" "$NOWS" "Crons: every morning"
+tracker "$TRK/inline.md" "$(nows)" "Crons: every morning"
 check_contains "Crons: with prose on its own line" "takes \`none\` or entries" "$(lint "$TRK/inline.md")"
-tracker "$TRK/noprompt.md" "$NOWS" $'Crons:\n- 0 8 * * *'
+tracker "$TRK/noprompt.md" "$(nows)" $'Crons:\n- 0 8 * * *'
 check_contains "a cron with no prompt" "without five fields and a prompt" "$(lint "$TRK/noprompt.md")"
-tracker "$TRK/noneplus.md" "$NOWS" $'Crons: none\n- 0 8 * * * morning re-gate'
+tracker "$TRK/noneplus.md" "$(nows)" $'Crons: none\n- 0 8 * * * morning re-gate'
 check_contains "Crons: none with an entry under it" "\`Crons: none\` with entries under it" "$(lint "$TRK/noneplus.md")"
 check_eq "a tracker finding exits 2 (handed to the model)" "2" "$(lint_rc "$TRK/nocron.md")"
 mkdir -p "$TMP/notes"; cp "$TRK/nocron.md" "$TMP/notes/nocron.md"
@@ -517,7 +519,7 @@ echo "=== STATE: is compared with the write it was recorded at, not with Stop ==
 SID=st-body-state
 tracker "$TRK/s1.md" "$(epoch_to_stamp $(( $(date +%s) - 3600 )))" "$CR"
 lint "$TRK/s1.md" >/dev/null
-tracker "$TRK/s1.md" "$NOWS" "$CR"
+tracker "$TRK/s1.md" "$(nows)" "$CR"
 lint "$TRK/s1.md" >/dev/null
 check_eq "body edit, then STATE edit: silent at Stop" "" "$(stop)"
 SID=st-body-only
@@ -525,7 +527,7 @@ tracker "$TRK/s2.md" "$(epoch_to_stamp $(( $(date +%s) - 3600 )))" "$CR"
 check_eq "body edit alone: silent at the write" "" "$(lint "$TRK/s2.md")"
 check_contains "body edit alone: reported at Stop, with the age" "s2.md: its STATE: stamp is 6" "$(stop)"
 SID=st-fresh
-tracker "$TRK/s3.md" "$NOWS" "$CR"
+tracker "$TRK/s3.md" "$(nows)" "$CR"
 lint "$TRK/s3.md" >/dev/null
 # Ten minutes pass between the write and Stop: the list and the stamp as they would then read.
 LATER=$(( $(date +%s) - 600 ))
@@ -597,7 +599,7 @@ pad "$L1/work.md" 8000
 check_eq "a pruned ledger under 20 KB with its archive beside it: silent" "" "$(lint "$L1/work.md" Edit)"
 
 L2="$TMP/l2/trackers"; mkdir -p "$L2"
-tracker "$L2/grown.md" "$NOWS" "$CR" "$(head -c 25000 /dev/zero | tr '\0' x)"
+tracker "$L2/grown.md" "$(nows)" "$CR" "$(head -c 25000 /dev/zero | tr '\0' x)"
 check_eq "a handoff grown past 20 KB is a ledger: its own edit is silent, exit 0" "0" "$(lint_rc "$L2/grown.md" 2>/dev/null)"
 check_eq "and prints nothing" "" "$(lint "$L2/grown.md")"
 check_contains "TRACKER_LEDGER_BYTES moves the line: then it is a handoff again" "past 5000" "$(TRACKER_LEDGER_BYTES=30000 lint "$L2/grown.md")"
@@ -616,7 +618,7 @@ pad "$L2B/notes.md" 6000
 check_eq "an unmarked notes.md: silent" "" "$(lint "$L2B/notes.md")"
 pad "$L2B/Weekly-HANDOFF-2.md" 600
 check_contains "the name matches in any case" "is named as a handoff" "$(lint "$L2B/Weekly-HANDOFF-2.md")"
-tracker "$L2B/y-handoff.md" "$NOWS" "$CR" "$(head -c 6000 /dev/zero | tr '\0' x)"
+tracker "$L2B/y-handoff.md" "$(nows)" "$CR" "$(head -c 6000 /dev/zero | tr '\0' x)"
 OUT=$(lint "$L2B/y-handoff.md")
 check_contains "a marked y-handoff.md gets the full lint" "past 5000" "$OUT"
 check_absent "and not the name finding" "is named as a handoff" "$OUT"
@@ -633,16 +635,16 @@ printf '## Scope\nx\n## Next on restart\nx\n' > "$L2B/marked.md"
 OUT=$(lint "$L2B/marked.md")
 check_contains "a ## Next on restart heading marks a handoff" "no \`STATE:\` line" "$OUT"
 check_contains "and its other findings stand" "once each, in that order" "$OUT"
-printf 'STATE: %s\n## Scope\nx\n' "$NOWS" > "$L2B/stated.md"
+printf 'STATE: %s\n## Scope\nx\n' "$(nows)" > "$L2B/stated.md"
 check_contains "a STATE: line marks a handoff" "no \`Crons:\` line" "$(lint "$L2B/stated.md")"
 printf '## Scope\nx\nCrons: none\n' > "$L2B/crons-only.md"
 check_contains "a Crons: line alone marks a handoff" "no \`STATE:\` line" "$(lint "$L2B/crons-only.md")"
 check_eq "CLAUDE_TRACKER_LINT=off: a handoff with findings is silent" "0" "$(CLAUDE_TRACKER_LINT=off lint_rc "$L2B/marked.md")"
-pad "$L2B/big-stated.md" 6000; printf '\nSTATE: %s\n' "$NOWS" >> "$L2B/big-stated.md"
+pad "$L2B/big-stated.md" 6000; printf '\nSTATE: %s\n' "$(nows)" >> "$L2B/big-stated.md"
 check_contains "a handoff past 5000: move, never delete" "never delete what has no other copy" "$(lint "$L2B/big-stated.md")"
 
 L3="$TMP/l3/trackers"; mkdir -p "$L3"
-tracker "$L3/handoff.md" "$NOWS" "$CR"
+tracker "$L3/handoff.md" "$(nows)" "$CR"
 check_eq "a handoff with no big sibling: silent" "" "$(lint "$L3/handoff.md")"
 pad "$L3/log.md" 26000
 pad "$L3/log-archive.md" 40000
@@ -670,7 +672,7 @@ L4="$TMP/l4/trackers"; mkdir -p "$L4"
 pad "$L4/tracker.md" 21000
 printf 'small\n' > "$L4/work-tracker.md"
 rf() {  # rf LINE...: lint a handoff that ends in these lines, from line 21
-  tracker "$L4/h.md" "$NOWS" "$CR" "$(printf '%s\n' "$@")"
+  tracker "$L4/h.md" "$(nows)" "$CR" "$(printf '%s\n' "$@")"
   lint "$L4/h.md"
 }
 fires()  { check_contains "fires: $1" "tells a session to read tracker.md (21000 bytes) first" "$(rf "$1")"; }

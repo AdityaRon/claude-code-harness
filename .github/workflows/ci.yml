@@ -46,6 +46,10 @@ jobs:
           echo "CCH_SKILLS_CLONE=$RUNNER_TEMP/skills" >> "$GITHUB_ENV"
 
       - name: Run the hook test suite
+        # An idle runner: guard-latency checks wall time here too, which catches a stall
+        # that burns no CPU. On a user's machine it checks CPU time only.
+        env:
+          GUARD_LATENCY_WALL_LIMIT: 10
         run: bash doctor.sh
 
   bench:
