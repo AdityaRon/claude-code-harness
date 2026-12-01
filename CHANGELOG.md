@@ -8,6 +8,62 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.30 (2026-12-01)
+
+Merged since v1.4.29: 3 PRs.
+
+### Security
+- guard-props: approve a full-guard false positive (#342) (#356)
+- env-guard: a bare env denies again (#237 step 9) (#354)
+
+### Other
+- skills.pin: v1.4.6 (#355)
+
+### Benchmark vs v1.4.29
+
+Gate script and corpus from `4a10a79` (v1.4.29): 515 payloads, 0 of them new in this change.
+
+
+
+2026-12-01T02:02:06Z, Linux 7.0.0-1020-azure x86_64, AMD EPYC 7763 64-Core Processor, python 3.14.4. Corpus ../../_temp/bench-gate.xykxn5/corpus.jsonl: 515 payloads (395 Bash, 36 Write, 31 Read, 23 Edit, 11 WebFetch, 10 Grep, 5 Monitor, 2 NotebookEdit, 2 MultiEdit), each run through both sides, alternating which side goes first. Hooks: the PreToolUse command hooks each side registers in config/settings.json, launched together as Claude Code does. Wait is from the first launch to the last exit, so hooks that share the cores pay for it; CPU is the sum of each hook's own. The per-hook table runs each hook alone. Process start here: `true` 0.7 ms, `bash -c :` 1.4 ms, `jq -n 1` 2.5 ms (p50 of 20), so only same-run comparisons are meaningful. A machine whose process start is slower pays it again for each process a hook starts: the last column is a hook's p50 past one `bash -c :`.
+
+| Tool class | calls | wait p50 | wait mean | wait p95 | CPU mean |
+|---|---:|---|---|---|---|
+| Bash | 395 | 67.7 → 67.2 ms (-1%) | 66.2 → 66.1 ms (-0%) | 125.4 → 126.8 ms (+1%) | 123.1 → 122.9 ms (-0%) |
+| WebFetch | 11 | 4.5 → 4.4 ms (-1%) | 4.5 → 4.4 ms (-1%) | 5.0 → 4.5 ms (-9%) | 4.2 → 4.2 ms (-1%) |
+| Read/Grep | 41 | 45.9 → 45.9 ms (-0%) | 51.3 → 51.2 ms (-0%) | 74.1 → 71.2 ms (-4%) | 61.7 → 61.5 ms (-0%) |
+| Write/Edit | 63 | 55.8 → 55.7 ms (-0%) | 59.0 → 59.1 ms (+0%) | 88.5 → 89.1 ms (+1%) | 134.1 → 134.1 ms (-0%) |
+| Monitor | 5 | 35.0 → 35.2 ms (+0%) | 48.7 → 48.5 ms (-0%) | 99.7 → 99.0 ms (-1%) | 85.6 → 86.5 ms (+1%) |
+| All | 515 | 57.5 → 57.4 ms (-0%) | 62.6 → 62.5 ms (-0%) | 123.7 → 123.7 ms (-0%) | 116.6 → 116.5 ms (-0%) |
+
+| Hook | runs | wall p50 | wall p95 | CPU mean | p50 past bash start |
+|---|---:|---|---|---|---|
+| bash-guards.sh | 400 | 67.2 → 67.5 ms (+0%) | 125.3 → 125.7 ms (+0%) | 118.4 → 118.4 ms (+0%) | 65.8 → 66.1 ms |
+| config-guard.sh | 63 | 16.0 → 16.0 ms (+0%) | 41.0 → 40.6 ms (-1%) | 24.1 → 24.0 ms (-1%) | 14.6 → 14.6 ms |
+| mod-gate.sh | 63 | 1.7 → 1.7 ms (-0%) | 11.2 → 11.1 ms (-0%) | 2.2 → 2.2 ms (+0%) | 0.3 → 0.3 ms |
+| secret-scanner.sh | 63 | 22.9 → 22.7 ms (-1%) | 76.5 → 76.9 ms (+0%) | 29.1 → 29.0 ms (-0%) | 21.5 → 21.3 ms |
+| sensitive-file-guard.sh | 104 | 45.5 → 45.4 ms (-0%) | 68.0 → 67.6 ms (-1%) | 51.9 → 52.0 ms (+0%) | 44.1 → 44.0 ms |
+| subagent-cache-guard.sh | 515 | 4.5 → 4.5 ms (-0%) | 4.7 → 4.7 ms (-1%) | 4.2 → 4.2 ms (+0%) | 3.1 → 3.0 ms |
+
+Processes started: each hook run alone once per payload under `strace -f`. Execs are execve calls past the hook's own bash; forks are new processes (clone, clone3, fork or vfork without CLONE_THREAD), a `$( )` among them. A machine that pays for each process start pays for both.
+
+| Hook | payloads | execs per payload | forks per payload | in all | payloads with more / fewer | not counted |
+|---|---:|---|---|---|---|---:|
+| bash-guards.sh | 400 | 21.88 → 21.87 | 66.67 → 66.59 | 35418 → 35383 | 0 / 1 | 0 |
+| config-guard.sh | 63 | 4.10 → 4.10 | 14.24 → 14.24 | 1155 → 1155 | 0 / 0 | 0 |
+| mod-gate.sh | 63 | 0.13 → 0.13 | 0.38 → 0.38 | 32 → 32 | 0 / 0 | 0 |
+| secret-scanner.sh | 63 | 6.65 → 6.65 | 18.95 → 18.95 | 1613 → 1613 | 0 / 0 | 0 |
+| sensitive-file-guard.sh | 104 | 12.10 → 12.10 | 29.25 → 29.25 | 4300 → 4300 | 0 / 0 | 0 |
+| subagent-cache-guard.sh | 515 | 0.00 → 0.00 | 0.00 → 0.00 | 0 → 0 | 0 / 0 | 0 |
+
+Decisions: 514 of 515 payloads got the same answer on both sides.
+
+| Payload | base | head |
+|---|---|---|
+| bash-env-sort `env | sort | head` | allow (silent) | deny (bash-guards.sh) |
+
+Gate: passed (p50 and p95 wait may not grow more than 20% and 5 ms, per class with at least 20 calls; every decision change must be intended; no payload's hooks may start more processes unless intended).
+
 ## v1.4.29 (2026-11-30)
 
 Merged since v1.4.28: 2 PRs.
