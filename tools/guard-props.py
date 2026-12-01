@@ -275,7 +275,7 @@ class Runner:
         self.lock = threading.Lock()
         self.mode = mode
 
-    def answer(self, hooks, cmd, extra=None):
+    def answer(self, hooks, cmd, extra=None, mode=None):
         """(decision, exit code, shadow rules) for CMD through HOOKS/bash-guards.sh."""
         with self.lock:
             self.n += 1
@@ -284,7 +284,7 @@ class Runner:
         env.update({k: str(v) for k, v in (extra or {}).items()})
         env['CLAUDE_SHADOW_LOG'] = log
         payload = json.dumps({'hook_event_name': 'PreToolUse', 'session_id': 'props', 'tool_name': 'Bash',
-                              'tool_input': {'command': cmd}, 'cwd': self.home, 'permission_mode': self.mode,
+                              'tool_input': {'command': cmd}, 'cwd': self.home, 'permission_mode': mode or self.mode,
                               'tool_use_id': 'props'}).encode()
         try:
             p = subprocess.run(['bash', os.path.join(hooks, 'bash-guards.sh')], input=payload, capture_output=True,
@@ -369,6 +369,16 @@ def fastpath(a, rng, run, tmp):
     gen = [c for c in generate(rng, a.n) + generate_paths(rng, a.n // 6, run.home) if not (c in seen or seen.add(c))]
     inputs += [(f'gen-{i}', c, None) for i, c in enumerate(gen)]
     res = pmap(lambda x: (run.answer(a.hooks, x[1], x[2]), run.answer(forced, x[1], x[2])), inputs, a.jobs)
+    # bash-guards leaves BG_AUTO_SKIP's guards out in auto mode, so the pass above never
+    # runs them there: each is also compared alone, in default mode.
+    alone = []
+    if run.mode == 'auto':
+        m = re.search(r'^BG_AUTO_SKIP=\(([^)]*)\)', open(os.path.join(a.hooks, 'bash-guards.sh')).read(), re.M)
+        alone = m.group(1).split() if m else []
+    for g in alone:
+        hs, fs = guard_only(a.hooks, g, os.path.join(tmp, 'hooks-side')), guard_only(forced, g, tmp)
+        res += pmap(lambda x: (run.answer(hs, x[1], x[2], 'default'), run.answer(fs, x[1], x[2], 'default')), inputs, a.jobs)
+    inputs = inputs + [(f'{rid} ({g} alone, default mode)', c, e) for g in alone for rid, c, e in inputs]
     # A call that timed out gave no answer: neither agreement nor a difference.
     late = [(x, timed_out(r, f)) for x, (r, f) in zip(inputs, res) if timed_out(r, f)]
     diffs = [(x, r, f) for x, (r, f) in zip(inputs, res) if r[0] != f[0] and not timed_out(r, f)]
@@ -378,8 +388,11 @@ def fastpath(a, rng, run, tmp):
         e = appr.get(x[1])
         no = approval(e, x[1], r, f, a.hooks, forced, run, tmp) if e and not x[2] else 'no entry' if not e else 'a payload with env'
         (bad if no else ok).append((x, r, f, e, no))
-    print(f"fastpath: {len(inputs)} commands ({len(rows)} corpus, {len(gen)} generated), forced to pass: "
+    n = len(inputs) // (1 + len(alone))
+    print(f"fastpath: {n} commands ({len(rows)} corpus, {len(gen)} generated), forced to pass: "
           f"{'; '.join(took)}: {len(bad)} answered differently.")
+    if alone:
+        print(f"  and alone in default mode, as bash-guards leaves them out in auto mode: {', '.join(alone)}")
     if late:
         print(f"  inconclusive, not counted ({len(late)}, a call timed out after {run.timeout} s): "
               + ', '.join(f'{x[0]} ({side})' for x, side in late))
@@ -387,7 +400,7 @@ def fastpath(a, rng, run, tmp):
         print(f"  approved, not counted ({len(ok)}, {os.path.relpath(a.approved, ROOT)}): "
               + ', '.join(f"{x[0]} ({e['issue']})" for x, r, f, e, no in ok))
     for (rid, cmd, _), r, f, e, no in bad:
-        line = 'in the corpus already' if not rid.startswith('gen-') else corpus_line(cmd, 'fastpath')
+        line = corpus_line(cmd, 'fastpath') if rid.startswith('gen-') else 'in the corpus already'
         print(f'  {rid}: {cmd!r}\n    hooks: {r[0]}\n    forced: {f[0]}\n    reason: {f[1] or r[1]}\n    corpus: {line}')
         if e:
             print(f"    approval refused ({e['issue']}): {no}")
@@ -502,8 +515,8 @@ def main():
     ap.add_argument('--corpus', default=os.path.join(ROOT, 'tests', 'bench-corpus.jsonl'))
     ap.add_argument('--disk-space', default=os.path.join(ROOT, 'bin', 'disk-space.py'))
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2)
-    ap.add_argument('--mode', default='auto', help="the payload's permission_mode; default runs every guard live, "
-                    "interpreter-guard too, which bash-guards leaves out in auto mode")
+    ap.add_argument('--mode', default='auto', help="the payload's permission_mode (auto when not given). In auto mode, "
+                    "fastpath also compares each guard bash-guards leaves out there (BG_AUTO_SKIP) alone, in default mode")
     ap.add_argument('--timeout', type=int, default=60, help='seconds a call may take before its answer is inconclusive')
     ap.add_argument('--force', default='', help='fastpath: comma-separated fast paths off by default to force too (none today)')
     ap.add_argument('--approved', default=os.path.join(ROOT, 'tests', 'guard-props-approved.jsonl'),

@@ -35,8 +35,9 @@ classifier allowed 75 of its 99 would-be asks on the personal machine, and a
 hand read of 74 found none harmful. `hooks/bash-guards.sh` now does not run it
 when `permission_mode` is `auto` (`BG_AUTO_SKIP`), which also takes its time
 off each call. Auto mode drops interpreter allow wildcards such as
-`Bash(python3:*)`, so the classifier sees inline code. In every other mode,
-and with no mode, it runs and asks as before.
+`Bash(python3:*)`, so the classifier sees inline code. In every other mode it
+runs and asks as before. A payload with no `permission_mode` (an older Claude
+Code), which counted as auto and was shadowed, now runs it, and it asks.
 
 These stay live:
 

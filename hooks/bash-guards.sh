@@ -108,7 +108,7 @@ fi
 [[ -n "$PRESET_JBARE" ]] && PRESET_NLBARE=""
 # bash-guards.skip beside this hook (~/.claude/hooks/) names guards to leave out,
 # one a line. It only takes names off the list above, so a missing or empty file
-# runs all seven, and a symlink is not read. In the hooks folder, a write to it is
+# runs all seven (six in auto mode, BG_AUTO_SKIP), and a symlink is not read. In the hooks folder, a write to it is
 # one config-guard asks about as it does for the guards themselves.
 BG_SKIP=" "
 if [[ -f "$BG_DIR/bash-guards.skip" && ! -L "$BG_DIR/bash-guards.skip" ]]; then

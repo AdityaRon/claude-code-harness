@@ -436,7 +436,8 @@ mpayload() { payload "$2" | jq -c --arg m "$1" '. + {permission_mode: $m}'; }   
 disp "$TMP/hk" "$(mpayload auto "$IG")"
 [[ -z "$OUT" && "$(fields)" == "${GUARDS/interpreter-guard /} " ]] \
   && pass "auto: interpreter-guard does not run, and nothing asks" || fail "auto skip" "$(fields) $OUT"
-for m in default acceptEdits plan bypassPermissions; do
+# Only exactly auto skips: a case, a space or a longer word runs it.
+for m in default acceptEdits plan bypassPermissions Auto ' auto' autoAccept; do
   disp "$TMP/hk" "$(mpayload "$m" "$IG")"
   [[ "$(dec "$OUT")" == ask && "$(last_timing)" == *$'\t'interpreter-guard=*:0:ask$'\t'* ]] \
     && pass "$m: interpreter-guard runs and asks" || fail "$m keeps interpreter-guard" "$(last_timing) $OUT"

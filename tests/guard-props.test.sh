@@ -78,17 +78,19 @@ fp_mutant config-typed config-guard.sh 's/^    FSRC=\$TARGET\$....\$PRESET_BARE.
 # Its glob rule taking only one / between names, as before #287's review: ~//.?ashrc gets past it.
 # The Runner's HOME holds .bashrc, so the full read's glob finds it and asks.
 fp_mutant config-one-slash config-guard.sh "s|^F_SEP=.*$|F_SEP='/'|" 1 'echo x >> ~//.?ashrc: '
-# bash-guards does not run interpreter-guard in auto mode (BG_AUTO_SKIP), so a fault
-# in its fast path shows only with --mode default.
+# bash-guards does not run interpreter-guard in auto mode (BG_AUTO_SKIP), so in auto
+# mode fastpath also compares it alone in default mode; CI and the daily run pass no --mode.
 jq -nc --arg c 'python3 -c "import os; print(os.environ)"' '{id: $c, tool_name: "Bash", tool_input: {command: $c}}' > "$TMP/ig.jsonl"
 mutant ig-no-python interpreter-guard.sh "s/^word_filter 'python\|/word_filter '/"
+gp --only fastpath --n 0 --corpus "$TMP/ig.jsonl" --hooks "$TMP/ig-no-python"
+[ "$RC" = 1 ] && grep -q ": 1 answered differently" "$TMP/out" && grep -q '^  and alone in default mode, .*: interpreter-guard$' "$TMP/out" \
+  && grep -q 'interpreter-guard alone, default mode' "$TMP/out" \
+  && pass "auto mode, as CI runs it: interpreter-guard's filter without python answers differently, alone" || fail "ig mutant, auto" "rc=$RC $(cat "$TMP/out")"
 gp --only fastpath --n 0 --corpus "$TMP/ig.jsonl" --hooks "$TMP/ig-no-python" --mode default
 [ "$RC" = 1 ] && grep -q ": 1 answered differently" "$TMP/out" \
-  && pass "default mode: interpreter-guard's filter without python answers differently" || fail "ig mutant, default" "rc=$RC $(cat "$TMP/out")"
-gp --only fastpath --n 0 --corpus "$TMP/ig.jsonl" --hooks "$TMP/ig-no-python"
-[ "$RC" = 0 ] && pass "auto mode cannot see that mutant: interpreter-guard does not run there" || fail "ig mutant, auto" "rc=$RC $(cat "$TMP/out")"
-gp --only fastpath --n 0 --corpus "$TMP/ig.jsonl" --mode default
-[ "$RC" = 0 ] && pass "default mode: the shipped interpreter-guard filter answers as its full read" || fail "ig shipped, default" "rc=$RC $(cat "$TMP/out")"
+  && pass "default mode: the same mutant answers differently" || fail "ig mutant, default" "rc=$RC $(cat "$TMP/out")"
+gp --only fastpath --n 0 --corpus "$TMP/ig.jsonl"
+[ "$RC" = 0 ] && pass "auto mode: the shipped interpreter-guard filter answers as its full read, alone" || fail "ig shipped, auto" "rc=$RC $(cat "$TMP/out")"
 # The generator spells a protected path each way the filter must see: a glob, //, /./,
 # /DIR/../, and ~, $HOME, ${HOME}, the home path, . or "$PWD" before it.
 D=$(python3 -c 'import importlib.util, random, sys
