@@ -84,12 +84,13 @@ if [ -n "$TRACKER" ]; then
   tadd() { TF="${TF}  - $1
 "; }
   WANT="Scope|Open|Owed|Settled|Next on restart"
-  # The headings as written (GOT), and H when one is a handoff's own: Scope, Owed or
-  # Next on restart, in any case, after tabs, before trailing punctuation.
-  R=$(awk '/^##/ { h = $0; sub(/^## */, "", h); sub(/[[:space:]]+$/, "", h); g = g (n++ ? "|" : "") h
-             l = tolower($0); sub(/^##[ \t]*/, "", l); sub(/[ \t\r:.;,!?-]+$/, "", l)
-             if (l == "scope" || l == "owed" || index(l, "next on restart") == 1) s = 1 }
-           END { printf "%s%s", (s ? "H" : "-"), g }' "$FILE")
+  # The headings as written (GOT; trailing U+00A0 and U+2000 to U+200A count as space,
+  # as lib.sh runs awk in the C locale), and H when they are a handoff's: one starting
+  # "Next on restart", or both a "Scope" and an "Owed" one; any case, after a tab.
+  R=$(awk '/^##/ { h = $0; sub(/^## */, "", h); sub(/(\302\240|\342\200[\200-\212]|\342\200\257|\343\200\200|[[:space:]])+$/, "", h)
+             g = g (n++ ? "|" : "") h; l = tolower($0); sub(/^##[ \t]*/, "", l)
+             if (index(l, "next on restart") == 1) x = 1; if (index(l, "scope") == 1) sc = 1; if (index(l, "owed") == 1) ow = 1 }
+           END { printf "%s%s", ((x || (sc && ow)) ? "H" : "-"), g }' "$FILE")
   HS=${R:0:1}; GOT=${R:1}
   # A weak mark: only a STATE: or Crons: line, on a file neither named nor headed as a
   # handoff, such as a ledger with a "last updated" stamp. Silent when a *-handoff*.md

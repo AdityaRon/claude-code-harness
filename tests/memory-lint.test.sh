@@ -637,10 +637,12 @@ OUT=$(lint "$L2B/marked.md")
 check_contains "a ## Next on restart heading marks a handoff" "no \`STATE:\` line" "$OUT"
 check_contains "and its other findings stand" "once each, in that order" "$OUT"
 WEAKMSG="only a \`STATE:\` or \`Crons:\` line marks it as a handoff"
-printf 'STATE: %s\n## Scope\nx\n' "$(nows)" > "$L2B/stated.md"
-check_contains "a STATE: line and a handoff's own heading mark a handoff" "no \`Crons:\` line" "$(lint "$L2B/stated.md")"
-printf '## Scope\nx\nCrons: none\n' > "$L2B/crons-only.md"
-check_contains "a Crons: line alone, with a handoff's own heading, marks a handoff" "no \`STATE:\` line" "$(lint "$L2B/crons-only.md")"
+printf 'STATE: %s\n## Scope\nx\n## Owed\nx\n' "$(nows)" > "$L2B/stated.md"
+check_contains "a STATE: line with Scope and Owed headings marks a handoff" "no \`Crons:\` line" "$(lint "$L2B/stated.md")"
+printf '## Scope\nx\n## Owed\nx\nCrons: none\n' > "$L2B/crons-only.md"
+check_contains "a Crons: line alone, with Scope and Owed, marks a handoff" "no \`STATE:\` line" "$(lint "$L2B/crons-only.md")"
+printf 'STATE: %s\n## Scope\nx\n' "$(nows)" > "$L2B/scope-only.md"
+check_contains "Scope alone is not a handoff's shape: a weak mark" "only a \`STATE:\`" "$(lint "$L2B/scope-only.md")"
 printf 'STATE: %s\n## Open\nx\n' "$(nows)" > "$L2B/stated-open.md"
 OUT=$(lint "$L2B/stated-open.md")
 check_contains "a STATE: line on a file headed as a ledger: a weak mark, one finding" "$WEAKMSG" "$OUT"
@@ -695,15 +697,27 @@ check_contains "a five-heading 6 KB file a handoff names: still a handoff, past 
 printf 'STATE: %s\n## Open\nx\n## Next on restart\nx\n' "$(nows)" > "$L4/plain.md"
 printf 'Plain: plain.md\n' >> "$L4/x-handoff.md"
 check_contains "a file with ## Next on restart a handoff names: still a handoff" "once each, in that order" "$(lint "$L4/plain.md")"
-# A real handoff whose last heading drifted, named plainly by another handoff: still a handoff.
-for v in 'Next on restart:' 'Next on Restart' 'Next on restart (read first)'; do
-  printf 'STATE: 2026-01-01T00:00Z\n## Scope\nx\n## Open\nx\n## Owed\nx\n## Settled\nx\n## %s\nx\nCrons: every morning\n' "$v" > "$L4/drift.md"
-  printf 'Drift: drift.md\n' >> "$L4/x-handoff.md"
-  check_contains "a handoff headed \"## $v\", named by another: the full lint" "once each, in that order" "$(lint "$L4/drift.md")"
+# A handoff whose Next on restart heading drifted, with no Scope or Owed to mark it, named
+# plainly by another handoff: still a handoff, so the full lint.
+printf 'Drift: drift.md\n' >> "$L4/x-handoff.md"
+for v in 'Next on restart:' 'Next on Restart' 'NEXT ON RESTART' 'Next on restart (read first)' $'\tNext on restart'; do
+  printf 'STATE: 2026-01-01T00:00Z\n## Open\nx\n##%s\nx\nCrons: every morning\n' "$( [ "${v:0:1}" = $'\t' ] && printf '%s' "$v" || printf ' %s' "$v")" > "$L4/drift.md"
+  check_contains "a handoff headed \"##$v\", named by another: the full lint" "once each, in that order" "$(lint "$L4/drift.md")"
 done
-printf 'STATE: %s\n## Open\nx\n##\tNext on restart\nx\n' "$(nows)" > "$L4/tabbed.md"
-printf 'Tabbed: tabbed.md\n' >> "$L4/x-handoff.md"
-check_absent "a tab after ## still heads a handoff" "$WEAKMSG" "$(lint "$L4/tabbed.md")"
+printf 'STATE: 2026-01-01T00:00Z\r\n## Open\r\nx\r\n## Next on restart\r\nx\r\n' > "$L4/drift.md"
+check_contains "the same with CRLF line ends: the full lint" "once each, in that order" "$(lint "$L4/drift.md")"
+# Scope and Owed headings with words after them, and Next steps for the last: a handoff.
+printf 'STATE: 2026-01-01T00:00Z\n## Scope (PR 1)\nx\n## Open\nx\n## Owed (y)\nx\n## Settled\nx\n## Next steps\nx\nCrons: none\n' > "$L4/drift.md"
+check_contains "Scope (PR 1) and Owed (y), named by another: the full lint" "once each, in that order" "$(lint "$L4/drift.md")"
+# A ledger headed Owed, with its own stamp, that its handoff names: silent.
+{ printf '# Owed items\nSTATE: %s\n## Owed\n' "$(nows)"; head -c 5000 /dev/zero | tr '\0' y; printf '\n## Settled\n- x\n'; } > "$L4/x-owed.md"
+printf 'Owed ledger: x-owed.md\n' >> "$L4/x-handoff.md"
+check_eq "a 5 KB ledger headed Owed, named by its handoff: silent, exit 0" "0" "$(lint_rc "$L4/x-owed.md")"
+# A trailing no-break or em space on a heading is space, as the old sed read it under UTF-8.
+printf 'STATE: %s\n\n## Scope\nx\n\n## Open\nx\n\n## Owed\nx\n\n## Settled\nx\n\n## Next on restart\302\240\n%s\n' "$(nows)" "$CR" > "$L4/nbsp-handoff.md"
+check_eq "a well-formed handoff whose last heading ends in U+00A0: silent" "" "$(lint "$L4/nbsp-handoff.md")"
+printf 'STATE: %s\n\n## Scope\342\200\203\nx\n\n## Open\nx\n\n## Owed\nx\n\n## Settled\nx\n\n## Next on restart\n%s\n' "$(nows)" "$CR" > "$L4/em-handoff.md"
+check_eq "and one ending in U+2003: silent" "" "$(lint "$L4/em-handoff.md")"
 # The whole filename, on both sides: a longer name does not count, punctuation after it does.
 L6="$TMP/l6/trackers"; mkdir -p "$L6"
 ledger "$L6/x-open-items.md" "$(nows)"
