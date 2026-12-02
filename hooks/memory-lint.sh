@@ -84,23 +84,34 @@ if [ -n "$TRACKER" ]; then
   tadd() { TF="${TF}  - $1
 "; }
   WANT="Scope|Open|Owed|Settled|Next on restart"
-  GOT=$(sed -n 's/^## *//p' "$FILE" | sed 's/[[:space:]]*$//' | paste -sd '|' -)
-  # A weak mark: only a STATE: or Crons: line, on a file neither named nor shaped as
-  # a handoff (no Next on restart), such as a ledger with a "last updated" stamp.
-  # Silent when a *-handoff*.md beside it names it (the whole filename, on a name
-  # boundary, read by builtins), else one finding. Never queued for Stop, and none of
-  # the size, stamp or Crons findings: those would push a ledger into a handoff's shape.
+  # The headings as written (GOT), and H when one is a handoff's own: Scope, Owed or
+  # Next on restart, in any case, after tabs, before trailing punctuation.
+  R=$(awk '/^##/ { h = $0; sub(/^## */, "", h); sub(/[[:space:]]+$/, "", h); g = g (n++ ? "|" : "") h
+             l = tolower($0); sub(/^##[ \t]*/, "", l); sub(/[ \t\r:.;,!?-]+$/, "", l)
+             if (l == "scope" || l == "owed" || index(l, "next on restart") == 1) s = 1 }
+           END { printf "%s%s", (s ? "H" : "-"), g }' "$FILE")
+  HS=${R:0:1}; GOT=${R:1}
+  # A weak mark: only a STATE: or Crons: line, on a file neither named nor headed as a
+  # handoff, such as a ledger with a "last updated" stamp. Silent when a *-handoff*.md
+  # beside it names it (the whole filename, on name boundaries, read by builtins up to
+  # TRACKER_LEDGER_BYTES), else one finding. Never queued for Stop, and none of the
+  # size, stamp or Crons findings: those would push a ledger into a handoff's shape.
   WEAK=1
   case "$BASE" in *-[Hh][Aa][Nn][Dd][Oo][Ff][Ff]*.md) WEAK="" ;; esac
-  case "|$GOT|" in *"|Next on restart|"*) WEAK="" ;; esac
+  [ "$HS" = H ] && WEAK=""
   if [ -n "$WEAK" ]; then
     for h in "${FILE%/*}"/*-[Hh][Aa][Nn][Dd][Oo][Ff][Ff]*.md; do
       case "$h" in *-archive.md) continue ;; esac
-      [ -f "$h" ] || continue
-      C=""; IFS= read -r -d '' C < "$h" || true
-      case "$C" in "$BASE"*|*[!A-Za-z0-9._-]"$BASE"*) exit 0 ;; esac
+      [ -f "$h" ] && [ -r "$h" ] || continue
+      C=""; IFS= read -r -d '' -n "$LB" C < "$h" || true
+      case "$C" in *"$BASE"*) ;; *) continue ;; esac
+      case "$C" in
+        "$BASE"|"$BASE"[!A-Za-z0-9._-]*|"$BASE".|"$BASE".[!A-Za-z0-9_-]*) exit 0 ;;
+        *[!A-Za-z0-9._-]"$BASE"|*[!A-Za-z0-9._-]"$BASE"[!A-Za-z0-9._-]*) exit 0 ;;
+        *[!A-Za-z0-9._-]"$BASE".|*[!A-Za-z0-9._-]"$BASE".[!A-Za-z0-9_-]*) exit 0 ;;
+      esac
     done
-    printf 'handoff lint on %s:\n  - its ## headings are "%s", and only a `STATE:` or `Crons:` line marks it as a handoff. If it is a handoff, give it Scope, Open, Owed, Settled, Next on restart, once each, in that order. If it is a ledger or a log, rename `STATE:` to `Updated:` and move its `Crons:` block into the handoff; this check then leaves the file alone. Change nothing else in it.\n(CLAUDE_TRACKER_LINT=off in settings.json env turns this off.)\n' "$BASE" "${GOT:-none}" >&2
+    printf 'handoff lint on %s:\n  - its ## headings are "%s", and only a `STATE:` or `Crons:` line marks it as a handoff. If it is a handoff, give it Scope, Open, Owed, Settled, Next on restart, once each, in that order. If it is a ledger or a log, rename `STATE:` to `Updated:` and move its `Crons:` block into a handoff; this check then leaves the file alone. Change nothing else in it.\n(CLAUDE_TRACKER_LINT=off in settings.json env turns this off.)\n' "$BASE" "${GOT:-none}" >&2
     exit 2
   fi
   [ "$GOT" = "$WANT" ] || tadd "its ## headings are \"${GOT:-none}\". A handoff has Scope, Open, Owed, Settled, Next on restart, once each, in that order."

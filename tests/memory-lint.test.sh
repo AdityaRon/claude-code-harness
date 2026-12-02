@@ -638,15 +638,19 @@ check_contains "a ## Next on restart heading marks a handoff" "no \`STATE:\` lin
 check_contains "and its other findings stand" "once each, in that order" "$OUT"
 WEAKMSG="only a \`STATE:\` or \`Crons:\` line marks it as a handoff"
 printf 'STATE: %s\n## Scope\nx\n' "$(nows)" > "$L2B/stated.md"
-OUT=$(lint "$L2B/stated.md")
-check_contains "a STATE: line on a file not shaped as a handoff: a weak mark, one finding" "$WEAKMSG" "$OUT"
-check_contains "it says how a ledger leaves the check" "rename \`STATE:\` to \`Updated:\` and move its \`Crons:\` block into the handoff" "$OUT"
+check_contains "a STATE: line and a handoff's own heading mark a handoff" "no \`Crons:\` line" "$(lint "$L2B/stated.md")"
+printf '## Scope\nx\nCrons: none\n' > "$L2B/crons-only.md"
+check_contains "a Crons: line alone, with a handoff's own heading, marks a handoff" "no \`STATE:\` line" "$(lint "$L2B/crons-only.md")"
+printf 'STATE: %s\n## Open\nx\n' "$(nows)" > "$L2B/stated-open.md"
+OUT=$(lint "$L2B/stated-open.md")
+check_contains "a STATE: line on a file headed as a ledger: a weak mark, one finding" "$WEAKMSG" "$OUT"
+check_contains "it says how a ledger leaves the check" "rename \`STATE:\` to \`Updated:\` and move its \`Crons:\` block into a handoff" "$OUT"
 check_eq "and it is the only finding" "1" "$(printf '%s\n' "$OUT" | grep -c '^  - ')"
 check_absent "no Crons finding for a weak mark" "no \`Crons:\` line" "$OUT"
-check_eq "exit 2" "2" "$(lint_rc "$L2B/stated.md")"
-printf '## Scope\nx\nCrons: none\n' > "$L2B/crons-only.md"
-OUT=$(lint "$L2B/crons-only.md")
-check_contains "a Crons: line alone: the same weak mark" "$WEAKMSG" "$OUT"
+check_eq "exit 2" "2" "$(lint_rc "$L2B/stated-open.md")"
+printf '## Open\nx\nCrons: none\n' > "$L2B/crons-open.md"
+OUT=$(lint "$L2B/crons-open.md")
+check_contains "a Crons: line alone on a ledger: the same weak mark" "$WEAKMSG" "$OUT"
 check_absent "no STATE finding for a weak mark" "no \`STATE:\` line" "$OUT"
 check_eq "CLAUDE_TRACKER_LINT=off: a handoff with findings is silent" "0" "$(CLAUDE_TRACKER_LINT=off lint_rc "$L2B/marked.md")"
 pad "$L2B/big-stated.md" 6000; printf '\nSTATE: %s\n' "$(nows)" >> "$L2B/big-stated.md"
@@ -691,6 +695,33 @@ check_contains "a five-heading 6 KB file a handoff names: still a handoff, past 
 printf 'STATE: %s\n## Open\nx\n## Next on restart\nx\n' "$(nows)" > "$L4/plain.md"
 printf 'Plain: plain.md\n' >> "$L4/x-handoff.md"
 check_contains "a file with ## Next on restart a handoff names: still a handoff" "once each, in that order" "$(lint "$L4/plain.md")"
+# A real handoff whose last heading drifted, named plainly by another handoff: still a handoff.
+for v in 'Next on restart:' 'Next on Restart' 'Next on restart (read first)'; do
+  printf 'STATE: 2026-01-01T00:00Z\n## Scope\nx\n## Open\nx\n## Owed\nx\n## Settled\nx\n## %s\nx\nCrons: every morning\n' "$v" > "$L4/drift.md"
+  printf 'Drift: drift.md\n' >> "$L4/x-handoff.md"
+  check_contains "a handoff headed \"## $v\", named by another: the full lint" "once each, in that order" "$(lint "$L4/drift.md")"
+done
+printf 'STATE: %s\n## Open\nx\n##\tNext on restart\nx\n' "$(nows)" > "$L4/tabbed.md"
+printf 'Tabbed: tabbed.md\n' >> "$L4/x-handoff.md"
+check_absent "a tab after ## still heads a handoff" "$WEAKMSG" "$(lint "$L4/tabbed.md")"
+# The whole filename, on both sides: a longer name does not count, punctuation after it does.
+L6="$TMP/l6/trackers"; mkdir -p "$L6"
+ledger "$L6/x-open-items.md" "$(nows)"
+for v in 'x-open-items.md.bak' 'x-open-items.mdx' 'x-open-items.md_old'; do
+  printf 'Ledger: %s\n' "$v" > "$L6/c-handoff.md"
+  check_contains "a handoff naming only $v: still the finding" "$WEAKMSG" "$(lint "$L6/x-open-items.md")"
+done
+for v in '(x-open-items.md)' 'x-open-items.md.' '`trackers/x-open-items.md`,' 'x-open-items.md'; do
+  printf 'Ledger: %s\n' "$v" > "$L6/c-handoff.md"
+  check_eq "a handoff naming it as $v: silent" "" "$(lint "$L6/x-open-items.md")"
+done
+printf 'Ledger: x-open-items.md\n' > "$L6/d-handoff.md"; chmod 000 "$L6/d-handoff.md"; rm "$L6/c-handoff.md"
+OUT=$(lint "$L6/x-open-items.md")
+check_absent "an unreadable handoff: no shell error in the output" "Permission denied" "$OUT"
+check_contains "and the finding stands, as nothing named it" "$WEAKMSG" "$OUT"
+chmod 600 "$L6/d-handoff.md"; rm "$L6/d-handoff.md"
+{ head -c 25000 /dev/zero | tr '\0' z; printf '\nLedger: x-open-items.md\n'; } > "$L6/e-handoff.md"
+check_contains "a handoff read only to TRACKER_LEDGER_BYTES: a name past it does not count" "$WEAKMSG" "$(lint "$L6/x-open-items.md")"
 
 L3="$TMP/l3/trackers"; mkdir -p "$L3"
 tracker "$L3/handoff.md" "$(nows)" "$CR"
