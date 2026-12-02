@@ -702,22 +702,32 @@ check_contains "a file with ## Next on restart a handoff names: still a handoff"
 printf 'Drift: drift.md\n' >> "$L4/x-handoff.md"
 for v in 'Next on restart:' 'Next on Restart' 'NEXT ON RESTART' 'Next on restart (read first)' $'\tNext on restart'; do
   printf 'STATE: 2026-01-01T00:00Z\n## Open\nx\n##%s\nx\nCrons: every morning\n' "$( [ "${v:0:1}" = $'\t' ] && printf '%s' "$v" || printf ' %s' "$v")" > "$L4/drift.md"
-  check_contains "a handoff headed \"##$v\", named by another: the full lint" "once each, in that order" "$(lint "$L4/drift.md")"
+  OUT=$(lint "$L4/drift.md")
+  check_contains "a handoff headed \"##$v\", named by another: the full lint" "once each, in that order" "$OUT"
+  check_absent "and not the weak-mark finding" "$WEAKMSG" "$OUT"
 done
 printf 'STATE: 2026-01-01T00:00Z\r\n## Open\r\nx\r\n## Next on restart\r\nx\r\n' > "$L4/drift.md"
-check_contains "the same with CRLF line ends: the full lint" "once each, in that order" "$(lint "$L4/drift.md")"
+OUT=$(lint "$L4/drift.md")
+check_contains "the same with CRLF line ends: the full lint" "once each, in that order" "$OUT"
+check_absent "and not the weak-mark finding" "$WEAKMSG" "$OUT"
 # Scope and Owed headings with words after them, and Next steps for the last: a handoff.
 printf 'STATE: 2026-01-01T00:00Z\n## Scope (PR 1)\nx\n## Open\nx\n## Owed (y)\nx\n## Settled\nx\n## Next steps\nx\nCrons: none\n' > "$L4/drift.md"
-check_contains "Scope (PR 1) and Owed (y), named by another: the full lint" "once each, in that order" "$(lint "$L4/drift.md")"
+OUT=$(lint "$L4/drift.md")
+check_contains "Scope (PR 1) and Owed (y), named by another: the full lint" "once each, in that order" "$OUT"
+check_absent "and not the weak-mark finding" "$WEAKMSG" "$OUT"
 # A ledger headed Owed, with its own stamp, that its handoff names: silent.
 { printf '# Owed items\nSTATE: %s\n## Owed\n' "$(nows)"; head -c 5000 /dev/zero | tr '\0' y; printf '\n## Settled\n- x\n'; } > "$L4/x-owed.md"
 printf 'Owed ledger: x-owed.md\n' >> "$L4/x-handoff.md"
 check_eq "a 5 KB ledger headed Owed, named by its handoff: silent, exit 0" "0" "$(lint_rc "$L4/x-owed.md")"
-# A trailing no-break or em space on a heading is space, as the old sed read it under UTF-8.
-printf 'STATE: %s\n\n## Scope\nx\n\n## Open\nx\n\n## Owed\nx\n\n## Settled\nx\n\n## Next on restart\302\240\n%s\n' "$(nows)" "$CR" > "$L4/nbsp-handoff.md"
-check_eq "a well-formed handoff whose last heading ends in U+00A0: silent" "" "$(lint "$L4/nbsp-handoff.md")"
-printf 'STATE: %s\n\n## Scope\342\200\203\nx\n\n## Open\nx\n\n## Owed\nx\n\n## Settled\nx\n\n## Next on restart\n%s\n' "$(nows)" "$CR" > "$L4/em-handoff.md"
-check_eq "and one ending in U+2003: silent" "" "$(lint "$L4/em-handoff.md")"
+# A trailing Unicode space on a heading is space, as macOS sed read it under UTF-8.
+for u in '\302\240:U+00A0' '\341\232\200:U+1680' '\342\200\200:U+2000' '\342\200\203:U+2003' '\342\200\212:U+200A' \
+         '\342\200\250:U+2028' '\342\200\251:U+2029' '\342\200\257:U+202F' '\342\201\237:U+205F' '\343\200\200:U+3000'; do
+  # shellcheck disable=SC2059  # the format carries the octal escape on purpose
+  printf "STATE: %s\n\n## Scope\nx\n\n## Open\nx\n\n## Owed\nx\n\n## Settled\nx\n\n## Next on restart${u%%:*}\n%s\n" "$(nows)" "$CR" > "$L4/space-handoff.md"
+  check_eq "a well-formed handoff whose last heading ends in ${u#*:}: silent" "" "$(lint "$L4/space-handoff.md")"
+done
+printf 'STATE: %s\n\n## Scope\nx\n\n## Open\nx\n\n## Owed\nx\n\n## Settled\nx\n\n## Next on restart\342\200\213\n%s\n' "$(nows)" "$CR" > "$L4/space-handoff.md"
+check_contains "U+200B, not a space, stays in the heading" "once each, in that order" "$(lint "$L4/space-handoff.md")"
 # The whole filename, on both sides: a longer name does not count, punctuation after it does.
 L6="$TMP/l6/trackers"; mkdir -p "$L6"
 ledger "$L6/x-open-items.md" "$(nows)"

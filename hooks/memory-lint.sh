@@ -84,10 +84,11 @@ if [ -n "$TRACKER" ]; then
   tadd() { TF="${TF}  - $1
 "; }
   WANT="Scope|Open|Owed|Settled|Next on restart"
-  # The headings as written (GOT; trailing U+00A0 and U+2000 to U+200A count as space,
-  # as lib.sh runs awk in the C locale), and H when they are a handoff's: one starting
-  # "Next on restart", or both a "Scope" and an "Owed" one; any case, after a tab.
-  R=$(awk '/^##/ { h = $0; sub(/^## */, "", h); sub(/(\302\240|\342\200[\200-\212]|\342\200\257|\343\200\200|[[:space:]])+$/, "", h)
+  # The headings as written (GOT), less the trailing spaces macOS sed stripped under
+  # UTF-8 (lib.sh runs awk in the C locale): U+00A0, U+1680, U+2000 to U+200A, U+2028,
+  # U+2029, U+202F, U+205F, U+3000. H when they are a handoff's: one starting "Next on
+  # restart", or both a "Scope" and an "Owed" one; any case, after a tab.
+  R=$(awk '/^##/ { h = $0; sub(/^## */, "", h); sub(/(\302\240|\341\232\200|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200|[[:space:]])+$/, "", h)
              g = g (n++ ? "|" : "") h; l = tolower($0); sub(/^##[ \t]*/, "", l)
              if (index(l, "next on restart") == 1) x = 1; if (index(l, "scope") == 1) sc = 1; if (index(l, "owed") == 1) ow = 1 }
            END { printf "%s%s", ((x || (sc && ow)) ? "H" : "-"), g }' "$FILE")
