@@ -29,7 +29,7 @@ What worked: each long session keeps a short handoff file, and is replaced by a 
   - `Crons:`.
 
   Keep it under 5 KB, replaced in place, never appended.
-- **memory-lint** checks a file under `trackers/` once it is marked as a handoff by a `STATE:` or `Crons:` line or a `## Next on restart` heading. A file named `*-handoff*.md` without a marker gets one finding asking for one (v1.4.15).
+- **memory-lint** checks a file under `trackers/` once it is marked as a handoff by a `STATE:` or `Crons:` line or a `## Next on restart` heading. A file named `*-handoff*.md` without a marker gets one finding asking for one (v1.4.15). A ledger with its own `STATE:` stamp is left alone once the handoff beside it names it; otherwise it gets one finding, asking to rename the stamp to `Updated:` and never to shrink it.
 - **Keep the same session name.** Other sessions and your own routing reach a session by name ([session-routing.md](session-routing.md)).
 - **Point at big ledgers** instead of copying them, and read a ledger by slice (`grep`, `sed -n`). `tracker-prune.py FILE` lists the settled rows it would move to `<name>-archive.md`. It moves table rows with a Status column, `- [x]` items and `DONE:` bullets, never headings, prose or anything in a code fence.
 - **`/clear` in the old session does the same in place:** a new transcript under the same name, flags and job folder, with nothing to delete. It needs someone to type it, and then a prompt to read the handoff.
