@@ -459,6 +459,7 @@ tracker "$TRK/order.md" "$(nows)" "$CR"; sed -i.bak 's/^## Owed$/## Debts/' "$TR
 check_contains "a renamed heading" "Scope|Open|Debts|Settled|Next on restart" "$(lint "$TRK/order.md")"
 tracker "$TRK/big.md" "$(nows)" "$CR" "$(head -c 6000 /dev/zero | tr '\0' x)"
 check_contains "past 5,000 bytes" "past 5000" "$(lint "$TRK/big.md")"
+check_contains "a handoff past 5000: move, never delete" "never delete what has no other copy" "$(lint "$TRK/big.md")"
 check_eq "TRACKER_MAX_BYTES raises it" "" "$(TRACKER_MAX_BYTES=9000 lint "$TRK/big.md" | grep 'past ')"
 tracker "$TRK/ahead.md" "$(date -u -r $(( $(date +%s) + 720 )) +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -d @$(( $(date +%s) + 720 )) +%Y-%m-%dT%H:%MZ)" "$CR"
 check_contains "a stamp 12 min ahead of the clock" "min ahead of the clock" "$(lint "$TRK/ahead.md")"
@@ -635,13 +636,61 @@ printf '## Scope\nx\n## Next on restart\nx\n' > "$L2B/marked.md"
 OUT=$(lint "$L2B/marked.md")
 check_contains "a ## Next on restart heading marks a handoff" "no \`STATE:\` line" "$OUT"
 check_contains "and its other findings stand" "once each, in that order" "$OUT"
+WEAKMSG="only a \`STATE:\` or \`Crons:\` line marks it as a handoff"
 printf 'STATE: %s\n## Scope\nx\n' "$(nows)" > "$L2B/stated.md"
-check_contains "a STATE: line marks a handoff" "no \`Crons:\` line" "$(lint "$L2B/stated.md")"
+OUT=$(lint "$L2B/stated.md")
+check_contains "a STATE: line on a file not shaped as a handoff: a weak mark, one finding" "$WEAKMSG" "$OUT"
+check_contains "it says how a ledger leaves the check" "rename \`STATE:\` to \`Updated:\` and move its \`Crons:\` block into the handoff" "$OUT"
+check_eq "and it is the only finding" "1" "$(printf '%s\n' "$OUT" | grep -c '^  - ')"
+check_absent "no Crons finding for a weak mark" "no \`Crons:\` line" "$OUT"
+check_eq "exit 2" "2" "$(lint_rc "$L2B/stated.md")"
 printf '## Scope\nx\nCrons: none\n' > "$L2B/crons-only.md"
-check_contains "a Crons: line alone marks a handoff" "no \`STATE:\` line" "$(lint "$L2B/crons-only.md")"
+OUT=$(lint "$L2B/crons-only.md")
+check_contains "a Crons: line alone: the same weak mark" "$WEAKMSG" "$OUT"
+check_absent "no STATE finding for a weak mark" "no \`STATE:\` line" "$OUT"
 check_eq "CLAUDE_TRACKER_LINT=off: a handoff with findings is silent" "0" "$(CLAUDE_TRACKER_LINT=off lint_rc "$L2B/marked.md")"
 pad "$L2B/big-stated.md" 6000; printf '\nSTATE: %s\n' "$(nows)" >> "$L2B/big-stated.md"
-check_contains "a handoff past 5000: move, never delete" "never delete what has no other copy" "$(lint "$L2B/big-stated.md")"
+OUT=$(lint "$L2B/big-stated.md")
+check_contains "a 6 KB weak mark: the weak finding" "$WEAKMSG" "$OUT"
+check_absent "and never told to shrink" "past 5000" "$OUT"
+
+echo ""
+echo "=== trackers/: a ledger its handoff names, with a stamp of its own ==="
+ledger() {  # ledger FILE STAMP: a 6 KB open-items ledger carrying a STATE: stamp
+  { printf '# open items\n\nSTATE: %s\n\n## Open\n' "$2"; head -c 6000 /dev/zero | tr '\0' y; printf '\n\n## Settled\nx\n'; } > "$1"
+}
+L4="$TMP/l4/trackers"; mkdir -p "$L4"
+tracker "$L4/x-handoff.md" "$(nows)" "$CR" "Ledger: trackers/x-open-items.md, read by slice."
+ledger "$L4/x-open-items.md" "$(nows)"
+check_eq "a 6 KB ledger with a stamp, named by the handoff beside it: silent, exit 0" "0" "$(lint_rc "$L4/x-open-items.md")"
+check_eq "and no output" "" "$(lint "$L4/x-open-items.md")"
+SID=ledger-stop
+ledger "$L4/x-open-items.md" "$(epoch_to_stamp $(( $(date +%s) - 3600 )))"
+lint "$L4/x-open-items.md" >/dev/null
+check_eq "its hour-old stamp: Stop is silent too, as it was never queued" "" "$(stop)"
+SID=weak-stop
+L5="$TMP/l5/trackers"; mkdir -p "$L5"
+ledger "$L5/solo-open-items.md" "$(epoch_to_stamp $(( $(date +%s) - 3600 )))"
+OUT=$(lint "$L5/solo-open-items.md")
+check_eq "an unnamed ledger with an hour-old stamp: one finding at the write" "1" "$(printf '%s\n' "$OUT" | grep -c '^  - ')"
+check_eq "and Stop adds nothing" "" "$(stop)"
+SID=tsess
+cp "$L4/x-open-items.md" "$L5/x-open-items.md"
+check_contains "the name in a handoff in another folder: still the finding" "$WEAKMSG" "$(lint "$L5/x-open-items.md")"
+tracker "$L5/a-handoff.md" "$(nows)" "$CR" "Ledger: x-open-items, read by slice."
+check_contains "a handoff naming only the stem: still the finding" "$WEAKMSG" "$(lint "$L5/x-open-items.md")"
+tracker "$L5/a-handoff.md" "$(nows)" "$CR" "Ledger: big-x-open-items.md."
+check_contains "a handoff naming a longer file that ends in the name: still the finding" "$WEAKMSG" "$(lint "$L5/x-open-items.md")"
+rm "$L5/a-handoff.md"; printf 'x-open-items.md\n' > "$L5/old-handoff-archive.md"
+check_contains "an archived handoff naming it: still the finding" "$WEAKMSG" "$(lint "$L5/x-open-items.md")"
+printf 'x-open-items.md is the ledger.\n' > "$L5/b-handoff.md"
+check_eq "a handoff opening with the name: silent" "" "$(lint "$L5/x-open-items.md")"
+tracker "$L4/notes.md" "$(nows)" "$CR" "$(head -c 6000 /dev/zero | tr '\0' x)"
+printf 'Notes: notes.md\n' >> "$L4/x-handoff.md"
+check_contains "a five-heading 6 KB file a handoff names: still a handoff, past 5000" "past 5000" "$(lint "$L4/notes.md")"
+printf 'STATE: %s\n## Open\nx\n## Next on restart\nx\n' "$(nows)" > "$L4/plain.md"
+printf 'Plain: plain.md\n' >> "$L4/x-handoff.md"
+check_contains "a file with ## Next on restart a handoff names: still a handoff" "once each, in that order" "$(lint "$L4/plain.md")"
 
 L3="$TMP/l3/trackers"; mkdir -p "$L3"
 tracker "$L3/handoff.md" "$(nows)" "$CR"

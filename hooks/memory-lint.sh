@@ -62,10 +62,9 @@ BASE=${FILE##*/}
 # ---- trackers/: only a handoff is linted -------------------------------------
 # A handoff is what a restart reads whole (rules/working-agreement.md): at most
 # TRACKER_LEDGER_BYTES, no archive beside it, and marked by a STATE: or Crons:
-# line or a "## Next on restart" heading; a file named *-handoff*.md without one gets a single
-# finding saying so. Everything else in a trackers/ folder (ledgers,
-# reports, logs) is not linted on its own writes: a finding there could lead a
-# session to cut a file that has no other copy.
+# line or a "## Next on restart" heading. Ledgers, reports and logs are not linted
+# on their own writes: a finding there could lead a session to cut a file that has
+# no other copy. An unmarked *-handoff*.md gets one finding; so does a weak mark.
 if [ -n "$TRACKER" ]; then
   LB=${TRACKER_LEDGER_BYTES:-20000}
   TB=$(( $(wc -c < "$FILE") ))
@@ -86,7 +85,25 @@ if [ -n "$TRACKER" ]; then
 "; }
   WANT="Scope|Open|Owed|Settled|Next on restart"
   GOT=$(sed -n 's/^## *//p' "$FILE" | sed 's/[[:space:]]*$//' | paste -sd '|' -)
-  [ "$GOT" = "$WANT" ] || tadd "its ## headings are \"${GOT:-none}\". A handoff has Scope, Open, Owed, Settled, Next on restart, once each, in that order. If this file is not a handoff, leave it as it is."
+  # A weak mark: only a STATE: or Crons: line, on a file neither named nor shaped as
+  # a handoff (no Next on restart), such as a ledger with a "last updated" stamp.
+  # Silent when a *-handoff*.md beside it names it (the whole filename, on a name
+  # boundary, read by builtins), else one finding. Never queued for Stop, and none of
+  # the size, stamp or Crons findings: those would push a ledger into a handoff's shape.
+  WEAK=1
+  case "$BASE" in *-[Hh][Aa][Nn][Dd][Oo][Ff][Ff]*.md) WEAK="" ;; esac
+  case "|$GOT|" in *"|Next on restart|"*) WEAK="" ;; esac
+  if [ -n "$WEAK" ]; then
+    for h in "${FILE%/*}"/*-[Hh][Aa][Nn][Dd][Oo][Ff][Ff]*.md; do
+      case "$h" in *-archive.md) continue ;; esac
+      [ -f "$h" ] || continue
+      C=""; IFS= read -r -d '' C < "$h" || true
+      case "$C" in "$BASE"*|*[!A-Za-z0-9._-]"$BASE"*) exit 0 ;; esac
+    done
+    printf 'handoff lint on %s:\n  - its ## headings are "%s", and only a `STATE:` or `Crons:` line marks it as a handoff. If it is a handoff, give it Scope, Open, Owed, Settled, Next on restart, once each, in that order. If it is a ledger or a log, rename `STATE:` to `Updated:` and move its `Crons:` block into the handoff; this check then leaves the file alone. Change nothing else in it.\n(CLAUDE_TRACKER_LINT=off in settings.json env turns this off.)\n' "$BASE" "${GOT:-none}" >&2
+    exit 2
+  fi
+  [ "$GOT" = "$WANT" ] || tadd "its ## headings are \"${GOT:-none}\". A handoff has Scope, Open, Owed, Settled, Next on restart, once each, in that order."
   TMAX=${TRACKER_MAX_BYTES:-5000}
   [ "$TB" -le "$TMAX" ] || tadd "it is $TB bytes, past $TMAX. Move what a restart does not need into a memory, the PR or a ledger; never delete what has no other copy."
   pend handoff "$FILE"
