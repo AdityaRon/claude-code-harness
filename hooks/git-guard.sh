@@ -319,6 +319,34 @@ if printf '%s\n' "$CMD" | grep -qE "$RE_STASH_DROP"; then
 fi
 # worktree remove --force runs: its ask was approved every time in 30 days (#237).
 
+# CD_DIR: where the checked segments ($3) run, for a call that opens `cd PATH &&`.
+# No bare name (CDPATH) or .. (logical cd vs git -C's physical), and only && up to
+# the last segment: past ; || & or |, it runs in .cwd when the cd fails.
+cd_dir() {   # RAW CWD SEGS: RAW as separate_groups then normalize_wrappers read it
+  local raw=$1 w rest last pre
+  CD_DIR=$2
+  printf '%s\n' "$raw" | grep -qE "${A}(cd|pushd|popd|chdir)\b" || return 0
+  [[ "$raw" != *$'\n'* ]] || return 1
+  [[ "$raw" =~ ^[[:space:]]*cd[[:space:]]+([^[:space:]]+)[[:space:]]*'&&'(.*)$ ]] || return 1
+  w=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
+  printf '%s\n' "$rest" | grep -qE "${A}(cd|pushd|popd|chdir)\b" && return 1
+  [[ "$w" =~ ^[A-Za-z0-9._/~+@%:=,-]+$ && "/$w/" != */../* ]] || return 1
+  # shellcheck disable=SC2088  # '~/' is the tilde as typed; it is expanded here
+  case "$w" in
+    '~') w=$HOME ;;
+    '~/'*) w="$HOME/${w#\~/}" ;;
+    /*) ;;
+    .|./*) [[ -n "$2" ]] || return 1; w="$2/$w" ;;
+    *) return 1 ;;
+  esac
+  [[ -n "$w" && "$w" == /* ]] || return 1
+  last=${3##*$'\n'}
+  [[ -n "$last" && "$rest" == *"$last"* ]] || return 1
+  pre=${rest%"$last"*}; pre=${pre//&&/}
+  [[ "$pre" != *[\;\|\&]* ]] || return 1
+  CD_DIR=$w
+}
+
 # --- Remote branch deletion (push --delete, -d, <remote> :branch) -------
 # Runs when a ref this push leaves in place holds the tip the remote reports.
 # ls-remote, not the tracking ref: that is stale once someone else pushes.
@@ -347,10 +375,11 @@ push_delete_safe() {
   raw=$(separate_groups "$PROOF_TEXT")
   printf '%s\n' "$raw" | grep -qiE '(^|[^A-Za-z0-9_])xargs([^A-Za-z0-9_]|$)' && return 1
   raw=$(normalize_wrappers "$raw")
-  printf '%s\n' "$raw" | grep -qE "${A}(cd|pushd)\b" && return 1
   # A local delete in the same call: each check would count the ref the other removes.
   [[ $(gate_segments branch "\s${BRANCH_DEL}") -eq 0 ]] || return 1
   segs=$(printf '%s\n' "$raw" | grep -oE "${A}${GIT}push\s+[^|;&]*" | sed -E 's/^[|&;`$( ]*//')
+  cd_dir "$raw" "$cwd" "$segs" || return 1
+  cwd=$CD_DIR
   while IFS= read -r seg; do
     printf '%s\n' "$seg" | grep -qE "\s${PUSH_DEL}" || continue
     read -ra t <<<"$seg"
@@ -427,8 +456,9 @@ fi
 # What a broad add would stage, git status lists (porcelain paths are always
 # repo-relative, so a subdirectory's `.` is covered by a superset). Deny only
 # when one of those paths is a credential file; a clean broad add runs. -f adds
-# ignored files status does not list, and a cd, xargs, or a path in a variable
-# hides the repo: each keeps the deny. Named paths are not checked here.
+# ignored files status does not list, and a cd cd_dir cannot follow, xargs, or a
+# path in a variable hides the repo: each keeps the deny. Named paths are not
+# checked here.
 SENSITIVE_PATH="$(IFS='|'; printf '%s' "${CREDENTIAL_FILES[*]}")|\.env[.-]|id_rsa|id_ed25519|\.aws/credentials"
 FOUND=""
 broad_add_safe() {
@@ -438,8 +468,9 @@ broad_add_safe() {
   # xargs appends stdin, which can hold -f; normalize_wrappers would hide it.
   printf '%s\n' "$raw" | grep -qiE '(^|[^A-Za-z0-9_])xargs([^A-Za-z0-9_]|$)' && return 1
   raw=$(normalize_wrappers "$raw")
-  printf '%s\n' "$raw" | grep -qE "${A}(cd|pushd)\b" && return 1
   segs=$(printf '%s\n' "$raw" | grep -oE "${A}${GIT}add\s+[^|;&]*" | sed -E 's/^[|&;`$( ]*//')
+  cd_dir "$raw" "$cwd" "$segs" || return 1
+  cwd=$CD_DIR
   while IFS= read -r seg; do
     printf '%s\n' "$seg" | grep -qE "\s(--\s+)?${BROAD}([[:space:]]|$)" || continue
     read -ra t <<<"$seg"
@@ -486,7 +517,7 @@ if printf '%s\n' "$CMD" | grep -qE "$RE_BROAD_ADD" && ! proved_in_each_reading b
   if [[ -n "$FOUND" ]]; then
     emit_deny "Blocked: this broad git add would stage $FOUND, a credential file. Stage files by name instead."
   else
-    emit_deny "Blocked: broad git add (., ./, -A, --all) may stage sensitive files, and this guard could not list what it would stage (a cd first, -f, or a repo it cannot find). Stage files by name instead."
+    emit_deny "Blocked: broad git add (., ./, -A, --all) may stage sensitive files, and this guard could not list what it would stage (a cd it cannot follow, -f, or a repo it cannot find). Stage files by name, or name the repo: \`git -C <path> add ...\`."
   fi
   exit 0
 fi
