@@ -172,6 +172,22 @@ bg_woke() {
   (( w > BG_AT )) || return 1
   BG_END=$((BG_S0 + w - BG_AT + BG_DEADLINE))
 }
+# A call still waiting CLAUDE_GUARD_SLOW seconds (30) in gets one line in a log of
+# its own, as guard-timing.log's readers count its rows. The load is a second line
+# once the first is out: on macOS it costs a fork, taken only here.
+BG_SLOW=${CLAUDE_GUARD_SLOW:-30}
+case "$BG_SLOW" in ''|*[!0-9]*) BG_SLOW=30 ;; esac
+BG_SLOW=$((10#$BG_SLOW)) BG_SLOWED=""; (( BG_SLOW > 0 )) || BG_SLOW=30
+BG_SLOW_LOG=${CLAUDE_GUARD_SLOW_LOG:-$HOME/.claude/logs/guard-slow.log}; BG_SLOW_LOG=${BG_SLOW_LOG/#\~/$HOME}
+bg_slow() {   # bg_slow WHAT: slow=N<tab>waiting=GUARD, stopped=SIG..., or startup=N
+  local i a="" id=${PRESET_ID:--} load=""
+  for (( i = 0; i < BG_AT_I; i++ )); do a="$a,${BG_RUN[i]}"; done
+  id=${id//[$'\t\n']/ }
+  { printf '%s\t%s\t%s\tanswered=%s%s\n' "$id" "${PRESET_TOOL:--}" "$1" "${a#,}" "${BG_AT:+$'\t'at=$BG_AT}" >> "$BG_SLOW_LOG"; } 2>/dev/null
+  if [[ -r /proc/loadavg ]]; then read -r load < /proc/loadavg; load=${load% *}; load=${load% *}
+  else load=$("$BG_SYSCTL" -n vm.loadavg 2>/dev/null); load=${load//[\{\}]/}; load=${load# }; load=${load% }; fi
+  { printf '%s\tload=%s\n' "$id" "${load:-?}" >> "$BG_SLOW_LOG"; } 2>/dev/null
+}
 # TERM, HUP or INT here stops each guard not yet read, then this hook dies of it.
 # One that comes while the guards are being started waits for the last start: a
 # guard started but not yet in BG_PID would not be stopped.
@@ -179,6 +195,7 @@ bg_stop() {
   local i
   [[ -n "$BG_STARTING" ]] && { BG_SIG=${BG_SIG:-$1}; return 0; }
   for (( i = BG_AT_I; i < ${#BG_PID[@]}; i++ )); do kill -TERM "${BG_PID[i]}" 2>/dev/null; done
+  (( SECONDS >= BG_SLOW )) && bg_slow "stopped=$1"$'\t'"slow=$SECONDS"$'\t'"waiting=${BG_RUN[BG_AT_I]:--}"
   trap - "$1"; kill -s "$1" $$
 }
 BG_STARTING=1 BG_SIG=""
@@ -189,6 +206,11 @@ bg_i=0
 for bg_g in "${BG_RUN[@]}"; do eval "exec $((10 + bg_i))< <(bg_run \"\$bg_g\")"; BG_PID[bg_i]=$!; bg_i=$((bg_i + 1)); done
 BG_STARTING=""
 [[ -z "$BG_SIG" ]] || bg_stop "$BG_SIG"
+# The guards' start (lib.sh, the payload and its jq, their launches) past 5 s, or
+# the threshold if less. Past the threshold it is the call's one line: a guard
+# whose answer was already there is not named for the hook's own time.
+bg_t=$SECONDS
+(( bg_t >= (BG_SLOW < 5 ? BG_SLOW : 5) )) && { (( bg_t < BG_SLOW )) || BG_SLOWED=1; bg_slow "startup=$bg_t"; }
 BG_RAW=()
 bg_i=0
 for bg_g in "${BG_RUN[@]}"; do
@@ -202,6 +224,7 @@ for bg_g in "${BG_RUN[@]}"; do
   while :; do
     bg_s0=$SECONDS
     bg_r=""; IFS= read -r -d '' -n 1 -t 1 bg_r <&$((10 + bg_i)); bg_rs=$?
+    [[ -z "$bg_r$BG_SLOWED" ]] && (( SECONDS >= BG_SLOW )) && BG_SLOWED=1 && bg_slow "slow=$SECONDS"$'\t'"waiting=$bg_g"
     [[ -z "$bg_r" ]] && (( (bg_rs > 128 || SECONDS > bg_s0) && SECONDS < BG_END )) && continue
     [[ -n "$bg_r" ]] || (( SECONDS < BG_END )) && break
     [[ -z "$BG_WOKE" ]] && BG_WOKE=1 && bg_woke && (( SECONDS < BG_END )) && continue
@@ -212,12 +235,17 @@ for bg_g in "${BG_RUN[@]}"; do
     bg_rest=""; IFS= read -r -d '' -t "$bg_left" bg_rest <&$((10 + bg_i)); bg_r=$bg_r$bg_rest
     [[ "$bg_r" != *$'\037'* ]] && (( SECONDS >= BG_END )) && bg_r=$'\037late'
   fi
+  # Answered past the threshold (a first byte between wakes, or a slow rest), or late.
+  # With no line yet, the start and each guard before this one ended under it, so
+  # it passed while this guard was waited on.
+  [[ -z "$BG_SLOWED" ]] && { [[ "$bg_r" == $'\037late' ]] || (( SECONDS >= BG_SLOW )); } \
+    && BG_SLOWED=1 && bg_slow "slow=$SECONDS"$'\t'"waiting=$bg_g"
   [[ "$bg_r" == $'\037late' ]] && kill -TERM "${BG_PID[bg_i]}" 2>/dev/null
   BG_RAW[bg_i]=$bg_r; BG_AT_I=$((bg_i + 1))
   eval "exec $((10 + bg_i))<&-"
   bg_i=$((bg_i + 1))
 done
-unset bg_rest bg_rs bg_s0
+unset bg_rest bg_rs bg_s0 bg_t
 
 # deny > ask > allow. One guard answering is passed on byte for byte; several
 # are joined in list order. Each guard wrote its own audit line. An answer is one
