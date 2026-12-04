@@ -157,14 +157,32 @@ split_procsubs() {
       print lines }'
 }
 
-# Set SCAN_R_LC, SCAN_LC with the operands dropped. Run only for a reader that
-# already matched: dropping text never adds a match.
-SCAN_R_LC=""
+# Set LINE with each script a sed takes by -e or --expression that opens no file
+# as PATTERN. Right to left, as drop_operands; the options before it may hold more.
+sed_scripts() {
+  local cur=$LINE out="" re m n tok q trail
+  re="^((.*([|&;]|\\\$\\(|\`))?[[:space:]]*${OP_WRAP}(sed|gsed)([[:space:]]+(${SOPT}|(-e|--expression=?)[[:space:]]*(${GPAT})))*[[:space:]]+(-e|--expression=?)[[:space:]]*)(${GPAT})([[:space:]]|\$)"
+  while [[ "$cur" =~ $re ]]; do
+    m=${BASH_REMATCH[0]}; n=${#BASH_REMATCH[@]}
+    tok=${BASH_REMATCH[$((n - 2))]}; trail=${BASH_REMATCH[$((n - 1))]}
+    q=$tok; [[ "$q" == [\'\"]* ]] && q=${q:1:${#q}-2}
+    text_only sed "$q" && tok=PATTERN
+    out=$tok$trail${cur:${#m}}$out
+    cur=${BASH_REMATCH[1]}
+  done
+  LINE=$cur$out
+}
+
+# Set SCAN_R (as typed) and SCAN_R_LC (with the lower-cased copy) with the
+# operands dropped. Run only for a rule that already matched: dropping text
+# never adds a match.
+SCAN_R="" SCAN_R_LC=""
 drop_text_operands() {
-  local SCAN_R="" LINE
+  local LINE
+  SCAN_R=""
   while IFS= read -r LINE; do
     case "$LINE" in *grep*|*rg*) drop_operands 'grep|egrep|fgrep|rg' "$GOPT" grep ;; esac
-    case "$LINE" in *sed*) drop_operands 'sed|gsed' "$SOPT" sed ;; esac
+    case "$LINE" in *sed*) sed_scripts; drop_operands 'sed|gsed' "$SOPT" sed ;; esac
     case "$LINE" in *awk*) drop_operands 'awk|gawk|mawk|nawk' "$AOPT" awk ;; esac
     SCAN_R+=$LINE$'\n'
   done <<<"$(split_procsubs "$SCAN")"
@@ -219,6 +237,9 @@ AWK_ENV='[gm]?awk\b.*ENVIRON'
 # vars like $API_URL, $SSH_AUTH_SOCK, $DONKEY are not flagged.
 SECRET_VAR_CONTAINS='\$\{?[A-Za-z0-9_]*(SECRET|PASSWORD|PASSWD)'
 SECRET_VAR_SUFFIX='\$\{?([A-Za-z0-9_]*_)?(KEY|TOKEN|CREDENTIALS?)([^A-Za-z0-9_]|$)'
+# ${NAME:+word} and ${NAME+word} give the word when NAME is set, never its value;
+# ${NAME:-word} gives the value when it is set, so it stays a print.
+ISSET_RE='(.*)\$\{[A-Za-z_][A-Za-z0-9_]*:?\+[A-Za-z0-9_.-]+\}(.*)'
 
 # Reading a dotfile via input redirection, with no reader command at all.
 #   while read l; do …; done < .env      cmd < .aws/credentials
@@ -293,6 +314,13 @@ if herestr "$SCAN_LC" grep -qE "$ALLP"; then
       herestr "$SCAN_LC" grep -qE "$P" || continue
       [[ -n "$SCAN_R_LC" ]] || drop_text_operands
       T=$SCAN_R_LC
+    elif [[ "${WHY[$i]}" == "prints the environment" ]]; then
+      # `grep -n 'x `set` y' f`: the backticks are in grep's pattern, which no shell runs.
+      herestr "$T" grep -qE "$P" || continue
+      [[ -n "$SCAN_R_LC" ]] || drop_text_operands
+      T=$SCAN_R
+    elif [[ "${WHY[$i]}" == *"a secret variable" ]]; then
+      while [[ "$T" =~ $ISSET_RE ]]; do T=${BASH_REMATCH[1]}ISSET${BASH_REMATCH[2]}; done
     fi
     M=$(printf '%s\n' "$T" | grep -oE "$P") && block "${WHY[$i]}" "$M" "${RULE[$i]}"
   done

@@ -359,6 +359,20 @@ check "awk system"                deny "awk 'BEGIN{system(\"cat .env\")}'"
 check "awk -v names .env"         deny "awk -v f=.env '{print}' notes.txt"
 check "reads, then a text edit"   deny "sed '1r .env' notes.txt; sed -i 's/cert.pem/x/' f"
 check "text edit, then reads"     deny "sed -i 's/cert.pem/x/' f; sed '1r .env' notes.txt"
+# A backtick in grep's pattern or a sed script is text no shell runs, so the
+# environment rules read those operands as PATTERN, as the reader rule does.
+check "backticks in a grep pattern"    allow "grep -n 'x \`set\` y' f"
+check "backticks in a sed -e script"   allow "sed -e 's/\`set\`/x/' f"
+check "two sed -e scripts"             allow "sed -n -e '/a/p' -e 's/\`env\`/y/' f"
+check "sed -e, then reads .env"        deny  "sed -e 's/a/b/' .env"
+check "sed -e r reads a file"          deny  "sed -e '1r .env' notes"
+check "sed -e w, then a backtick set"  deny  "sed -e 's/a/b/' -e 'w /tmp/o' f; \`set\`"
+check "grep -e keeps the line"         deny  "grep -e 'x \`set\` y' f"
+check "set after a grep"               deny  "grep -n 'x' f; set"
+check "set in a backtick file operand" deny  "grep -n 'x' \"\`set\`\""
+check "bash -c runs its backticks"     deny  "bash -c 'x \`set\` y'"
+check "eval runs its backticks"        deny  "eval 'x \`set\` y'"
+check "ssh runs its backticks"         deny  "ssh host 'x \`set\` y'"
 # The same fix keeps the quote after a command name; the name is still rewritten.
 check "ENV inside \"\$( )\""       deny 'echo "$(ENV)"'
 check "PRINTENV inside \"\$( )\""  deny 'echo "$(PRINTENV)"'
@@ -426,6 +440,16 @@ check "awk ENVIRON"                deny  "awk 'BEGIN{print ENVIRON[\"HOME\"]}'"
 check "dd reads a dotfile"         deny  'dd if=.env of=/tmp/x'
 check "secret var, no underscore"  deny  'echo "$KEY"'
 check "braces around a secret"     deny  'printf "%s" "${API_TOKEN}"'
+# ${NAME:+word} gives the word when NAME is set, never the value; ${NAME:-word} gives the value.
+check "is a secret set (:+)"       allow 'echo ${GITHUB_TOKEN:+set}'
+check "is a secret set (+)"        allow 'echo "${API_KEY+present}"'
+check "secret in braces, plain"    deny  'echo ${SECRET}'
+check "secret or another var"      deny  'echo ${SECRET:-$OTHER}'
+check "secret or a literal (:-)"   deny  'echo ${SECRET:-literal}'
+check "is set, then the value"     deny  'echo ${GITHUB_TOKEN:+set} $GITHUB_TOKEN'
+check "is set, word a variable"    deny  'echo ${GITHUB_TOKEN:+$X}'
+check "set piped, after it"        deny  'echo ${GITHUB_TOKEN:+set}; set | head'
+check "command subst of set"       deny  'echo $(set)'
 check "set alone in a chain"       deny  'cd /tmp && set'
 check "nothing it guards"          allow 'ls -la src/ && npm test -- --watch=false'
 check "a .venv is not .env"        allow '.venv/bin/python tools/build.py'
