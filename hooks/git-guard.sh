@@ -462,7 +462,7 @@ fi
 SENSITIVE_PATH="$(IFS='|'; printf '%s' "${CREDENTIAL_FILES[*]}")|\.env[.-]|id_rsa|id_ed25519|\.aws/credentials"
 FOUND=""
 broad_add_safe() {
-  local raw segs seg t i repo cwd n=0 p out
+  local raw segs seg t i j a spec plain repo cwd n=0 p out
   jq_set cwd .cwd
   raw=$(separate_groups "$PROOF_TEXT")
   # xargs appends stdin, which can hold -f; normalize_wrappers would hide it.
@@ -491,6 +491,7 @@ broad_add_safe() {
       /*) ;;
       *) [[ -n "$cwd" ]] || return 1; repo="$cwd/$repo" ;;
     esac
+    a=$i spec=() plain=1
     for ((i = i + 1; i < ${#t[@]}; i++)); do
       case "${t[i]}" in
         # -f, -fA, -vf and --f through --force, all of which git takes as force.
@@ -500,7 +501,17 @@ broad_add_safe() {
         [0-9]\>*|\>*|\<*) break ;;
       esac
     done
-    out=$(git -C "$repo" status --porcelain --untracked-files=all 2>/dev/null) || return 1
+    # Status reads only this add's pathspecs when each is a plain path no shell or
+    # git rewrites, and no other option is given; else the whole repo, as before.
+    for ((j = a + 1; j < i; j++)); do
+      case "${t[j]}" in
+        -A|--all|--) ;;
+        -*) plain=0 ;;
+        *) [[ "${t[j]}" =~ ^[A-Za-z0-9._/@%+,=][A-Za-z0-9._/@%+,=-]*$ ]] && spec+=("${t[j]}") || plain=0 ;;
+      esac
+    done
+    (( plain )) || spec=()
+    out=$(git -C "$repo" status --porcelain --untracked-files=all ${spec[@]+-- "${spec[@]}"} 2>/dev/null) || return 1
     while IFS= read -r p; do
       [[ -n "$p" ]] || continue
       p=${p:3}; p=${p#* -> }; p=${p%\"}; p=${p#\"}
