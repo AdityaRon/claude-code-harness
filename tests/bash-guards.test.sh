@@ -814,15 +814,15 @@ echo ""
 echo "=== where bash can write no here-string file, each answer stands ==="
 # bash 3.2 writes every here-string to a temp file; herestr (lib/command.sh)
 # runs the pipe where it cannot. The sandbox denies writes but to this suite's
-# logs. Each answer rests on a site herestr runs. Not kubectl-guard or env-guard's
-# reader rules (`cat .env`): their own `read <<<` sites allow there, as on main.
+# logs. Each answer rests on a site herestr runs. Not kubectl-guard's own `read <<<`
+# sites, which allow there; env-guard's reader rules read the line as typed there.
 TMPR=$(cd "$TMP" && pwd -P)
 SB='(version 1)(allow default)(deny file-write* (subpath "/"))(allow file-write* (literal "/dev/null") (subpath "'$TMPR'"))'
 if [[ -x /bin/bash ]] && command -v sandbox-exec >/dev/null && sandbox-exec -p "$SB" /bin/bash -c 'exit 0' 2>/dev/null \
    && ! sandbox-exec -p "$SB" /bin/bash -c ': <<< x' 2>/dev/null; then
   for c in 'VAR=1 git push --force origin main' '/usr/bin/git push --force origin main' '{ git push --force origin main; }' \
            'git commit -m "a; b" && git push --force origin main' 'bash -c "true; git push --force origin main"' printenv \
-           'python3 -c "import os; print(os.environ)"'; do
+           'python3 -c "import os; print(os.environ)"' 'cat .env' 'grep -n x .env'; do
     P=$(payload "$c")
     W=$(printf '%s' "$P" | shadow_run /bin/bash hooks/bash-guards.sh 2>/dev/null)
     G=$(printf '%s' "$P" | shadow_run sandbox-exec -p "$SB" /bin/bash hooks/bash-guards.sh 2>/dev/null)

@@ -91,6 +91,36 @@ text_only() {
   done
 }
 
+# True when a shell reading TEXT from its start ends outside any quote, so a
+# quoted operand after it is quoted. Unknown is false: $' (its \' does not
+# close), and $( or ` inside "..." (a new context, where ' quotes again).
+# `echo '$(grep ' ; set` has its grep inside quotes, and `; set` runs.
+# It jumps from one special character to the next, in the byte locale: one bash
+# step a character made a long line with many operands take seconds. Quote
+# characters are ASCII, and no UTF-8 sequence holds an ASCII byte.
+outside_quotes() {
+  local LC_ALL=C s=$1 pre q=""
+  while [[ -n "$s" ]]; do
+    if [[ "$q" == \' ]]; then
+      [[ "$s" == *\'* ]] || return 1
+      s=${s#*\'}; q=""; continue
+    fi
+    pre=${s%%[\\\"\'\`\$]*}
+    s=${s:${#pre}}
+    case "$s" in
+      '') break ;;
+      \\*) s=${s:2} ;;
+      \"*) if [[ -z "$q" ]]; then q=\"; else q=""; fi; s=${s:1} ;;
+      \'*) [[ -n "$q" ]] || q=\'; s=${s:1} ;;
+      \`*) [[ -z "$q" ]] || return 1; s=${s:1} ;;
+      \$\'*) return 1 ;;
+      \$\(*) [[ -z "$q" ]] || return 1; s=${s:1} ;;
+      *) s=${s:1} ;;
+    esac
+  done
+  [[ -z "$q" ]]
+}
+
 # Set LINE to LINE with each text operand of tools $1 (options $2, kind $3) as
 # PATTERN. The greedy prefix finds the last one first, then the loop moves left.
 drop_operands() {
@@ -101,7 +131,9 @@ drop_operands() {
     tok=${BASH_REMATCH[$((n - 2))]}; trail=${BASH_REMATCH[$((n - 1))]}
     head=${m:${#BASH_REMATCH[1]}}; head=${head:0:$(( ${#head} - ${#tok} - ${#trail} ))}
     q=$tok; [[ "$q" == [\'\"]* ]] && q=${q:1:${#q}-2}
-    if [[ "$3" == grep ]] || text_only "$3" "$q"; then tok=PATTERN; fi
+    if outside_quotes "${m:0:$(( ${#m} - ${#tok} - ${#trail} ))}" && { [[ "$3" == grep ]] || text_only "$3" "$q"; }; then
+      tok=PATTERN
+    fi
     out=$head$tok$trail${cur:${#m}}$out
     cur=${BASH_REMATCH[1]}
   done
@@ -157,17 +189,38 @@ split_procsubs() {
       print lines }'
 }
 
-# Set SCAN_R_LC, SCAN_LC with the operands dropped. Run only for a reader that
-# already matched: dropping text never adds a match.
-SCAN_R_LC=""
+# Set LINE with each script a sed takes by -e or --expression that opens no file
+# as PATTERN. Right to left, as drop_operands; the options before it may hold more.
+sed_scripts() {
+  local cur=$LINE out="" re m n tok q trail
+  re="^((.*([|&;]|\\\$\\(|\`))?[[:space:]]*${OP_WRAP}(sed|gsed)([[:space:]]+(${SOPT}|(-e|--expression=?)[[:space:]]*(${GPAT})))*[[:space:]]+(-e|--expression=?)[[:space:]]*)(${GPAT})([[:space:]]|\$)"
+  while [[ "$cur" =~ $re ]]; do
+    m=${BASH_REMATCH[0]}; n=${#BASH_REMATCH[@]}
+    tok=${BASH_REMATCH[$((n - 2))]}; trail=${BASH_REMATCH[$((n - 1))]}
+    q=$tok; [[ "$q" == [\'\"]* ]] && q=${q:1:${#q}-2}
+    outside_quotes "${m:0:$(( ${#m} - ${#tok} - ${#trail} ))}" && text_only sed "$q" && tok=PATTERN
+    out=$tok$trail${cur:${#m}}$out
+    cur=${BASH_REMATCH[1]}
+  done
+  LINE=$cur$out
+}
+
+# Set SCAN_R (as typed) and SCAN_R_LC (with the lower-cased copy) with the
+# operands dropped. Run only for a rule that already matched: dropping text
+# never adds a match.
+SCAN_R="" SCAN_R_LC=""
 drop_text_operands() {
-  local SCAN_R="" LINE
+  local LINE
+  SCAN_R=""
   while IFS= read -r LINE; do
     case "$LINE" in *grep*|*rg*) drop_operands 'grep|egrep|fgrep|rg' "$GOPT" grep ;; esac
-    case "$LINE" in *sed*) drop_operands 'sed|gsed' "$SOPT" sed ;; esac
+    case "$LINE" in *sed*) sed_scripts; drop_operands 'sed|gsed' "$SOPT" sed ;; esac
     case "$LINE" in *awk*) drop_operands 'awk|gawk|mawk|nawk' "$AOPT" awk ;; esac
     SCAN_R+=$LINE$'\n'
-  done <<<"$(split_procsubs "$SCAN")"
+  done < <(split_procsubs "$SCAN")
+  # Where bash 3.2 can write no here-string file, the lines here once came back
+  # empty, and every rule reading them allowed: none read is the text as typed.
+  [[ "$SCAN_R" == *[![:space:]]* ]] || SCAN_R=$SCAN$'\n'
   two_lines SCAN_R_LC "$SCAN_R" "$(herestr "$SCAN_R" tr 'A-Z' 'a-z')"
 }
 
@@ -219,6 +272,9 @@ AWK_ENV='[gm]?awk\b.*ENVIRON'
 # vars like $API_URL, $SSH_AUTH_SOCK, $DONKEY are not flagged.
 SECRET_VAR_CONTAINS='\$\{?[A-Za-z0-9_]*(SECRET|PASSWORD|PASSWD)'
 SECRET_VAR_SUFFIX='\$\{?([A-Za-z0-9_]*_)?(KEY|TOKEN|CREDENTIALS?)([^A-Za-z0-9_]|$)'
+# ${NAME:+word} and ${NAME+word} give the word when NAME is set, never its value;
+# ${NAME:-word} gives the value when it is set, so it stays a print.
+ISSET_RE='(.*)\$\{[A-Za-z_][A-Za-z0-9_]*:?\+[A-Za-z0-9_.-]+\}(.*)'
 
 # Reading a dotfile via input redirection, with no reader command at all.
 #   while read l; do …; done < .env      cmd < .aws/credentials
@@ -293,6 +349,21 @@ if herestr "$SCAN_LC" grep -qE "$ALLP"; then
       herestr "$SCAN_LC" grep -qE "$P" || continue
       [[ -n "$SCAN_R_LC" ]] || drop_text_operands
       T=$SCAN_R_LC
+    elif [[ "${WHY[$i]}" == "prints the environment" ]]; then
+      # `grep -n 'x `set` y' f`: the backticks are in grep's pattern, which no shell runs.
+      # Read again with those operands dropped only after a match, and only for a
+      # one-line command: a line's quotes are read from its start, and backticks
+      # in an unquoted heredoc's body run (the body is on lines of its own, so a
+      # here-string, `<<<`, stays one line). A miss costs what it did.
+      M=$(printf '%s\n' "$T" | grep -oE "$P") || continue
+      if [[ "$CMD" != *$'\n'* && "$SCAN" =~ grep|rg|sed|awk ]]; then
+        [[ -n "$SCAN_R_LC" ]] || drop_text_operands
+        M=$(printf '%s\n' "$SCAN_R" | grep -oE "$P") || continue
+      fi
+      block "${WHY[$i]}" "$M" "${RULE[$i]}"; continue
+    elif [[ "${WHY[$i]}" == *"a secret variable" ]]; then
+      # Spaced, so `$GITHUB_TOKEN${X:+y}` still ends the name: it prints the value.
+      while [[ "$T" =~ $ISSET_RE ]]; do T="${BASH_REMATCH[1]} ISSET ${BASH_REMATCH[2]}"; done
     fi
     M=$(printf '%s\n' "$T" | grep -oE "$P") && block "${WHY[$i]}" "$M" "${RULE[$i]}"
   done
