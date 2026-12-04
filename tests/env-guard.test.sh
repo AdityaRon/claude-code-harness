@@ -383,9 +383,12 @@ check "a sed inside quotes"            deny  "echo '\$(sed -e ' ; set ; echo ' x
 check "a sed -e script inside quotes"  deny  "echo '\$(sed -e '/x; set ; /p' f '"
 # Inside "$( )" a ' quotes again: bash runs the backticks here (checked with echo).
 check "a ' inside \"\$( )\""           deny  "echo \"\$(echo ' \" ; grep 'a \`set\` b' f ; ' )\""
-# Those reach no quote check: the ; before the grep reads as quoted, so no grep
-# starts there. A $( is a command start either way, so these do reach it, and
-# each fails if its case in outside_quotes goes (checked with echo in bash).
+# Of those, the $' and "$( )" cases never reach the quote check: their ; reads
+# as quoted, so no grep starts there. The two sed cases are kept by text_only:
+# ` ; set ; ` is no sed script, and the normalized copy reads /p as p, which
+# leaves the address open. These reach it: a $( starts a command either way,
+# and a backtick in an s replacement is a script text_only accepts. Each fails
+# if its case in outside_quotes goes (bash runs each, checked with echo).
 check "\$' then \$(grep"               deny  "echo \$'a\\' \$(grep ' ; set ; echo ' x'"
 check "a sed -e script after a quote"  deny  "echo '\$(sed -e 's/x/\`set\`/' f '"
 check "\$(grep after a ' in \"\$( )\"" deny  "echo \"\$(echo ' \" \$(grep 'a \`set\` b' f) ' )\""
