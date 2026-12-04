@@ -476,7 +476,11 @@ check_wt "--delete, remote HEAD names no branch" ask "git push det --delete b-pu
 check_wt "--delete, name in a variable"        ask   "B=b-pushed; git push origin --delete \$B" "$M"
 check_wt "--delete in each reading, a different one" ask 'git push origin "a;b" --delete b-orphan; echo x\;git push origin --delete b-pushed' "$M"
 check_wt "--delete, quoted name"               ask   "git push origin --delete 'b-pushed'" "$M"
-check_wt "--delete, after a cd"                ask   "cd $M && git push origin --delete b-pushed" "/tmp"
+check_wt "--delete, after a literal cd"        allow "cd $M && git push origin --delete b-pushed" "/tmp"
+check_wt "--delete, only the remote, after a cd" ask "cd $M && git push origin --delete b-orphan" "/tmp"
+check_wt "--delete, after a cd and ;"          ask   "cd $M; git push origin --delete b-pushed" "/tmp"
+check_wt "--delete, after a second cd"         ask   "cd $M && cd .. && git push origin --delete b-pushed" "/tmp"
+check_wt "--delete, after a cd to a variable"  ask   "cd \$M && git push origin --delete b-pushed" "/tmp"
 check_wt "--delete, names from xargs"          ask   "echo b-pushed | xargs git push origin --delete" "$M"
 check_wt "--delete, xargs adds a name"         ask   "echo b-orphan | xargs git push origin --delete b-pushed" "$M"
 check_wt "--delete, unknown flag"              ask   "git push --prune origin --delete b-pushed" "$M"
@@ -547,8 +551,87 @@ check_wt "-A, a modified file renamed"       deny  "git add -A" "$G"
 mv "$G/secrets.yaml" "$G/a.txt"
 check_wt "-Af, ignored files are unseen"     deny  "git add -Af ." "$G"
 check_wt "--force"                           deny  "git add --force -A" "$G"
-check_wt "after a cd"                        deny  "cd $G && git add -A" "/tmp"
 check_wt "repo in a variable"                deny  "git -C \$G add -A" "/tmp"
+# A literal first cd is followed: `cd <path> && git add -A <paths> && git commit`
+# was denied every time (9 denials on one machine, 12-01 to 12-03).
+H="$WT_HOME/r"; mkdir -p "$H/src" && git init -q "$H" && echo a > "$H/src/app.py" && git -C "$H" add src/app.py \
+  && git -C "$H" -c user.email=t@t -c user.name=t commit -q -m init && echo b > "$H/src/new.py"
+check_wt "after a cd ~/, add -A src, commit"  allow "cd ~/r && git add -A src && git commit -m wip" "/tmp"
+check_wt "after a cd to an absolute path"     allow "cd $G && git add -A" "/tmp"
+check_wt "after a cd ~, then -C r"            allow "cd ~ && git -C r add -A" "/tmp"
+check_wt "after a cd ./sub from .cwd"         allow "cd ./sub && git add -A ." "$G"
+check_wt "after a cd, a pipe after the add"   allow "cd $G && git add -A && git commit -m x 2>&1 | tail -3" "/tmp"
+echo s > "$H/src/.env"
+check_wt "after a cd, a credential file"      deny  "cd ~/r && git add -A src && git commit -m wip" "/tmp"
+R_ENV=$(jq -nc --arg c "cd ~/r && git add -A src && git commit -m wip" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/tmp"}' \
+  | HOME="$WT_HOME" TMPDIR="" bash hooks/git-guard.sh 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
+[[ "$R_ENV" == *"stage src/.env, a credential file"* ]] && { echo "  OK: the deny names src/.env"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL: the deny should name src/.env: $R_ENV"; FAIL=$((FAIL+1)); }
+rm "$H/src/.env"
+R_CD=$(jq -nc --arg c "cd \$X && git add -A" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/tmp"}' \
+  | HOME="$WT_HOME" TMPDIR="" bash hooks/git-guard.sh 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
+[[ "$R_CD" == *'git -C <path> add'* ]] && { echo "  OK: the deny names git -C <path> add"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL: the deny should name git -C <path> add: $R_CD"; FAIL=$((FAIL+1)); }
+check_wt "after a cd to a variable"           deny  "cd \$X && git add -A" "/tmp"
+check_wt "after two cds"                      deny  "cd $G && cd sub && git add -A" "/tmp"
+check_wt "after a cd, a later pushd"          deny  "cd $G && pushd /tmp && git add -A" "/tmp"
+check_wt "after a cd, a cd in bash -c"        deny  "cd $G && bash -c 'cd /tmp && git add -A'" "/tmp"
+check_wt "after a cd and ;"                   deny  "cd $G; git add -A" "/tmp"
+check_wt "after a cd on its own line"         deny  "cd $G"$'\n'"git add -A" "/tmp"
+check_wt "after a cd &&, a line break"        deny  "cd $G && true"$'\n'"git add -A" "/tmp"
+check_wt "after a cd through .."              deny  "cd $G/sub/.. && git add -A" "/tmp"
+check_wt "after cd || true &&"                deny  "cd $G || true && git add -A" "/tmp"
+check_wt "after a cd, || before the add"      deny  "cd $G && false || git add -A" "/tmp"
+check_wt "after a cd, & before the add"       deny  "cd $G && sleep 1 & git add -A" "/tmp"
+check_wt "after a cd, | before the add"       deny  "cd $G && echo x | git add -A" "/tmp"
+check_wt "after a cd to a bare name"          deny  "cd sub && git add -A" "$G"
+check_wt "after a cd with .."                 deny  "cd ../sub && git add -A" "$G/sub"
+check_wt "after cd -P"                        deny  "cd -P $G && git add -A" "/tmp"
+check_wt "after cd -"                         deny  "cd - && git add -A" "/tmp"
+check_wt "after a cd to a glob"               deny  "cd $R/add* && git add -A" "/tmp"
+check_wt "after a cd to ~user"                deny  "cd ~root/r && git add -A" "/tmp"
+check_wt "after a quoted cd"                  deny  "cd \"$G\" && git add -A" "/tmp"
+check_wt "after a cd in a subshell"           deny  "(cd $G && git add -A)" "/tmp"
+check_wt "after a cd ./sub with no .cwd"      deny  "cd ./sub && git add -A" ""
+check_wt "a cd after a clean add"             deny  "git add -A && cd $G && git add -A" "$G"
+check_wt "after a cd, a -f add"               deny  "cd $G && git add -f ." "/tmp"
+check_wt "after a cd, a .env elsewhere in .cwd" allow "cd $G && git add -A" "$G2"
+# Status reads the add's own pathspecs when each is plain: a credential file
+# outside them is not what `add -A src` stages. Anything the shell or git would
+# rewrite reads the whole repo, as before.
+echo s > "$H/.env"
+check_wt "add -A src, a .env outside src"        allow "cd ~/r && git add -A src && git commit -m wip" "/tmp"
+check_wt "-C, add -A src/, a .env outside src"   allow "git -C ~/r add -A src/" "/tmp"
+check_wt "add -A, the whole repo, a .env in it"  deny  "cd ~/r && git add -A" "/tmp"
+check_wt "add -A src .env"                       deny  "cd ~/r && git add -A src .env" "/tmp"
+check_wt "a pathspec through .."                 deny  "cd ~/r && git add -A src/../.env" "/tmp"
+check_wt "a plain and a quoted pathspec"         deny  "cd ~/r && git add -A src \".env\"" "/tmp"
+check_wt "a quoted pathspec"                     deny  "cd ~/r && git add -A \"src\"" "/tmp"
+check_wt "a brace pathspec"                      deny  "cd ~/r && git add -A {src,.env}" "/tmp"
+check_wt "a glob pathspec"                       deny  "cd ~/r && git add -A *.py" "/tmp"
+check_wt "a magic pathspec"                      deny  "cd ~/r && git add -A :/src" "/tmp"
+check_wt "--pathspec-from-file, then src"        deny  "cd ~/r && git add -A --pathspec-from-file=list src" "/tmp"
+check_wt "add -A ./src"                          allow "cd ~/r && git add -A ./src" "/tmp"
+check_wt "add --all -- src"                      allow "cd ~/r && git add --all -- src" "/tmp"
+check_wt "add src -A"                            allow "cd ~/r && git add src -A" "/tmp"
+check_wt "add -A ., the whole repo from its root" deny "cd ~/r && git add -A ." "/tmp"
+# GIT_ICASE_PATHSPECS makes `add -A src` take SRC/ too, which status -- src
+# would not list: a call naming a GIT_ variable reads the whole repo.
+check_wt "GIT_ICASE_PATHSPECS on the add"        deny  "GIT_ICASE_PATHSPECS=1 git -C ~/r add -A src" "/tmp"
+check_wt "GIT_ICASE_PATHSPECS after the cd"      deny  "cd ~/r && GIT_ICASE_PATHSPECS=1 git add -A src" "/tmp"
+rm "$H/.env"
+# The scoped status reads without case, so a config turned case-blind in the
+# same call (the hook runs before it) still finds Lib/.env for `add -A lib`.
+git -C "$H" config core.ignorecase false && mkdir -p "$H/Lib" && echo s > "$H/Lib/.env"
+check_wt "add -A lib, Lib/.env, case-blind later" deny "cd ~/r && git config core.ignorecase true && git add -A lib" "/tmp"
+rm -r "$H/Lib"
+# A GIT_LITERAL_PATHSPECS the hook inherits would read `:(icase)src` as a name, and find nothing.
+echo s > "$H/src/.env"
+R_LIT=$(jq -nc --arg c "cd ~/r && git add -A src" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/tmp"}' \
+  | HOME="$WT_HOME" TMPDIR="" GIT_LITERAL_PATHSPECS=1 bash hooks/git-guard.sh 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "allow"')
+[[ "$R_LIT" == deny ]] && { echo "  OK: GIT_LITERAL_PATHSPECS in the hook's own environment: still deny"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL: GIT_LITERAL_PATHSPECS in the hook's environment gave $R_LIT"; FAIL=$((FAIL+1)); }
+rm "$H/src/.env"
 check_wt "not a repo"                        deny  "git add -A" "$TMP"
 check_wt "names from xargs"                  deny  "echo x | xargs git add -A" "$G"
 check_wt "clean add, then a named .env"      deny  "git add -A && git add sub/.env" "$G"
