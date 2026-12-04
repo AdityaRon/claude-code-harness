@@ -754,10 +754,25 @@ rm -f "$CLAUDE_GUARD_SLOW_LOG"
 payload ls toolu_stop > "$TMP/stop.json"
 CLAUDE_GUARD_SLOW=30 bash "$TMP/hk/bash-guards.sh" < "$TMP/stop.json" >/dev/null 2>&1 & HP=$!
 /bin/sleep 1.5; kill -TERM "$HP" 2>/dev/null; wait "$HP" 2>/dev/null
+[[ ! -e "$CLAUDE_GUARD_SLOW_LOG" ]] && pass "TERM before the threshold (a cancel): nothing there" \
+  || fail "early stop logged" "$(cat "$CLAUDE_GUARD_SLOW_LOG")"
+CLAUDE_GUARD_SLOW=1 bash "$TMP/hk/bash-guards.sh" < "$TMP/stop.json" >/dev/null 2>&1 & HP=$!
+/bin/sleep 2.5; kill -TERM "$HP" 2>/dev/null; wait "$HP" 2>/dev/null
 RE3=$'^toolu_stop\tBash\tstopped=TERM\tslow=[0-9]+\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+$'
-[[ "$(sed -n 1p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE3 ]] \
-  && pass "TERM before the threshold: a stopped line naming the guard it waited on" \
+[[ "$(grep stopped= "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE3 ]] \
+  && pass "TERM past the threshold: a stopped line naming the guard it waited on" \
   || fail "stopped line" "$(cat "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)"
+rm -f "$CLAUDE_GUARD_SLOW_LOG"
+# A first byte at once, then the rest past the threshold: no wake sees it waiting.
+printf '%s\n' 'a=$(emit_ask "a byte, then a stall")' 'printf "%s" "${a:0:1}"' '/bin/sleep 2.2' 'printf "%s\n" "${a:1}"' \
+  > "$TMP/hk/interpreter-guard.sh"
+OUT=$(payload ls toolu_stall | CLAUDE_GUARD_SLOW=1 bash "$TMP/hk/bash-guards.sh" 2>&1)
+RE6=$'^toolu_stall\tBash\tslow=[234]\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+$'
+[[ "$(dec "$OUT")" == ask && "$(sed -n 1p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE6 \
+   && "$(wc -l < "$CLAUDE_GUARD_SLOW_LOG" | tr -d ' ')" == 2 ]] \
+  && pass "a guard answered past the threshold after its first byte: logged once it answers, once a call" \
+  || fail "stalled rest" "out=$OUT log=$(cat "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)"
+printf '%s\n' '/bin/sleep 4' 'emit_ask "slow, and in time"' > "$TMP/hk/interpreter-guard.sh"
 rm -f "$CLAUDE_GUARD_SLOW_LOG"
 # lib.sh puts the system's bin first, so no jq shim slows the start: the payload comes late instead.
 OUT=$({ /bin/sleep 1.3; payload 'git status' toolu_start; } | CLAUDE_GUARD_SLOW=1 bash hooks/bash-guards.sh 2>&1)
@@ -772,12 +787,12 @@ RE5=$'^toolu_late\tBash\tslow=[234]\twaiting=interpreter-guard\tanswered=env-gua
   && pass "a guard late at a deadline under the threshold: still logged as slow" \
   || fail "late, not yet slow" "out=$OUT log=$(cat "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)"
 BADS=""
-for v in x -5 ''; do
+for v in x -5 '' 0; do
   rm -f "$CLAUDE_GUARD_SLOW_LOG"
   OUT=$(payload ls | CLAUDE_GUARD_SLOW=$v bash hooks/bash-guards.sh 2>&1)
   [[ -z "$OUT" && ! -e "$CLAUDE_GUARD_SLOW_LOG" ]] || BADS="$BADS [$v: $OUT]"
 done
-[[ -z "$BADS" ]] && pass "a threshold of x, -5 or nothing is 30 s, and the call is answered" || fail "threshold values" "$BADS"
+[[ -z "$BADS" ]] && pass "a threshold of x, -5, 0 or nothing is 30 s, and the call is answered" || fail "threshold values" "$BADS"
 unset CLAUDE_GUARD_SLOW_LOG
 
 echo ""

@@ -215,7 +215,7 @@ fi
 # fill the real ones, as doctor.sh arranges for a full run.
 LOGS=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX") || die "mktemp failed"
 trap 'rm -rf "$LOGS"' EXIT
-export CLAUDE_AUDIT_LOG="$LOGS/audit.log" CLAUDE_GUARD_TIMING_LOG="$LOGS/guard-timing.log" CLAUDE_SHADOW_LOG="$LOGS/shadow.log"
+export CLAUDE_AUDIT_LOG="$LOGS/audit.log" CLAUDE_GUARD_TIMING_LOG="$LOGS/guard-timing.log" CLAUDE_GUARD_SLOW_LOG="$LOGS/guard-slow.log" CLAUDE_SHADOW_LOG="$LOGS/shadow.log"
 echo ""
 NFAIL=0 RAN=""
 for s in $SUITES; do

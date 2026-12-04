@@ -177,7 +177,7 @@ bg_woke() {
 # once the first is out: on macOS it costs a fork, taken only here.
 BG_SLOW=${CLAUDE_GUARD_SLOW:-30}
 case "$BG_SLOW" in ''|*[!0-9]*) BG_SLOW=30 ;; esac
-BG_SLOW=$((10#$BG_SLOW)) BG_SLOWED=""
+BG_SLOW=$((10#$BG_SLOW)) BG_SLOWED=""; (( BG_SLOW > 0 )) || BG_SLOW=30
 BG_SLOW_LOG=${CLAUDE_GUARD_SLOW_LOG:-$HOME/.claude/logs/guard-slow.log}; BG_SLOW_LOG=${BG_SLOW_LOG/#\~/$HOME}
 bg_slow() {   # bg_slow WHAT: slow=N<tab>waiting=GUARD, stopped=SIG..., or startup=N
   local i a="" id=${PRESET_ID:--} load=""
@@ -196,7 +196,7 @@ bg_stop() {
   local i
   [[ -n "$BG_STARTING" ]] && { BG_SIG=${BG_SIG:-$1}; return 0; }
   for (( i = BG_AT_I; i < ${#BG_PID[@]}; i++ )); do kill -TERM "${BG_PID[i]}" 2>/dev/null; done
-  bg_slow "stopped=$1"$'\t'"slow=$SECONDS"$'\t'"waiting=${BG_RUN[BG_AT_I]:--}"
+  (( SECONDS >= BG_SLOW )) && bg_slow "stopped=$1"$'\t'"slow=$SECONDS"$'\t'"waiting=${BG_RUN[BG_AT_I]:--}"
   trap - "$1"; kill -s "$1" $$
 }
 BG_STARTING=1 BG_SIG=""
@@ -231,7 +231,9 @@ for bg_g in "${BG_RUN[@]}"; do
     bg_rest=""; IFS= read -r -d '' -t "$bg_left" bg_rest <&$((10 + bg_i)); bg_r=$bg_r$bg_rest
     [[ "$bg_r" != *$'\037'* ]] && (( SECONDS >= BG_END )) && bg_r=$'\037late'
   fi
-  [[ "$bg_r" == $'\037late' && -z "$BG_SLOWED" ]] && BG_SLOWED=1 && bg_slow "slow=$SECONDS"$'\t'"waiting=$bg_g"
+  # Answered past the threshold (a first byte between wakes, or a slow rest), or late.
+  [[ -z "$BG_SLOWED" ]] && { [[ "$bg_r" == $'\037late' ]] || (( SECONDS >= BG_SLOW )); } \
+    && BG_SLOWED=1 && bg_slow "slow=$SECONDS"$'\t'"waiting=$bg_g"
   [[ "$bg_r" == $'\037late' ]] && kill -TERM "${BG_PID[bg_i]}" 2>/dev/null
   BG_RAW[bg_i]=$bg_r; BG_AT_I=$((bg_i + 1))
   eval "exec $((10 + bg_i))<&-"
