@@ -188,7 +188,6 @@ bg_slow() {   # bg_slow WHAT: slow=N<tab>waiting=GUARD, stopped=SIG..., or start
   else load=$("$BG_SYSCTL" -n vm.loadavg 2>/dev/null); load=${load//[\{\}]/}; load=${load# }; load=${load% }; fi
   { printf '%s\tload=%s\n' "$id" "${load:-?}" >> "$BG_SLOW_LOG"; } 2>/dev/null
 }
-(( BG_S0 >= (BG_SLOW < 5 ? BG_SLOW : 5) )) && bg_slow "startup=$BG_S0"
 # TERM, HUP or INT here stops each guard not yet read, then this hook dies of it.
 # One that comes while the guards are being started waits for the last start: a
 # guard started but not yet in BG_PID would not be stopped.
@@ -207,6 +206,11 @@ bg_i=0
 for bg_g in "${BG_RUN[@]}"; do eval "exec $((10 + bg_i))< <(bg_run \"\$bg_g\")"; BG_PID[bg_i]=$!; bg_i=$((bg_i + 1)); done
 BG_STARTING=""
 [[ -z "$BG_SIG" ]] || bg_stop "$BG_SIG"
+# The guards' start (lib.sh, the payload and its jq, their launches) past 5 s, or
+# the threshold if less. Past the threshold it is the call's one line: a guard
+# whose answer was already there is not named for the hook's own time.
+bg_t=$SECONDS
+(( bg_t >= (BG_SLOW < 5 ? BG_SLOW : 5) )) && { (( bg_t < BG_SLOW )) || BG_SLOWED=1; bg_slow "startup=$bg_t"; }
 BG_RAW=()
 bg_i=0
 for bg_g in "${BG_RUN[@]}"; do
@@ -232,6 +236,8 @@ for bg_g in "${BG_RUN[@]}"; do
     [[ "$bg_r" != *$'\037'* ]] && (( SECONDS >= BG_END )) && bg_r=$'\037late'
   fi
   # Answered past the threshold (a first byte between wakes, or a slow rest), or late.
+  # With no line yet, the start and each guard before this one ended under it, so
+  # it passed while this guard was waited on.
   [[ -z "$BG_SLOWED" ]] && { [[ "$bg_r" == $'\037late' ]] || (( SECONDS >= BG_SLOW )); } \
     && BG_SLOWED=1 && bg_slow "slow=$SECONDS"$'\t'"waiting=$bg_g"
   [[ "$bg_r" == $'\037late' ]] && kill -TERM "${BG_PID[bg_i]}" 2>/dev/null
@@ -239,7 +245,7 @@ for bg_g in "${BG_RUN[@]}"; do
   eval "exec $((10 + bg_i))<&-"
   bg_i=$((bg_i + 1))
 done
-unset bg_rest bg_rs bg_s0
+unset bg_rest bg_rs bg_s0 bg_t
 
 # deny > ask > allow. One guard answering is passed on byte for byte; several
 # are joined in list order. Each guard wrote its own audit line. An answer is one

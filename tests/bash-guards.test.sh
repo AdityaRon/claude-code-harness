@@ -778,8 +778,11 @@ rm -f "$CLAUDE_GUARD_SLOW_LOG"
 # lib.sh puts the system's bin first, so no jq shim slows the start: the payload comes late instead.
 OUT=$({ /bin/sleep 1.3; payload 'git status' toolu_start; } | CLAUDE_GUARD_SLOW=1 bash hooks/bash-guards.sh 2>&1)
 RE4=$'^toolu_start\tBash\tstartup=[12]\tanswered=\tat=[0-9]+$'
-[[ "$(sed -n 1p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE4 ]] \
-  && pass "the guards' start past the threshold (or 5 s): a startup line" \
+# Past the threshold, the start is the call's one line: env-guard's answer was
+# already there, so no slow= line names it (two lines: this and its load).
+[[ "$(sed -n 1p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE4 \
+   && "$(wc -l < "$CLAUDE_GUARD_SLOW_LOG" | tr -d ' ')" == 2 ]] \
+  && pass "the guards' start past the threshold (or 5 s): a startup line, and no guard named" \
   || fail "startup line" "$(cat "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)"
 rm -f "$CLAUDE_GUARD_SLOW_LOG"
 # stdout only: a stopped guard's timer can still write to its closed pipe, and say so on stderr.
