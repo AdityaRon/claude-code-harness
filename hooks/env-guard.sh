@@ -341,13 +341,15 @@ if herestr "$SCAN_LC" grep -qE "$ALLP"; then
       T=$SCAN_R_LC
     elif [[ "${WHY[$i]}" == "prints the environment" ]]; then
       # `grep -n 'x `set` y' f`: the backticks are in grep's pattern, which no shell runs.
-      # One line with no live heredoc only: a line's quotes are read from its start,
-      # and backticks in an unquoted heredoc's body run.
-      herestr "$T" grep -qE "$P" || continue
-      if [[ "$CMD" != *$'\n'* && "$CMD" != *'<<'* ]]; then
+      # Read again with those operands dropped only after a match, and only for one
+      # line with no live heredoc: a line's quotes are read from its start, and
+      # backticks in an unquoted heredoc's body run. A miss costs what it did.
+      M=$(printf '%s\n' "$T" | grep -oE "$P") || continue
+      if [[ "$CMD" != *$'\n'* && "$CMD" != *'<<'* && "$SCAN" =~ grep|rg|sed|awk ]]; then
         [[ -n "$SCAN_R_LC" ]] || drop_text_operands
-        T=$SCAN_R
+        M=$(printf '%s\n' "$SCAN_R" | grep -oE "$P") || continue
       fi
+      block "${WHY[$i]}" "$M" "${RULE[$i]}"; continue
     elif [[ "${WHY[$i]}" == *"a secret variable" ]]; then
       # Spaced, so `$GITHUB_TOKEN${X:+y}` still ends the name: it prints the value.
       while [[ "$T" =~ $ISSET_RE ]]; do T="${BASH_REMATCH[1]} ISSET ${BASH_REMATCH[2]}"; done

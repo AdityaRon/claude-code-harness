@@ -380,6 +380,7 @@ check "a backtick awk inside quotes"   deny  "echo '\`awk ' ; set ; echo ' x'"
 check "an escaped \$(grep in \"..\""   deny  'echo "a\$(grep " ; set ; echo " x"'
 check "\$' with its \\' quote"         deny  "echo \$'a\\' ; grep ' ; set ; echo ' x'"
 check "a sed inside quotes"            deny  "echo '\$(sed -e ' ; set ; echo ' x'"
+check "a sed -e script inside quotes"  deny  "echo '\$(sed -e '/x; set ; /p' f '"
 # Inside "$( )" a ' quotes again: bash runs the backticks here (checked with echo).
 check "a ' inside \"\$( )\""           deny  "echo \"\$(echo ' \" ; grep 'a \`set\` b' f ; ' )\""
 check "a quote across lines"           deny  "echo '"$'\n'"grep ' ; set ; echo '"$'\n'"'"
