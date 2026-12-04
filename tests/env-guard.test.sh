@@ -383,6 +383,15 @@ check "a sed inside quotes"            deny  "echo '\$(sed -e ' ; set ; echo ' x
 check "a sed -e script inside quotes"  deny  "echo '\$(sed -e '/x; set ; /p' f '"
 # Inside "$( )" a ' quotes again: bash runs the backticks here (checked with echo).
 check "a ' inside \"\$( )\""           deny  "echo \"\$(echo ' \" ; grep 'a \`set\` b' f ; ' )\""
+# Those reach no quote check: the ; before the grep reads as quoted, so no grep
+# starts there. A $( is a command start either way, so these do reach it, and
+# each fails if its case in outside_quotes goes (checked with echo in bash).
+check "\$' then \$(grep"               deny  "echo \$'a\\' \$(grep ' ; set ; echo ' x'"
+check "a sed -e script after a quote"  deny  "echo '\$(sed -e 's/x/\`set\`/' f '"
+check "\$(grep after a ' in \"\$( )\"" deny  "echo \"\$(echo ' \" \$(grep 'a \`set\` b' f) ' )\""
+check "\$(grep after a ' in \"\` \`\"" deny  "echo \"\`echo ' \" \$(grep ' ; set ; echo ' x) '\`\""
+check "after an escaped '"             allow "echo it\\'s && grep -n 'x \`set\` y' f"
+check "after an escaped \" in \"..\""  allow "echo \"a\\\"b\" && grep -n 'x \`set\` y' f"
 check "a quote across lines"           deny  "echo '"$'\n'"grep ' ; set ; echo '"$'\n'"'"
 check "an unquoted heredoc's backticks" deny "cat <<EOF"$'\n'"grep -n 'x \`set\` y' f"$'\n'"EOF"
 check "reader rule, grep inside quotes" deny "echo '\$(grep ' ; cat .env ; echo ' x'"
