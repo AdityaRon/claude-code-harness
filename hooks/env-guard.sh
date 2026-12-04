@@ -185,7 +185,10 @@ drop_text_operands() {
     case "$LINE" in *sed*) sed_scripts; drop_operands 'sed|gsed' "$SOPT" sed ;; esac
     case "$LINE" in *awk*) drop_operands 'awk|gawk|mawk|nawk' "$AOPT" awk ;; esac
     SCAN_R+=$LINE$'\n'
-  done <<<"$(split_procsubs "$SCAN")"
+  done < <(split_procsubs "$SCAN")
+  # Where bash 3.2 can write no here-string file, the lines here once came back
+  # empty, and every rule reading them allowed: none read is the text as typed.
+  [[ "$SCAN_R" == *[![:space:]]* ]] || SCAN_R=$SCAN$'\n'
   two_lines SCAN_R_LC "$SCAN_R" "$(herestr "$SCAN_R" tr 'A-Z' 'a-z')"
 }
 
