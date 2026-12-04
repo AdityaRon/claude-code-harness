@@ -764,10 +764,11 @@ RE3=$'^toolu_stop\tBash\tstopped=TERM\tslow=[0-9]+\twaiting=interpreter-guard\ta
   || fail "stopped line" "$(cat "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)"
 rm -f "$CLAUDE_GUARD_SLOW_LOG"
 # A first byte at once, then the rest past the threshold: no wake sees it waiting.
-printf '%s\n' 'a=$(emit_ask "a byte, then a stall")' 'printf "%s" "${a:0:1}"' '/bin/sleep 2.2' 'printf "%s\n" "${a:1}"' \
+# Threshold 2, not 1: SECONDS counts whole wall-clock seconds, so at 1 any start that crosses a second is "slow".
+printf '%s\n' 'a=$(emit_ask "a byte, then a stall")' 'printf "%s" "${a:0:1}"' '/bin/sleep 3.2' 'printf "%s\n" "${a:1}"' \
   > "$TMP/hk/interpreter-guard.sh"
-OUT=$(payload ls toolu_stall | CLAUDE_GUARD_SLOW=1 bash "$TMP/hk/bash-guards.sh" 2>&1)
-RE6=$'^toolu_stall\tBash\tslow=[234]\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+$'
+OUT=$(payload ls toolu_stall | CLAUDE_GUARD_SLOW=2 bash "$TMP/hk/bash-guards.sh" 2>&1)
+RE6=$'^toolu_stall\tBash\tslow=[3-6]\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+$'
 [[ "$(dec "$OUT")" == ask && "$(sed -n 1p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE6 \
    && "$(wc -l < "$CLAUDE_GUARD_SLOW_LOG" | tr -d ' ')" == 2 ]] \
   && pass "a guard answered past the threshold after its first byte: logged once it answers, once a call" \
