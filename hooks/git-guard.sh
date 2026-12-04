@@ -458,7 +458,8 @@ fi
 # when one of those paths is a credential file; a clean broad add runs. -f adds
 # ignored files status does not list, and a cd cd_dir cannot follow, xargs, or a
 # path in a variable hides the repo: each keeps the deny. Named paths are not
-# checked here.
+# checked here. Plain pathspecs narrow the status, read without case, which
+# lists all that any pathspec mode could stage from them.
 SENSITIVE_PATH="$(IFS='|'; printf '%s' "${CREDENTIAL_FILES[*]}")|\.env[.-]|id_rsa|id_ed25519|\.aws/credentials"
 FOUND=""
 broad_add_safe() {
@@ -502,16 +503,19 @@ broad_add_safe() {
       esac
     done
     # Status reads only this add's pathspecs when each is a plain path no shell or
-    # git rewrites, and no other option is given; else the whole repo, as before.
+    # git rewrites, no other option is given, and the call names no GIT_ variable
+    # (GIT_ICASE_PATHSPECS widens what the add takes); else the whole repo.
+    [[ "$PROOF_TEXT" == *GIT_* ]] && plain=0
     for ((j = a + 1; j < i; j++)); do
       case "${t[j]}" in
         -A|--all|--) ;;
         -*) plain=0 ;;
-        *) [[ "${t[j]}" =~ ^[A-Za-z0-9._/@%+,=][A-Za-z0-9._/@%+,=-]*$ ]] && spec+=("${t[j]}") || plain=0 ;;
+        *) [[ "${t[j]}" =~ ^[A-Za-z0-9._/@%+,=][A-Za-z0-9._/@%+,=-]*$ ]] && spec+=(":(icase)${t[j]}") || plain=0 ;;
       esac
     done
     (( plain )) || spec=()
-    out=$(git -C "$repo" status --porcelain --untracked-files=all ${spec[@]+-- "${spec[@]}"} 2>/dev/null) || return 1
+    out=$(unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+      git -C "$repo" status --porcelain --untracked-files=all ${spec[@]+-- "${spec[@]}"} 2>/dev/null) || return 1
     while IFS= read -r p; do
       [[ -n "$p" ]] || continue
       p=${p:3}; p=${p#* -> }; p=${p%\"}; p=${p#\"}

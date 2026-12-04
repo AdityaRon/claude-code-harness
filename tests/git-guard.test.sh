@@ -611,7 +611,27 @@ check_wt "a brace pathspec"                      deny  "cd ~/r && git add -A {sr
 check_wt "a glob pathspec"                       deny  "cd ~/r && git add -A *.py" "/tmp"
 check_wt "a magic pathspec"                      deny  "cd ~/r && git add -A :/src" "/tmp"
 check_wt "--pathspec-from-file, then src"        deny  "cd ~/r && git add -A --pathspec-from-file=list src" "/tmp"
+check_wt "add -A ./src"                          allow "cd ~/r && git add -A ./src" "/tmp"
+check_wt "add --all -- src"                      allow "cd ~/r && git add --all -- src" "/tmp"
+check_wt "add src -A"                            allow "cd ~/r && git add src -A" "/tmp"
+check_wt "add -A ., the whole repo from its root" deny "cd ~/r && git add -A ." "/tmp"
+# GIT_ICASE_PATHSPECS makes `add -A src` take SRC/ too, which status -- src
+# would not list: a call naming a GIT_ variable reads the whole repo.
+check_wt "GIT_ICASE_PATHSPECS on the add"        deny  "GIT_ICASE_PATHSPECS=1 git -C ~/r add -A src" "/tmp"
+check_wt "GIT_ICASE_PATHSPECS after the cd"      deny  "cd ~/r && GIT_ICASE_PATHSPECS=1 git add -A src" "/tmp"
 rm "$H/.env"
+# The scoped status reads without case, so a config turned case-blind in the
+# same call (the hook runs before it) still finds Lib/.env for `add -A lib`.
+git -C "$H" config core.ignorecase false && mkdir -p "$H/Lib" && echo s > "$H/Lib/.env"
+check_wt "add -A lib, Lib/.env, case-blind later" deny "cd ~/r && git config core.ignorecase true && git add -A lib" "/tmp"
+rm -r "$H/Lib"
+# A GIT_LITERAL_PATHSPECS the hook inherits would read `:(icase)src` as a name, and find nothing.
+echo s > "$H/src/.env"
+R_LIT=$(jq -nc --arg c "cd ~/r && git add -A src" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/tmp"}' \
+  | HOME="$WT_HOME" TMPDIR="" GIT_LITERAL_PATHSPECS=1 bash hooks/git-guard.sh 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // "allow"')
+[[ "$R_LIT" == deny ]] && { echo "  OK: GIT_LITERAL_PATHSPECS in the hook's own environment: still deny"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL: GIT_LITERAL_PATHSPECS in the hook's environment gave $R_LIT"; FAIL=$((FAIL+1)); }
+rm "$H/src/.env"
 check_wt "not a repo"                        deny  "git add -A" "$TMP"
 check_wt "names from xargs"                  deny  "echo x | xargs git add -A" "$G"
 check_wt "clean add, then a named .env"      deny  "git add -A && git add sub/.env" "$G"
