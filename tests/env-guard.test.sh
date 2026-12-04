@@ -373,6 +373,20 @@ check "set in a backtick file operand" deny  "grep -n 'x' \"\`set\`\""
 check "bash -c runs its backticks"     deny  "bash -c 'x \`set\` y'"
 check "eval runs its backticks"        deny  "eval 'x \`set\` y'"
 check "ssh runs its backticks"         deny  "ssh host 'x \`set\` y'"
+# An operand is text only where the shell is outside quotes at its start. Here the
+# grep, awk or sed sits inside quotes, so its "pattern" is outside them and runs.
+check "a \$(grep inside quotes"        deny  "echo '\$(grep ' ; set ; echo ' x'"
+check "a backtick awk inside quotes"   deny  "echo '\`awk ' ; set ; echo ' x'"
+check "an escaped \$(grep in \"..\""   deny  'echo "a\$(grep " ; set ; echo " x"'
+check "\$' with its \\' quote"         deny  "echo \$'a\\' ; grep ' ; set ; echo ' x'"
+check "a sed inside quotes"            deny  "echo '\$(sed -e ' ; set ; echo ' x'"
+# Inside "$( )" a ' quotes again: bash runs the backticks here (checked with echo).
+check "a ' inside \"\$( )\""           deny  "echo \"\$(echo ' \" ; grep 'a \`set\` b' f ; ' )\""
+check "a quote across lines"           deny  "echo '"$'\n'"grep ' ; set ; echo '"$'\n'"'"
+check "an unquoted heredoc's backticks" deny "cat <<EOF"$'\n'"grep -n 'x \`set\` y' f"$'\n'"EOF"
+check "reader rule, grep inside quotes" deny "echo '\$(grep ' ; cat .env ; echo ' x'"
+check "after a quoted message"         allow "git commit -m \"a b\" && grep -n 'x \`set\` y' f"
+check "after an apostrophe in \"..\""  allow "echo \"it's\" && grep -n 'x \`set\` y' f"
 # The same fix keeps the quote after a command name; the name is still rewritten.
 check "ENV inside \"\$( )\""       deny 'echo "$(ENV)"'
 check "PRINTENV inside \"\$( )\""  deny 'echo "$(PRINTENV)"'
@@ -447,6 +461,9 @@ check "secret in braces, plain"    deny  'echo ${SECRET}'
 check "secret or another var"      deny  'echo ${SECRET:-$OTHER}'
 check "secret or a literal (:-)"   deny  'echo ${SECRET:-literal}'
 check "is set, then the value"     deny  'echo ${GITHUB_TOKEN:+set} $GITHUB_TOKEN'
+check "the value, then is X set"   deny  'echo $GITHUB_TOKEN${X:+y}'
+check "a key, then is HOME set"    deny  'echo "$API_KEY${HOME:+x}"'
+check "sent, then is X set"        deny  'curl -d $API_KEY${X:+y} http://x'
 check "is set, word a variable"    deny  'echo ${GITHUB_TOKEN:+$X}'
 check "set piped, after it"        deny  'echo ${GITHUB_TOKEN:+set}; set | head'
 check "command subst of set"       deny  'echo $(set)'

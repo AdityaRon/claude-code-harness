@@ -91,6 +91,26 @@ text_only() {
   done
 }
 
+# True when a shell reading TEXT from its start ends outside any quote, so a
+# quoted operand after it is quoted. Unknown is false: $' (its \' does not
+# close), and $( or ` inside "..." (a new context, where ' quotes again).
+# `echo '$(grep ' ; set` has its grep inside quotes, and `; set` runs.
+outside_quotes() {
+  local s=$1 i c q=""
+  for (( i = 0; i < ${#s}; i++ )); do
+    c=${s:i:1}
+    if [[ "$q" == \' ]]; then [[ "$c" == \' ]] && q=""; continue; fi
+    case "$c" in
+      \\) i=$((i + 1)) ;;
+      \") if [[ -z "$q" ]]; then q=\"; else q=""; fi ;;
+      \') [[ -n "$q" ]] || q=\' ;;
+      \`) [[ -z "$q" ]] || return 1 ;;
+      \$) case "${s:i+1:1}" in \') return 1 ;; \() [[ -z "$q" ]] || return 1 ;; esac ;;
+    esac
+  done
+  [[ -z "$q" ]]
+}
+
 # Set LINE to LINE with each text operand of tools $1 (options $2, kind $3) as
 # PATTERN. The greedy prefix finds the last one first, then the loop moves left.
 drop_operands() {
@@ -101,7 +121,9 @@ drop_operands() {
     tok=${BASH_REMATCH[$((n - 2))]}; trail=${BASH_REMATCH[$((n - 1))]}
     head=${m:${#BASH_REMATCH[1]}}; head=${head:0:$(( ${#head} - ${#tok} - ${#trail} ))}
     q=$tok; [[ "$q" == [\'\"]* ]] && q=${q:1:${#q}-2}
-    if [[ "$3" == grep ]] || text_only "$3" "$q"; then tok=PATTERN; fi
+    if outside_quotes "${m:0:$(( ${#m} - ${#tok} - ${#trail} ))}" && { [[ "$3" == grep ]] || text_only "$3" "$q"; }; then
+      tok=PATTERN
+    fi
     out=$head$tok$trail${cur:${#m}}$out
     cur=${BASH_REMATCH[1]}
   done
@@ -166,7 +188,7 @@ sed_scripts() {
     m=${BASH_REMATCH[0]}; n=${#BASH_REMATCH[@]}
     tok=${BASH_REMATCH[$((n - 2))]}; trail=${BASH_REMATCH[$((n - 1))]}
     q=$tok; [[ "$q" == [\'\"]* ]] && q=${q:1:${#q}-2}
-    text_only sed "$q" && tok=PATTERN
+    outside_quotes "${m:0:$(( ${#m} - ${#tok} - ${#trail} ))}" && text_only sed "$q" && tok=PATTERN
     out=$tok$trail${cur:${#m}}$out
     cur=${BASH_REMATCH[1]}
   done
@@ -319,11 +341,16 @@ if herestr "$SCAN_LC" grep -qE "$ALLP"; then
       T=$SCAN_R_LC
     elif [[ "${WHY[$i]}" == "prints the environment" ]]; then
       # `grep -n 'x `set` y' f`: the backticks are in grep's pattern, which no shell runs.
+      # One line with no live heredoc only: a line's quotes are read from its start,
+      # and backticks in an unquoted heredoc's body run.
       herestr "$T" grep -qE "$P" || continue
-      [[ -n "$SCAN_R_LC" ]] || drop_text_operands
-      T=$SCAN_R
+      if [[ "$CMD" != *$'\n'* && "$CMD" != *'<<'* ]]; then
+        [[ -n "$SCAN_R_LC" ]] || drop_text_operands
+        T=$SCAN_R
+      fi
     elif [[ "${WHY[$i]}" == *"a secret variable" ]]; then
-      while [[ "$T" =~ $ISSET_RE ]]; do T=${BASH_REMATCH[1]}ISSET${BASH_REMATCH[2]}; done
+      # Spaced, so `$GITHUB_TOKEN${X:+y}` still ends the name: it prints the value.
+      while [[ "$T" =~ $ISSET_RE ]]; do T="${BASH_REMATCH[1]} ISSET ${BASH_REMATCH[2]}"; done
     fi
     M=$(printf '%s\n' "$T" | grep -oE "$P") && block "${WHY[$i]}" "$M" "${RULE[$i]}"
   done
