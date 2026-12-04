@@ -8,6 +8,58 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.37 (2026-12-04)
+
+Merged since v1.4.36: 3 PRs.
+
+### Security
+- env-guard: quoted text in a grep pattern or sed script, and ${NAME:+word} (#370)
+- bash-guards: log a call still waiting past 30 s, with the guard and the load (#369)
+
+### Other
+- skills.pin: v1.4.9 (#372)
+
+### Benchmark vs v1.4.36
+
+Gate script and corpus from `7658168` (v1.4.36): 515 payloads, 0 of them new in this change.
+
+
+
+2026-12-04T23:35:51Z, Linux 7.0.0-1020-azure x86_64, AMD EPYC 9V74 80-Core Processor, python 3.14.4. Corpus ../../_temp/bench-gate.bW65Zx/corpus.jsonl: 515 payloads (395 Bash, 36 Write, 31 Read, 23 Edit, 11 WebFetch, 10 Grep, 5 Monitor, 2 MultiEdit, 2 NotebookEdit), each run through both sides, alternating which side goes first. Hooks: the PreToolUse command hooks each side registers in config/settings.json, launched together as Claude Code does. Wait is from the first launch to the last exit, so hooks that share the cores pay for it; CPU is the sum of each hook's own. The per-hook table runs each hook alone. Process start here: `true` 0.6 ms, `bash -c :` 1.2 ms, `jq -n 1` 2.0 ms (p50 of 20), so only same-run comparisons are meaningful. A machine whose process start is slower pays it again for each process a hook starts: the last column is a hook's p50 past one `bash -c :`.
+
+| Tool class | calls | wait p50 | wait mean | wait p95 | CPU mean |
+|---|---:|---|---|---|---|
+| Bash | 395 | 47.3 → 47.1 ms (-1%) | 48.8 → 48.9 ms (+0%) | 101.7 → 102.8 ms (+1%) | 82.0 → 82.2 ms (+0%) |
+| WebFetch | 11 | 3.6 → 3.6 ms (-0%) | 3.6 → 3.6 ms (-0%) | 3.7 → 3.7 ms (+0%) | 3.4 → 3.4 ms (-0%) |
+| Read/Grep | 41 | 38.0 → 38.2 ms (+0%) | 42.7 → 42.7 ms (+0%) | 59.4 → 59.6 ms (+0%) | 51.0 → 51.1 ms (+0%) |
+| Write/Edit | 63 | 45.2 → 45.2 ms (-0%) | 47.8 → 47.7 ms (-0%) | 70.8 → 71.5 ms (+1%) | 106.5 → 106.7 ms (+0%) |
+| Monitor | 5 | 28.7 → 28.3 ms (-1%) | 39.4 → 39.6 ms (+1%) | 80.5 → 81.5 ms (+1%) | 67.5 → 67.6 ms (+0%) |
+| All | 515 | 44.7 → 44.9 ms (+1%) | 47.1 → 47.2 ms (+0%) | 99.1 → 98.8 ms (-0%) | 80.7 → 80.9 ms (+0%) |
+
+| Hook | runs | wall p50 | wall p95 | CPU mean | p50 past bash start |
+|---|---:|---|---|---|---|
+| bash-guards.sh | 400 | 46.9 → 47.9 ms (+2%) | 101.2 → 101.5 ms (+0%) | 78.5 → 78.7 ms (+0%) | 45.8 → 46.8 ms |
+| config-guard.sh | 63 | 13.2 → 13.2 ms (-0%) | 34.1 → 34.2 ms (+0%) | 19.9 → 20.0 ms (+0%) | 12.1 → 12.1 ms |
+| mod-gate.sh | 63 | 1.4 → 1.4 ms (-1%) | 9.5 → 9.4 ms (-1%) | 1.8 → 1.8 ms (+0%) | 0.3 → 0.3 ms |
+| secret-scanner.sh | 63 | 18.8 → 18.8 ms (-0%) | 62.5 → 62.4 ms (-0%) | 23.8 → 23.8 ms (+0%) | 17.7 → 17.7 ms |
+| sensitive-file-guard.sh | 104 | 37.7 → 37.6 ms (-0%) | 57.5 → 57.3 ms (-0%) | 43.0 → 43.0 ms (-0%) | 36.5 → 36.5 ms |
+| subagent-cache-guard.sh | 515 | 3.7 → 3.7 ms (+0%) | 3.8 → 3.8 ms (+0%) | 3.4 → 3.4 ms (+0%) | 2.5 → 2.5 ms |
+
+Processes started: each hook run alone once per payload under `strace -f`. Execs are execve calls past the hook's own bash; forks are new processes (clone, clone3, fork or vfork without CLONE_THREAD), a `$( )` among them. A machine that pays for each process start pays for both.
+
+| Hook | payloads | execs per payload | forks per payload | in all | payloads with more / fewer | not counted |
+|---|---:|---|---|---|---|---:|
+| bash-guards.sh | 400 | 17.91 → 17.91 | 55.06 → 55.06 | 29191 → 29191 | 0 / 0 | 0 |
+| config-guard.sh | 63 | 4.10 → 4.10 | 14.24 → 14.24 | 1155 → 1155 | 0 / 0 | 0 |
+| mod-gate.sh | 63 | 0.13 → 0.13 | 0.38 → 0.38 | 32 → 32 | 0 / 0 | 0 |
+| secret-scanner.sh | 63 | 6.65 → 6.65 | 18.95 → 18.95 | 1613 → 1613 | 0 / 0 | 0 |
+| sensitive-file-guard.sh | 104 | 12.10 → 12.10 | 29.25 → 29.25 | 4300 → 4300 | 0 / 0 | 0 |
+| subagent-cache-guard.sh | 515 | 0.00 → 0.00 | 0.00 → 0.00 | 0 → 0 | 0 / 0 | 0 |
+
+Decisions: 515 of 515 payloads got the same answer on both sides.
+
+Gate: passed (p50 and p95 wait may not grow more than 20% and 5 ms, per class with at least 20 calls; every decision change must be intended; no payload's hooks may start more processes unless intended).
+
 ## v1.4.36 (2026-12-04)
 
 Merged since v1.4.35: 1 PR.
