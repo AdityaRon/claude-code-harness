@@ -781,7 +781,8 @@ RE4=$'^toolu_start\tBash\tstartup=[12]\tanswered=\tat=[0-9]+$'
   && pass "the guards' start past the threshold (or 5 s): a startup line" \
   || fail "startup line" "$(cat "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)"
 rm -f "$CLAUDE_GUARD_SLOW_LOG"
-OUT=$(payload ls toolu_late | CLAUDE_GUARD_SLOW=60 CLAUDE_GUARD_DEADLINE=2 bash "$TMP/hk/bash-guards.sh" 2>&1)
+# stdout only: a stopped guard's timer can still write to its closed pipe, and say so on stderr.
+OUT=$(payload ls toolu_late | CLAUDE_GUARD_SLOW=60 CLAUDE_GUARD_DEADLINE=2 bash "$TMP/hk/bash-guards.sh" 2>/dev/null)
 RE5=$'^toolu_late\tBash\tslow=[234]\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+$'
 [[ "$(dec "$OUT")" == deny && "$(sed -n 1p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE5 ]] \
   && pass "a guard late at a deadline under the threshold: still logged as slow" \
