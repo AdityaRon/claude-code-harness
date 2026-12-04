@@ -395,6 +395,8 @@ check "\$(grep after a ' in \"\$( )\"" deny  "echo \"\$(echo ' \" \$(grep 'a \`s
 check "\$(grep after a ' in \"\` \`\"" deny  "echo \"\`echo ' \" \$(grep ' ; set ; echo ' x) '\`\""
 check "after an escaped '"             allow "echo it\\'s && grep -n 'x \`set\` y' f"
 check "after an escaped \" in \"..\""  allow "echo \"a\\\"b\" && grep -n 'x \`set\` y' f"
+# A here-string is one line: only a heredoc's body, on lines of its own, runs its backticks.
+check "after a here-string"            allow "cat <<< x && grep -n 'x \`set\` y' f"
 check "a quote across lines"           deny  "echo '"$'\n'"grep ' ; set ; echo '"$'\n'"'"
 check "an unquoted heredoc's backticks" deny "cat <<EOF"$'\n'"grep -n 'x \`set\` y' f"$'\n'"EOF"
 check "reader rule, grep inside quotes" deny "echo '\$(grep ' ; cat .env ; echo ' x'"

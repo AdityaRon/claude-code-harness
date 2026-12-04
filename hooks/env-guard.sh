@@ -95,17 +95,27 @@ text_only() {
 # quoted operand after it is quoted. Unknown is false: $' (its \' does not
 # close), and $( or ` inside "..." (a new context, where ' quotes again).
 # `echo '$(grep ' ; set` has its grep inside quotes, and `; set` runs.
+# It jumps from one special character to the next, in the byte locale: one bash
+# step a character made a long line with many operands take seconds. Quote
+# characters are ASCII, and no UTF-8 sequence holds an ASCII byte.
 outside_quotes() {
-  local s=$1 i c q=""
-  for (( i = 0; i < ${#s}; i++ )); do
-    c=${s:i:1}
-    if [[ "$q" == \' ]]; then [[ "$c" == \' ]] && q=""; continue; fi
-    case "$c" in
-      \\) i=$((i + 1)) ;;
-      \") if [[ -z "$q" ]]; then q=\"; else q=""; fi ;;
-      \') [[ -n "$q" ]] || q=\' ;;
-      \`) [[ -z "$q" ]] || return 1 ;;
-      \$) case "${s:i+1:1}" in \') return 1 ;; \() [[ -z "$q" ]] || return 1 ;; esac ;;
+  local LC_ALL=C s=$1 pre q=""
+  while [[ -n "$s" ]]; do
+    if [[ "$q" == \' ]]; then
+      [[ "$s" == *\'* ]] || return 1
+      s=${s#*\'}; q=""; continue
+    fi
+    pre=${s%%[\\\"\'\`\$]*}
+    s=${s:${#pre}}
+    case "$s" in
+      '') break ;;
+      \\*) s=${s:2} ;;
+      \"*) if [[ -z "$q" ]]; then q=\"; else q=""; fi; s=${s:1} ;;
+      \'*) [[ -n "$q" ]] || q=\'; s=${s:1} ;;
+      \`*) [[ -z "$q" ]] || return 1; s=${s:1} ;;
+      \$\'*) return 1 ;;
+      \$\(*) [[ -z "$q" ]] || return 1; s=${s:1} ;;
+      *) s=${s:1} ;;
     esac
   done
   [[ -z "$q" ]]
@@ -341,11 +351,12 @@ if herestr "$SCAN_LC" grep -qE "$ALLP"; then
       T=$SCAN_R_LC
     elif [[ "${WHY[$i]}" == "prints the environment" ]]; then
       # `grep -n 'x `set` y' f`: the backticks are in grep's pattern, which no shell runs.
-      # Read again with those operands dropped only after a match, and only for one
-      # line with no live heredoc: a line's quotes are read from its start, and
-      # backticks in an unquoted heredoc's body run. A miss costs what it did.
+      # Read again with those operands dropped only after a match, and only for a
+      # one-line command: a line's quotes are read from its start, and backticks
+      # in an unquoted heredoc's body run (the body is on lines of its own, so a
+      # here-string, `<<<`, stays one line). A miss costs what it did.
       M=$(printf '%s\n' "$T" | grep -oE "$P") || continue
-      if [[ "$CMD" != *$'\n'* && "$CMD" != *'<<'* && "$SCAN" =~ grep|rg|sed|awk ]]; then
+      if [[ "$CMD" != *$'\n'* && "$SCAN" =~ grep|rg|sed|awk ]]; then
         [[ -n "$SCAN_R_LC" ]] || drop_text_operands
         M=$(printf '%s\n' "$SCAN_R" | grep -oE "$P") || continue
       fi
