@@ -324,6 +324,12 @@ for f in execFile execFileSync spawn spawnSync check_output check_call Popen; do
 done
 check "perl: backticks of set"                  ask   $'perl <<\'EOF\'\nprint `set`;\nEOF'
 check "python: declare -p in a substitution"    ask   $'python3 - <<\'EOF\'\nos.system(\'echo "$(declare -p)"\')\nEOF'
+# From the delta review at 56dfaeb: a keyword with a digit, a space before a list, a keyword before a shell list.
+check "a keyword name with a digit"             ask   $'python3 - <<\'EOF\'\nsubprocess.run(arg1=\'echo $GITHUB_TOKEN\')\nEOF'
+check "a second keyword"                        ask   $'python3 - <<\'EOF\'\nsubprocess.run(executable=\'/bin/sh\', args=\'echo $GITHUB_TOKEN\')\nEOF'
+check "a second keyword with a digit"           ask   $'python3 - <<\'EOF\'\nsubprocess.run(executable=\'/bin/sh\', arg1=\'echo $GITHUB_TOKEN\')\nEOF'
+check "a space between ( and a shell list"      ask   $'python3 - <<\'EOF\'\nsubprocess.run( [ \'ksh\' , \'-c\' , \'echo $GITHUB_TOKEN\' ])\nEOF'
+check "a keyword, then a shell list"            ask   $'python3 - <<\'EOF\'\nsubprocess.run(args=[\'sh\', \'-c\', \'echo $GITHUB_TOKEN\'])\nEOF'
 # A list no shell runs expands nothing, and scp. is not cp.
 check "a list with no shell names \$TOKEN"      allow $'python3 - <<\'EOF\'\nsubprocess.check_call([\'git\', \'commit\', \'-m\', \'fix $TOKEN handling\'])\nEOF'
 check "a bare run of a list with no shell"      allow $'python3 - <<\'EOF\'\nrun([\'git\', \'log\', \'--grep\', \'$TOKEN\'])\nEOF'
