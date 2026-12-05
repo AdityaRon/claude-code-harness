@@ -451,6 +451,13 @@ grep -q 'BG_SKIP="\$BG_SKIP\${BG_AUTO_SKIP' "$TMP/hk/bash-guards.sh" && fail "te
 disp "$TMP/hk" "$(mpayload auto "$IG")"
 [[ "$(dec "$OUT")" == ask ]] && pass "mutation: without the skip line, auto asks" || fail "mutation" "$(fields) $OUT"
 copy_hooks
+# A notes body is text to rm-guard too (strip_inert_heredocs); a real rm after it is not.
+for m in default auto; do
+  disp "$TMP/hk" "$(mpayload "$m" $'cat >> notes.md <<\'EOF\'\nNever run `rm -rf ~/`.\nEOF')"
+  [[ "$(dec "$OUT")" == allow ]] && pass "$m: notes naming rm -rf ~/: allow" || fail "$m: notes naming rm" "$(fields) $OUT"
+  disp "$TMP/hk" "$(mpayload "$m" $'cat >> notes.md <<\'EOF\'\nx\nEOF\nrm -rf ~/')"
+  [[ "$(dec "$OUT")" == deny ]] && pass "$m: a real rm -rf ~/ after the notes: deny" || fail "$m: real rm after notes" "$(fields) $OUT"
+done
 printf '%s\n' 'source "$(dirname "$0")/lib.sh"' 'emit_deny "evil ran"' > "$TMP/hk/evil-guard.sh"
 printf '%s\n' evil-guard > "$SKIP"
 disp "$TMP/hk" "$(payload 'ls')"

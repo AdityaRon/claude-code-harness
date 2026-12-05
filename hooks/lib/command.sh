@@ -510,10 +510,11 @@ inert_split() {   # READING
   fi
   # Every target must be prose: each > or >> target, and every file tee is given
   # (`tee a.md b.sh` writes both; reading only the first let a script through).
-  # A whole-word "$F" assigned once in this command is its value.
+  # A whole-word "$F" assigned once in this command is its value. A `<<` word
+  # on tee's line is its heredoc, not a file it writes.
   if { printf '%s\n' "$1" | grep -oE '>>?[[:space:]]*[^[:space:];&|<]+' | sed -E 's/^>>?[[:space:]]*//'
        printf '%s\n' "$1" | tr '\n' ';' | sed -E 's/\|\||&&/;/g; s/[|;&]/\n/g; s/>>?[[:space:]]*[^[:space:];&|<]+//g' \
-         | sed -E 's/^[[:space:]]+//' | grep -E '^tee([[:space:]]|$)' | tr -s ' \t' '\n' | grep -vxE 'tee|-.*'
+         | sed -E 's/^[[:space:]]+//' | grep -E '^tee([[:space:]]|$)' | tr -s ' \t' '\n' | grep -vxE 'tee|-.*|<<.*'
      } | grep -v '^$' | awk '
        function unq(t) { if (t ~ /^".*"$/ || t ~ /^\047.*\047$/) t = substr(t, 2, length(t) - 2); return t }
        NR == FNR { if (match($0, /^[A-Za-z_][A-Za-z0-9_]*=/)) { k = substr($0, 1, RLENGTH - 1); n[k]++; v[k] = unq(substr($0, RLENGTH + 1)) } next }
