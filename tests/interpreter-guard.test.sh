@@ -310,6 +310,24 @@ check "heredoc: perl backticks export -p"       ask   $'perl <<\'EOF\'\nprint `e
 check "heredoc: a regex .exec is no shell-out"  allow $'node - <<\'EOF\'\nconst m = /a/.exec(\'$API_KEY\')\nEOF'
 check "heredoc: x.run with a template"          allow $'python3 - <<\'EOF\'\nx.run(\'{{ $SECRET_NAME }}\')\nEOF'
 check "heredoc: re.call"                        allow $'python3 - <<\'EOF\'\nre.call(\'^$TOKEN$\')\nEOF'
+# Each call the token knows, on a line of its own so only that alternative matches.
+check "ruby: system, bare"                      ask   $'ruby <<\'EOF\'\nsystem("echo $GITHUB_TOKEN")\nEOF'
+check "ruby: IO.popen"                          ask   $'ruby <<\'EOF\'\nIO.popen("echo $GITHUB_TOKEN")\nEOF'
+check "ruby: Open3.capture2"                    ask   $'ruby <<\'EOF\'\nOpen3.capture2("echo $GITHUB_TOKEN")\nEOF'
+check "node: cp.exec"                           ask   $'node - <<\'EOF\'\ncp.exec(\'echo $NPM_TOKEN\')\nEOF'
+check "python: os.popen"                        ask   $'python3 - <<\'EOF\'\nos.popen(\'echo $GITHUB_TOKEN\')\nEOF'
+for f in execSync getoutput getstatusoutput; do
+  check "a bare $f of a string"                 ask   "$(printf 'python3 - <<%s\n%s(%s)\nEOF' "'EOF'" "$f" "'echo \$GITHUB_TOKEN'")"
+done
+for f in execFile execFileSync spawn spawnSync check_output check_call Popen; do
+  check "a bare $f of sh -c"                    ask   "$(printf 'python3 - <<%s\n%s(%s, [%s, %s])\nEOF' "'EOF'" "$f" "'sh'" "'-c'" "'echo \$GITHUB_TOKEN'")"
+done
+check "perl: backticks of set"                  ask   $'perl <<\'EOF\'\nprint `set`;\nEOF'
+check "python: declare -p in a substitution"    ask   $'python3 - <<\'EOF\'\nos.system(\'echo "$(declare -p)"\')\nEOF'
+# A list no shell runs expands nothing, and scp. is not cp.
+check "a list with no shell names \$TOKEN"      allow $'python3 - <<\'EOF\'\nsubprocess.check_call([\'git\', \'commit\', \'-m\', \'fix $TOKEN handling\'])\nEOF'
+check "a bare run of a list with no shell"      allow $'python3 - <<\'EOF\'\nrun([\'git\', \'log\', \'--grep\', \'$TOKEN\'])\nEOF'
+check "scp.put is not cp."                      allow $'python3 - <<\'EOF\'\nscp.put(\'a\', \'b $API_KEY\')\nEOF'
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
