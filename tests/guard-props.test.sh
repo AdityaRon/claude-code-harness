@@ -251,7 +251,7 @@ gp --only heredoc --n 0 --hooks "$TMP/strip-bash"
   && pass "a strip that drops a body piped to bash fails" || fail "strip mutant" "rc=$RC $(cat "$TMP/out")"
 cp "$TMP/out" "$TMP/strip-bash.out"
 # inert_rest keeps an unquoted body holding $ or a backtick, which bash expands; this one drops it.
-mutant expand lib/command.sh 's/^(    body \{ if \(hd_end\(\$0\)\) \{ )if \(buf ~ \/\[\$`\]\/\) printf "%s", buf; (body = 0; buf = "" \})$/\1\2/'
+mutant expand lib/command.sh 's/^(    body \{ if \(hd_end\(\$0\)\) \{ )if \(buf ~ \/\[\$`\]\/\) out\(buf\); /\1/'
 gp --only heredoc --n 0 --hooks "$TMP/expand"
 [ "$RC" = 1 ] && grep -q ': 1 answered differently' "$TMP/out" && grep -q ' 0 bodies dropped that run' "$TMP/out" \
   && pass "a strip that drops a body bash expands fails on the guards' answers alone" || fail "expand mutant" "rc=$RC $(cat "$TMP/out")"

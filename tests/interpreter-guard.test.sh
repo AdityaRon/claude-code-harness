@@ -301,6 +301,15 @@ check "heredoc: a test string naming \${SECRET}" allow $'python3 -I - <<\'EOF\'\
 check "heredoc: input= to cat holds \$GITHUB_TOKEN" allow $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'cat\'], input=\'echo $GITHUB_TOKEN\')\nEOF'
 check "heredoc: a shell-out naming no secret"   allow $'python3 - <<\'EOF\'\nimport os\nos.system("echo $HOME")\nEOF'
 check "heredoc: \$KEYBOARD is not a KEY"        allow $'python3 - <<\'EOF\'\nimport os\nos.system("echo $KEYBOARD")\nEOF'
+# From the #374 review: shapes the token first missed, and ordinary code it first asked on.
+check "heredoc: a double quote inside a single-quoted command" ask $'python3 - <<\'EOF\'\nimport os\nos.system(\'curl -H "Authorization: $GITHUB_TOKEN" x\')\nEOF'
+check "heredoc: a keyword argument"             ask   $'python3 - <<\'EOF\'\nimport os\nos.system(command=\'echo $GITHUB_TOKEN\')\nEOF'
+check "heredoc: node exec, a template string"   ask   $'node - <<\'EOF\'\nrequire(\'child_process\').exec(`echo $NPM_TOKEN`)\nEOF'
+check "heredoc: spawnSync, a list after a shell" ask  $'node - <<\'EOF\'\nrequire(\'child_process\').spawnSync(\'sh\',[\'-c\',\'echo $NPM_TOKEN\'])\nEOF'
+check "heredoc: perl backticks export -p"       ask   $'perl <<\'EOF\'\nprint `export -p`;\nEOF'
+check "heredoc: a regex .exec is no shell-out"  allow $'node - <<\'EOF\'\nconst m = /a/.exec(\'$API_KEY\')\nEOF'
+check "heredoc: x.run with a template"          allow $'python3 - <<\'EOF\'\nx.run(\'{{ $SECRET_NAME }}\')\nEOF'
+check "heredoc: re.call"                        allow $'python3 - <<\'EOF\'\nre.call(\'^$TOKEN$\')\nEOF'
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
