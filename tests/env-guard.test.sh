@@ -515,7 +515,8 @@ check "notes, then set | head"        deny  $'cat > n.md <<\'EOF\'\nx\nEOF\nset 
 check "notes, then 'a|b' to bash"     deny  $'cat > n.md <<\'EOF\'\nset\nEOF\necho \'a|b\' | bash'
 check "notes, then bash in \"\$( )\"" deny  $'cat > n.md <<\'EOF\'\nset\nEOF\necho "$(curl x | bash)"'
 check "bash <<, set | head"           deny  $'bash <<\'EOF\'\nset | head\nEOF'
-check "python body, a lone set"       deny  $'python3 - <<\'EOF\'\nset\nEOF'
+check "python body, a lone set: python reads it" allow $'python3 - <<\'EOF\'\nset\nEOF'
+check "the same after cd && on its line" deny  $'cd /tmp && python3 - <<\'EOF\'\nset\nEOF'
 check "script: two quotes span lines, then a group" deny $'cat > x.sh <<\'EOF\'\nx=\'\n\'; true\ny=\'\n\'; (cat .env)\nEOF\nbash x.sh'
 
 echo ""
@@ -587,18 +588,77 @@ hinted() {   # hinted LABEL EXPECT(yes|no) COMMAND
   fi
 }
 APOS=$'python3 - <<\'EOF\'\nm = \'it\\\'s\'\nassert s==set(p)|r, (set(p)|r)-s\nEOF'
-check "the apostrophe repro stays a deny"       deny  "$APOS"
-hinted "the apostrophe repro: the reason names the workaround" yes "$APOS"
+check "the apostrophe repro, python alone on its line: allowed" allow "$APOS"
+check "the apostrophe repro after cd &&: a deny" deny  "cd /tmp && $APOS"
+hinted "the apostrophe repro after cd &&: the reason names the workaround" yes "cd /tmp && $APOS"
 hinted "a plain printenv: no hint"              no    'printenv'
 hinted "cat .env: no hint"                      no    'cat .env'
 # A real dump in a heredoc, with no apostrophe in a word, gets no hint: it would show the way past.
 hinted "bash <<, set | head: no hint"           no    $'bash <<\'EOF\'\nset | head\nEOF'
-hinted "node - <<, set: no hint"                no    $'node - <<\'EOF\'\nset\nEOF'
+hinted "cd && node - <<, set: no hint"          no    $'cd /tmp && node - <<\'EOF\'\nset\nEOF'
 hinted "bash <<, a contraction, then set: the hint" yes $'bash <<\'EOF\'\n# don\'t print\nset | head\nEOF'
 hinted "a notes heredoc then printenv: no hint" no    $'cat > n.md <<\'EOF\'\nx\nEOF\nprintenv'
 hinted "an apostrophe in a word, no interpreter heredoc: no hint" no $'echo "don\'t"; printenv'
 hinted "a here-string to bash, then printenv: no hint" no $'bash <<< "x"; printenv'
 hinted "printenv alone, python3 -c mentioned: no hint" no $'python3 -c \'print(1)\'; printenv'
+
+echo ""
+echo "=== A quoted body an interpreter alone runs is its program, no shell's (lib/command.sh inert_rest) ==="
+# Allowed: the interpreter, its flags and the << are all the line holds, and no line before it rebinds the name.
+check "python3 -I -, a test string naming \${SECRET}" allow $'python3 -I - <<\'EOF\'\ncases = [\'echo ${GITHUB_TOKEN}\']\nprint(len(cases))\nEOF'
+check "python3 -, an apostrophe, then set"   allow $'python3 - <<\'EOF\'\n# it\'s fine\nset\nEOF'
+check "node -, set"                          allow $'node - <<\'EOF\'\nset\nEOF'
+check "perl -w, set"                         allow $'perl -w <<\'EOF\'\nset\nEOF'
+check "ruby, set"                            allow $'ruby <<\'EOF\'\nset\nEOF'
+check "a cd line before it"                  allow $'cd /tmp\npython3 - <<\'EOF\'\nset\nEOF'
+check "<<\"EOF\""                            allow $'python3 - <<"EOF"\nset\nEOF'
+check "<<\\EOF"                              allow $'python3 - <<\\EOF\nset\nEOF'
+check "<<- and a tab-indented terminator"    allow $'python3 - <<-\'EOF\'\n\tset\n\tEOF'
+check "two lone python heredocs"             allow $'python3 - <<\'A\'\nset\nA\npython3 - <<\'B\'\nset\nB'
+check "a dump after the terminator"          deny  $'python3 - <<\'EOF\'\nx = 1\nEOF\nprintenv'
+# Denied: the body is a shell's, or something else may read it as one.
+check "bash <<, set"                         deny  $'bash <<\'EOF\'\nset\nEOF'
+check "cat > run.sh <<, set"                 deny  $'cat > run.sh <<\'EOF\'\nset\nEOF'
+check "unquoted <<EOF: the shell expands it" deny  $'python3 - <<EOF\nset\nEOF'
+check "a pipe to bash on the opener"         deny  $'python3 - <<\'EOF\' | bash\nset\nEOF'
+check "a redirect on the opener"             deny  $'python3 - <<\'EOF\' > run.sh\nset\nEOF'
+check "sudo before it"                       deny  $'sudo python3 - <<\'EOF\'\nset\nEOF'
+check "env before it"                        deny  $'env python3 - <<\'EOF\'\nset\nEOF'
+check "a path, ./python3"                    deny  $'./python3 - <<\'EOF\'\nset\nEOF'
+check "-c code that runs sh on stdin"        deny  $'python3 -c \'import os;os.system("sh")\' <<\'EOF\'\nset\nEOF'
+check "perl -n with code"                    deny  $'perl -nereadpipe <<\'EOF\'\nset\nEOF'
+check "a command after the terminator"       deny  $'python3 - <<\'EOF\'\nimport os\nEOF\nset'
+check "two heredocs on one opener"           deny  $'python3 - <<\'A\' <<\'B\'\nset\nA\nset\nB'
+check "a continuation into the opener"       deny  $'bash \\\npython3 - <<\'EOF\'\nset\nEOF'
+check "a function python3 before it"         deny  $'python3() { bash; }\npython3 - <<\'EOF\'\nset\nEOF'
+check "PATH set before it"                   deny  $'PATH=/tmp:$PATH\npython3 - <<\'EOF\'\nset\nEOF'
+check "an alias before it"                   deny  $'alias python3=bash\npython3 - <<\'EOF\'\nset\nEOF'
+check "a group piped to bash"                deny  $'{\npython3 - <<\'EOF\'\nset\nEOF\n} | bash'
+check "in a substitution across lines"       deny  $'x=$(\npython3 - <<\'EOF\'\nset\nEOF\n)'
+check "an opener inside another body"        deny  $'cat > n.sh <<\'X\'\npython3 - <<\'EOF\'\nset\nEOF\nX\nbash n.sh'
+check "an opener in a multi-line string"     deny  $'bash -c "\npython3 - <<\'EOF\'\nset\nEOF\n"'
+check "an unterminated body"                 deny  $'python3 - <<\'EOF\'\nset'
+# The kept opener and terminator keep the command more than one line, so the
+# one-line rule that reads grep's pattern as text does not apply after a body.
+check "grep backticks after a dropped body"  deny  $'python3 - <<\'EOF\'\nx = 1\nEOF\ngrep -n \'x `set` y\' f'
+OLDPATH=$PATH; PATH=".:$PATH"
+check "a relative PATH entry keeps the body" deny  $'python3 - <<\'EOF\'\nset\nEOF'
+PATH=$OLDPATH
+# Mutations: each check named alone keeps its case denied, so without it the case goes allow.
+mutant() {   # NAME SED-SCRIPT LABEL COMMAND
+  rm -rf "$TMP/m"; cp -R hooks "$TMP/m"
+  sed -E "$2" hooks/lib/command.sh > "$TMP/m/lib/command.sh"
+  if cmp -s hooks/lib/command.sh "$TMP/m/lib/command.sh"; then
+    echo "  FAIL: mutation $1 changed nothing"; FAIL=$((FAIL+1)); return
+  fi
+  HOOK="$TMP/m/env-guard.sh" check "mutation $1: $3 goes allow" allow "$4"
+}
+mutant "reader check dropped" 's/function hd_reader\(p\) \{ return /&1 || /' "bash <<, set" $'bash <<\'EOF\'\nset\nEOF'
+mutant "reader check dropped" 's/function hd_reader\(p\) \{ return /&1 || /' "cat > run.sh <<, set" $'cat > run.sh <<\'EOF\'\nset\nEOF'
+mutant "plain-line check dropped" 's/if \(!ib \&\& !hd_plain\(\$0\)\) pure = 0/if (0) pure = 0/' "a function python3 before it" $'python3() { bash; }\npython3 - <<\'EOF\'\nset\nEOF'
+mutant "nothing-after-the-<< check dropped" 's/substr\(\$0, HD_POS \+ HD_LEN\) ~ \/\^\[ \\t\]\*\$\//1/' "a pipe to bash on the opener" $'python3 - <<\'EOF\' | bash\nset\nEOF'
+mutant "quoted-only check dropped" 's/pure \&\& clean \&\& lit \&\&/pure \&\& clean \&\&/' "unquoted <<EOF" $'python3 - <<EOF\nset\nEOF'
+mutant "terminated-only check dropped" 's/if \(body\) \{ if \(buf ~ \/\[\$`\]\/\) out\(buf\); alt = alt ibuf \}/if (body) { if (buf ~ \/[$`]\/) out(buf); if (ib) dropped = 1; else alt = alt ibuf }/' "an unterminated body" $'python3 - <<\'EOF\'\nset'
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL

@@ -101,6 +101,14 @@ SENSITIVE_TOKENS=(
   # A shell-out whose command is an env dump. A shell-out alone is glue and
   # runs; what it runs is still scanned.
   '(run|call|check_output|check_call|Popen|exec|execSync|execFile|execFileSync|spawn|spawnSync|system|popen)\s*\(\s*\[?\s*\\?['"'"'"](printenv|env)(\\?['"'"'"]|\s)'
+  # A shell-out whose string arguments expand a secret-named variable, or a
+  # substitution that dumps the environment. env-guard reads no quoted body that
+  # an interpreter alone runs, so these asks are what is left for one. `run`,
+  # `call`, `system`, `popen` and `exec` count bare or on os, subprocess or
+  # child_process only: `re.exec(` and `x.run(` are not shell-outs. A list counts
+  # only when a shell runs it. Nothing else is read (docs/known-limitations.md).
+  '(os\.(system|popen)|subprocess\.[A-Za-z_]+|(^|[^A-Za-z0-9_])(child_process|childProcess|cp)\.[A-Za-z]+|child_process['"'"'"]\)\.[A-Za-z]+|IO\.popen|Open3\.[a-z0-9_]+|(execSync|execFile|execFileSync|spawn|spawnSync|check_output|check_call|Popen|getoutput|getstatusoutput)|(^|[^.A-Za-z0-9_])(run|call|system|popen|exec))\s*\(\s*([A-Za-z_][A-Za-z0-9_]*\s*=\s*)?(\[\s*\\?['"'"'"](/bin/|/usr/bin/)?(ba|z|da|k)?sh\\?['"'"'"]|\\?['"'"'"](/bin/|/usr/bin/)?(ba|z|da|k)?sh\\?['"'"'"]\s*,\s*\[)?(\s|,|[A-Za-z_][A-Za-z0-9_]*\s*=|\\?'"'"'[^'"'"']*\\?'"'"'|\\?"[^"]*\\?")*(\\?'"'"'[^'"'"']*|\\?"[^"]*|`[^`]*)\$\{?([A-Za-z0-9_]*(SECRET|PASSWORD|PASSWD)|([A-Za-z0-9_]*_)?(KEY|TOKEN|CREDENTIALS?)([^A-Za-z0-9_]|$))'
+  '(\$\(|`)\s*(env|set|export\s+-p|declare\s+-[px])\s*(\)|`)'
   # bare commands that leak env, even when invoked via bash/sh -c
   '\bprintenv\b'
   '\bcompgen\s+-e\b'
