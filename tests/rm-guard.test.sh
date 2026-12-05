@@ -219,6 +219,7 @@ check "disk-space --apply on the command line"  ask   'python3 ~/.claude/disk-sp
 check "disk-space --apply only in notes"        allow $'cat >> notes.md <<\'EOF\'\nrun python3 ~/.claude/disk-space.py prune --apply\nEOF'
 mutrm "no recompute" 's/\|\| DS_APPLY=0; \}$/|| :; }/' "disk-space --apply only in notes asks" ask $'cat >> notes.md <<\'EOF\'\nrun python3 ~/.claude/disk-space.py prune --apply\nEOF'
 mutrm "no strip" 's/^  CMD=\$\(strip_inert_heredocs "\$CMD"\)$/  :/' "notes at a line start deny" deny $'cat >> notes.md <<\'EOF\'\nrm -rf ~/\nEOF'
+mutrm "interp" 's/^  CMD=\$\(strip_inert_heredocs "\$CMD"\)$/  CMD=$(strip_inert_heredocs "$CMD" interp)/' "a python body's subprocess rm -rf / goes unread" allow $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'rm\',\'-rf\',\'/\'])\nEOF'
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
