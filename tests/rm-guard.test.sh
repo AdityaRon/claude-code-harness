@@ -214,6 +214,10 @@ mutrm() {   # NAME SED LABEL WANT COMMAND
   if cmp -s hooks/rm-guard.sh "$TMP/m/rm-guard.sh"; then echo "  FAIL: mutation $1 changed nothing"; FAIL=$((FAIL+1)); return; fi
   HOOK="$TMP/m/rm-guard.sh" check "mutation $1: $3" "$4" "$5"
 }
+# disk-space.py --apply asks; named only in a notes body, it is text once the body is dropped.
+check "disk-space --apply on the command line"  ask   'python3 ~/.claude/disk-space.py prune --apply'
+check "disk-space --apply only in notes"        allow $'cat >> notes.md <<\'EOF\'\nrun python3 ~/.claude/disk-space.py prune --apply\nEOF'
+mutrm "no recompute" 's/\|\| DS_APPLY=0; \}$/|| :; }/' "disk-space --apply only in notes asks" ask $'cat >> notes.md <<\'EOF\'\nrun python3 ~/.claude/disk-space.py prune --apply\nEOF'
 mutrm "no strip" 's/^  CMD=\$\(strip_inert_heredocs "\$CMD"\)$/  :/' "notes at a line start deny" deny $'cat >> notes.md <<\'EOF\'\nrm -rf ~/\nEOF'
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
