@@ -101,7 +101,7 @@ backtick, `<<`, `((` or an interpreter. `git status`, `log`, `diff`, `show`,
 - **heredoc.** Where `strip_inert_heredocs` drops a heredoc body as inert, the
   same command with another body it also drops gets the same answer from the
   guards that read past such bodies (those calling `strip_inert_heredocs` or
-  `drop_data_heredocs`; rm-guard reads them, by design, and is left out).
+  `drop_data_heredocs`, rm-guard among them).
   Those guards drop a body together, so the answers cannot show a body dropped
   that should stay; a body piped to a shell, fed to one or written to a script
   is checked directly to stay.

@@ -237,9 +237,14 @@ gp --only fastpath --n 0 --corpus "$TMP/a1.jsonl" --approved "$TMP/ap.jsonl"
 echo ""
 echo "=== heredoc: a body strip_inert_heredocs drops cannot change an answer ==="
 gp --only heredoc --n 0
-[ "$RC" = 0 ] && grep -q ': 0 answered differently' "$TMP/out" && ! grep -q 'rm-guard' "$TMP/out" \
+[ "$RC" = 0 ] && grep -q ': 0 answered differently' "$TMP/out" && grep -q '^heredoc: .*guards [^:]*rm-guard' "$TMP/out" \
   && grep -q '^  and alone in default mode, .*: interpreter-guard: 0 answered differently' "$TMP/out" \
-  && pass "the shipped strip, rm-guard (it reads prose bodies) left out" || fail "heredoc" "rc=$RC $(cat "$TMP/out")"
+  && pass "the shipped strip, rm-guard among the guards" || fail "heredoc" "rc=$RC $(cat "$TMP/out")"
+# rm-guard not stripping reads a notes body's rm -rf ~/ as a command: a live deny, in either mode.
+mutant rm-no-strip rm-guard.sh 's/^  CMD=\$\(strip_inert_heredocs "\$CMD"\)$/  : # strip_inert_heredocs, not called/'
+gp --only heredoc --n 0 --hooks "$TMP/rm-no-strip"
+[ "$RC" = 1 ] && grep -q 'rm-guard' "$TMP/out" \
+  && pass "rm-guard without its strip fails the heredoc property" || fail "rm no strip" "rc=$RC $(cat "$TMP/out")"
 # interpreter-guard not stripping its heredocs shows only alone, in default mode: auto mode never runs it.
 mutant ig-no-strip interpreter-guard.sh 's/^CMD=\$\(strip_inert_heredocs "\$CMD"\)$/: # strip_inert_heredocs, not called/'
 gp --only heredoc --n 0 --hooks "$TMP/ig-no-strip"

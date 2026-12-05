@@ -176,6 +176,50 @@ check "rm in a python list, quoted" deny "python3 -c \"import subprocess; subpro
 check "RM in a python list: a known miss" allow "python3 -c \"import subprocess; subprocess.run(['RM','-rf','/'])\""
 check "rmdir is not rm"            allow 'rmdir ~/empty'
 check "a word ending in rm"        allow 'npm run perm-check ~/'
+
+echo ""
+echo "=== A notes or commit-message body is text, as it is to the other guards (strip_inert_heredocs) ==="
+# The work machine's notes case, in the shapes prose takes.
+check "notes: rm -rf ~/ at a line start"     allow $'cat >> notes.md <<\'EOF\'\nrm -rf ~/\nEOF'
+check "notes: in backticks"                  allow $'cat >> notes.md <<\'EOF\'\nNever run `rm -rf ~/`.\nEOF'
+check "notes: in a fenced block"             allow $'cat >> notes.md <<\'EOF\'\n```\nrm -rf ~/\n```\nEOF'
+check "notes: after sudo"                    allow $'cat >> notes.md <<\'EOF\'\nsudo rm -rf ~/\nEOF'
+check "notes: tee -a"                        allow $'tee -a notes.md <<\'EOF\'\nrm -rf ~/\nEOF'
+check "notes: a .txt"                        allow $'cat >> notes.txt <<\'EOF\'\nrm -rf ~/\nEOF'
+check "notes: after cd /tmp &&"              allow $'cd /tmp && cat >> notes.md <<\'EOF\'\nrm -rf ~/\nEOF'
+check "notes: an unquoted <<EOF, no \$"      allow $'cat >> notes.md <<EOF\nrm -rf ~/\nEOF'
+check "a commit message"                     allow $'git commit -F - <<\'EOF\'\nfix: never rm -rf ~/\nEOF'
+check "a commit message in \$( )"            allow $'git commit -m "$(cat <<\'EOF\'\nfix: never rm -rf ~/\nEOF\n)"'
+check "a PR body"                            allow $'gh pr create --title t --body-file - <<\'EOF\'\nNever run rm -rf ~/.\nEOF'
+# A body a shell reads, or one written where a shell may read it, stays read.
+check "a script, then bash it"               deny  $'cat > run.sh <<\'EOF\'\nrm -rf ~/\nEOF\nbash run.sh'
+check "a body piped to bash"                 deny  $'cat <<\'EOF\' | bash\nrm -rf ~/\nEOF'
+check "bash reads the body"                  deny  $'bash <<\'EOF\'\nrm -rf ~/\nEOF'
+check "tee to notes and a script"            deny  $'tee -a notes.md run.sh <<\'EOF\'\nrm -rf ~/\nEOF'
+check "a prose file, then sourced"           deny  $'cat > n.txt <<\'EOF\'\nrm -rf ~/\nEOF\n. ./n.txt'
+check "a prose file, then piped to bash"     deny  $'cat > n.txt <<\'EOF\'\nrm -rf ~/\nEOF\ncat n.txt | bash'
+check "an unquoted body holding \$( )"       deny  $'cat >> notes.md <<EOF\n$(rm -rf ~/)\nEOF'
+check "two bodies, one to a script"          deny  $'cat >> notes.md <<\'A\'\nx\nA\ncat > x.sh <<\'B\'\nrm -rf ~/\nB'
+check "a real rm after the notes"            deny  $'cat >> notes.md <<\'EOF\'\nx\nEOF\nrm -rf ~/'
+check "notes then git add keeps the body"    deny  $'cat >> notes.md <<\'EOF\'\nrm -rf ~/\nEOF\ngit add notes.md'
+# The deny names the way out when the command holds a heredoc.
+r=$(printf '%s\n' "$(jq -nc --arg c $'cat >> notes.md <<\'EOF\'\nrm -rf ~/\nEOF\ngit add notes.md' '{tool_input:{command:$c}}')" | bash "$HOOK" 2>/dev/null)
+[[ "$r" == *"write the notes in a call of their own"* ]] && { echo "  OK: the deny names the way out"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL: the deny names the way out  [$r]"; FAIL=$((FAIL+1)); }
+# Mutations: without the strip, the notes go back to a deny; with env-guard's
+# interpreter reading, a python body's shell-out would no longer be read.
+mutrm() {   # NAME SED LABEL WANT COMMAND
+  rm -rf "$TMP/m"; cp -R hooks "$TMP/m"
+  sed -E "$2" hooks/rm-guard.sh > "$TMP/m/rm-guard.sh"
+  if cmp -s hooks/rm-guard.sh "$TMP/m/rm-guard.sh"; then echo "  FAIL: mutation $1 changed nothing"; FAIL=$((FAIL+1)); return; fi
+  HOOK="$TMP/m/rm-guard.sh" check "mutation $1: $3" "$4" "$5"
+}
+# disk-space.py --apply asks; named only in a notes body, it is text once the body is dropped.
+check "disk-space --apply on the command line"  ask   'python3 ~/.claude/disk-space.py prune --apply'
+check "disk-space --apply only in notes"        allow $'cat >> notes.md <<\'EOF\'\nrun python3 ~/.claude/disk-space.py prune --apply\nEOF'
+mutrm "no recompute" 's/\|\| DS_APPLY=0; \}$/|| :; }/' "disk-space --apply only in notes asks" ask $'cat >> notes.md <<\'EOF\'\nrun python3 ~/.claude/disk-space.py prune --apply\nEOF'
+mutrm "no strip" 's/^  CMD=\$\(strip_inert_heredocs "\$CMD"\)$/  :/' "notes at a line start deny" deny $'cat >> notes.md <<\'EOF\'\nrm -rf ~/\nEOF'
+mutrm "interp" 's/^  CMD=\$\(strip_inert_heredocs "\$CMD"\)$/  CMD=$(strip_inert_heredocs "$CMD" interp)/' "a python body's subprocess rm -rf / goes unread" allow $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'rm\',\'-rf\',\'/\'])\nEOF'
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL

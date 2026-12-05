@@ -23,6 +23,14 @@ rm_allow() {
 # bash reads, in any case (r''m; RM runs rm on macOS's disk), as the full read sees it.
 RM_WORD='(^|[^[:alnum:]_.-])rm([[:space:]"'\'']|$)'
 RM_BARE='(^|[^[:alnum:]_.-])rm([^[:alnum:]_.-]|$)'
+# A notes or commit-message body is text, not a command (lib.sh), as it is to
+# the other guards: drop it, then look for the words again in what is left.
+HEREDOC_HINT=""
+if [[ "$CMD" == *'<<'* ]] && { [[ "$CMD" =~ $RM_WORD ]] || (( DS_APPLY )) || word_filter "$RM_BARE" "$CMD"; }; then
+  HEREDOC_HINT=" If the rm is text in a heredoc body (notes), write the notes in a call of their own, or with the Write tool."
+  CMD=$(strip_inert_heredocs "$CMD")
+  (( DS_APPLY )) && { word_filter 'disk-space\.py' "$CMD" && word_filter '[-][-]apply' "$CMD" || DS_APPLY=0; }
+fi
 [[ "$CMD" =~ $RM_WORD ]] || word_filter "$RM_BARE" "$CMD" || rm_allow
 # A script's shell-outs are checked as commands of their own (lib.sh).
 check_inline_shellouts rm flat
@@ -111,7 +119,7 @@ while IFS= read -r seg; do
   [[ $rec -eq 1 ]] || continue
   for t in ${targets[@]+"${targets[@]}"}; do
     if catastrophic "$t"; then
-      emit_deny "Blocked: recursive rm of $t would remove a home, root, top-level or whole-folder tree. Name what to remove, or ask the user to run it."
+      emit_deny "Blocked: recursive rm of $t would remove a home, root, top-level or whole-folder tree. Name what to remove, or ask the user to run it.$HEREDOC_HINT"
       exit 0
     fi
   done
