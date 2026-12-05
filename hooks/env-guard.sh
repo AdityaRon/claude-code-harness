@@ -17,8 +17,9 @@ joined_pass "$CMD"   # the command as bash joins its lines too (lib/io.sh)
 # them once those are gone cannot match, and is done before ~65 ms of work.
 # 91% of 5,919 logged commands on one Mac exit here.
 word_filter '\.env|environ|(^|[^a-z0-9_])(env|printenv|export|set|declare|compgen|nc|ncat|socat|eval|dd)([^a-z0-9_]|$)|\.aws|\.netrc|id_(rsa|dsa|ecdsa|ed25519)|\.pem|\.key|credential|\.npmrc|\.pgpass|\.kube|\.docker|\.pypirc|\.ssh|\.gnupg|gcloud|\.azure|kubeconfig|\.claude\.json|service[_-]account|tfstate|tfvars|\.(p12|pfx|jks|keystore)|hosts\.yml|secret|passw|[$_{]key|token|curl|wget' "$CMD" || exit 0
-# A commit message or a notes file is text, not a command (lib.sh).
-CMD=$(strip_inert_heredocs "$CMD")
+# A commit message or a notes file is text, not a command, and so is a quoted
+# body python, perl, ruby or node runs alone: interpreter-guard reads that (lib.sh).
+CMD=$(strip_inert_heredocs "$CMD" interp)
 
 # Committed template files (.env.example / .sample / .template / .dist / .tpl)
 # are safe to read, copy, and commit — neutralize them before matching so they
@@ -333,7 +334,7 @@ block() {   # block WHY MATCH [RULE]: a shadowed RULE returns, and the scan goes
   local m hint=""
   m=$(printf '%s' "$2" | head -1 | sed -E 's/^[|&;`$([:space:]]+//; s/[|&;`)>[:space:]]+$//' | cut -c1-80)
   [[ "$CMD" =~ $HEREDOC_INTERP && "$CMD" =~ $WORD_APOS ]] \
-    && hint=" If \`$m\` is not a line your script runs (an apostrophe in a heredoc body can make this guard misread a later line), write it to a file and run it (\`python3 -I f.py\`)."
+    && hint=" If \`$m\` is not a line your script runs (an apostrophe in a heredoc body can make this guard misread a later line), start the command with the interpreter alone on its line (\`python3 - <<'EOF'\`, nothing before it or after the <<), whose quoted body this guard does not read, or write it to a file and run it (\`python3 -I f.py\`)."
   decide deny "${3:-}" "Blocked: \`$m\` $1. Reference variables by name in code; do not print, dump, or transmit their values.$hint"
 }
 

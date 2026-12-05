@@ -487,16 +487,33 @@ INERT_SEG='^((cat|tee|cd|mkdir|echo|printf|true|wc|ls|head|tail|stat|file|du|gre
 
 # The command with each heredoc body dropped, or returns 3 where hd_scan cannot
 # read it. An unquoted body holding $ or ` is expanded by the shell, so it stays.
-inert_rest() {
-  printf '%s\n' "$1" | awk "$HEREDOC_AWK"'
+# With `interp`, a quoted body that python, perl, ruby or node alone runs as its
+# program is no shell's to read: returns 4 with only those dropped, opener and
+# terminator kept, so the command stays more than one line. Each code line
+# before it must be plain, or a function, alias or PATH could make the name a shell.
+inert_rest() {   # TEXT [interp]
+  printf '%s\n' "$1" | awk -v interp="${2:-}" "$HEREDOC_AWK"'
+    function out(s) { if (interp) r1 = r1 s; else printf "%s", s }
+    function hd_reader(p) { return p ~ /^[ \t]*(python[0-9.]*([ \t]+(-[IBEsSuOqbR]+|-))*|perl([ \t]+(-[wWTtX]+|-))*|ruby([ \t]+(-[wW]+|-))*|node([ \t]+-)?)[ \t]*$/ }
+    function hd_plain(s) { return s ~ /^[ \t]*(#.*)?$/ || s ~ /^[ \t]*(cd|ls|pwd|mkdir|echo|true|cat|head|tail|wc)([ \t]+[^$`()<>;&|=\\{}]*)?$/ }
+    BEGIN { pure = 1 }
     body && hd_bad_end($0) { bad = 1; exit }
-    body { if (hd_end($0)) { if (buf ~ /[$`]/) printf "%s", buf; body = 0; buf = "" }
-           else if (!lit) buf = buf $0 "\n"
+    body { if (hd_end($0)) { if (buf ~ /[$`]/) out(buf); if (ib) dropped = 1; else alt = alt ibuf
+                             alt = alt $0 "\n"; body = 0; buf = ""; ibuf = "" }
+           else { if (!lit) buf = buf $0 "\n"; if (interp) ibuf = ibuf $0 "\n" }
            next }
-    { hd_scan($0); if (HD_BAD) { bad = 1; exit }
-      if (HD_POS) { lit = HD_LIT; buf = ""; body = 1 } }
-    { print }
-    END { if (bad) exit 3; if (body && buf ~ /[$`]/) printf "%s", buf }'
+    { clean = hq == "" && !hcont && !hpd && !hsp && !hbt && !HD_DOUBT
+      hd_scan($0); if (HD_BAD) { bad = 1; exit }
+      ib = 0
+      if (HD_POS) { lit = HD_LIT; buf = ""; ibuf = ""; body = 1
+        if (interp) ib = pure && clean && lit && !HD_INSUB && hd_reader(substr($0, 1, HD_POS - 1)) \
+                         && substr($0, HD_POS + HD_LEN) ~ /^[ \t]*$/ }
+      if (interp) { if (!ib && !hd_plain($0)) pure = 0; alt = alt $0 "\n" } }
+    { out($0 "\n") }
+    END { if (bad) exit 3
+          if (body) { if (buf ~ /[$`]/) out(buf); alt = alt ibuf }
+          if (interp && dropped) { printf "%s", alt; exit 4 }
+          if (interp) printf "%s", r1 }'
 }
 
 # 0 when every segment of READING is inert and every target in it is prose.
@@ -526,11 +543,17 @@ inert_split() {   # READING
   return 0
 }
 
-strip_inert_heredocs() {
-  local s="$1" rest segs
+strip_inert_heredocs() {   # TEXT [interp]
+  local s="$1" rest segs m=${2:-} rc
   case "$s" in *'<<'*) ;; *) printf '%s' "$s"; return ;; esac
+  # With a relative PATH entry, `python3` is whatever the cwd holds.
+  case ":$PATH:" in *:[!/]*) m="" ;; esac
   s=$(strip_message_heredocs "$s")
-  rest=$(inert_rest "$s") || { printf '%s' "$s"; return; }
+  # 4: an interpreter's body dropped. Its opener is no inert segment, so the
+  # reading below would fail and keep every body.
+  rest=$(inert_rest "$s" "$m"); rc=$?
+  (( rc == 4 )) && { printf '%s' "$rest"; return; }
+  (( rc == 0 )) || { printf '%s' "$s"; return; }
   # A quoted or escaped separator is text: `grep 'a|b' n.md` is one inert
   # segment, not `grep 'a` and `b' n.md`. That reading is split only when this
   # one fails, so a command this one passes starts nothing more. Where

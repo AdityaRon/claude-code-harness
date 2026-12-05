@@ -101,6 +101,11 @@ SENSITIVE_TOKENS=(
   # A shell-out whose command is an env dump. A shell-out alone is glue and
   # runs; what it runs is still scanned.
   '(run|call|check_output|check_call|Popen|exec|execSync|execFile|execFileSync|spawn|spawnSync|system|popen)\s*\(\s*\[?\s*\\?['"'"'"](printenv|env)(\\?['"'"'"]|\s)'
+  # A shell-out whose string arguments expand a secret-named variable, or a
+  # substitution that dumps the environment. env-guard reads no quoted body that
+  # an interpreter alone runs, so these asks are what is left for one.
+  '(run|call|check_output|check_call|Popen|exec|execSync|execFile|execFileSync|spawn|spawnSync|system|popen)\s*\(\s*\[?\s*(\\?['"'"'"][^'"'"'"]*\\?['"'"'"]\s*,\s*)*\\?['"'"'"][^'"'"'"]*\$\{?([A-Za-z0-9_]*(SECRET|PASSWORD|PASSWD)|([A-Za-z0-9_]*_)?(KEY|TOKEN|CREDENTIALS?)([^A-Za-z0-9_]|$))'
+  '(\$\(|`)\s*(env|set)\s*(\)|`)'
   # bare commands that leak env, even when invoked via bash/sh -c
   '\bprintenv\b'
   '\bcompgen\s+-e\b'

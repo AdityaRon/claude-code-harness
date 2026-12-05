@@ -285,6 +285,22 @@ check "\\ then -c"                          ask   $'python3 \\\n-c "import os; p
 SHORTL=$(printf 'x = 1\n%.0s' {1..40})
 check "a payload of short lines"            allow "python3 -c \"${SHORTL}print(x)\""
 check "a payload of short lines behind a quoted ;" allow "python3 -X \"a;b\" -c \"${SHORTL}print(x)\""
+
+echo ""
+echo "=== What env-guard leaves to this guard: a quoted body an interpreter alone runs ==="
+# env-guard reads no such body (lib/command.sh inert_rest), so a dump there asks here.
+check "heredoc: os.environ"                     ask   $'python3 - <<\'EOF\'\nimport os\nprint(os.environ)\nEOF'
+check "heredoc: os.system, echo \$GITHUB_TOKEN" ask   $'python3 - <<\'EOF\'\nimport os\nos.system("echo $GITHUB_TOKEN")\nEOF'
+check "heredoc: run([bash, -c, echo \${API_KEY}])" ask $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run(["bash", "-c", "echo ${API_KEY}"])\nEOF'
+check "heredoc: execSync, \$DB_PASSWORD"         ask   $'node - <<\'EOF\'\nrequire("child_process").execSync("echo $DB_PASSWORD")\nEOF'
+check "heredoc: os.system eval \$(env)"         ask   $'python3 - <<\'EOF\'\nimport os\nos.system(\'eval "$(env)"\')\nEOF'
+check "heredoc: ruby backticks env"             ask   $'ruby <<\'EOF\'\nputs `env`\nEOF'
+check "inline: os.system, echo \$AWS_SECRET_ACCESS_KEY" ask 'python3 -c "import os; os.system(\"echo \$AWS_SECRET_ACCESS_KEY\")"'
+# Data, not a shell-out of it: these stay allowed.
+check "heredoc: a test string naming \${SECRET}" allow $'python3 -I - <<\'EOF\'\ncases = [\'echo ${GITHUB_TOKEN}\']\nprint(len(cases))\nEOF'
+check "heredoc: input= to cat holds \$GITHUB_TOKEN" allow $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'cat\'], input=\'echo $GITHUB_TOKEN\')\nEOF'
+check "heredoc: a shell-out naming no secret"   allow $'python3 - <<\'EOF\'\nimport os\nos.system("echo $HOME")\nEOF'
+check "heredoc: \$KEYBOARD is not a KEY"        allow $'python3 - <<\'EOF\'\nimport os\nos.system("echo $KEYBOARD")\nEOF'
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
