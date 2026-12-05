@@ -285,6 +285,55 @@ check "\\ then -c"                          ask   $'python3 \\\n-c "import os; p
 SHORTL=$(printf 'x = 1\n%.0s' {1..40})
 check "a payload of short lines"            allow "python3 -c \"${SHORTL}print(x)\""
 check "a payload of short lines behind a quoted ;" allow "python3 -X \"a;b\" -c \"${SHORTL}print(x)\""
+
+echo ""
+echo "=== What env-guard leaves to this guard: a quoted body an interpreter alone runs ==="
+# env-guard reads no such body (lib/command.sh inert_rest), so a dump there asks here.
+check "heredoc: os.environ"                     ask   $'python3 - <<\'EOF\'\nimport os\nprint(os.environ)\nEOF'
+check "heredoc: os.system, echo \$GITHUB_TOKEN" ask   $'python3 - <<\'EOF\'\nimport os\nos.system("echo $GITHUB_TOKEN")\nEOF'
+check "heredoc: run([bash, -c, echo \${API_KEY}])" ask $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run(["bash", "-c", "echo ${API_KEY}"])\nEOF'
+check "heredoc: execSync, \$DB_PASSWORD"         ask   $'node - <<\'EOF\'\nrequire("child_process").execSync("echo $DB_PASSWORD")\nEOF'
+check "heredoc: os.system eval \$(env)"         ask   $'python3 - <<\'EOF\'\nimport os\nos.system(\'eval "$(env)"\')\nEOF'
+check "heredoc: ruby backticks env"             ask   $'ruby <<\'EOF\'\nputs `env`\nEOF'
+check "inline: os.system, echo \$AWS_SECRET_ACCESS_KEY" ask 'python3 -c "import os; os.system(\"echo \$AWS_SECRET_ACCESS_KEY\")"'
+# Data, not a shell-out of it: these stay allowed.
+check "heredoc: a test string naming \${SECRET}" allow $'python3 -I - <<\'EOF\'\ncases = [\'echo ${GITHUB_TOKEN}\']\nprint(len(cases))\nEOF'
+check "heredoc: input= to cat holds \$GITHUB_TOKEN" allow $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'cat\'], input=\'echo $GITHUB_TOKEN\')\nEOF'
+check "heredoc: a shell-out naming no secret"   allow $'python3 - <<\'EOF\'\nimport os\nos.system("echo $HOME")\nEOF'
+check "heredoc: \$KEYBOARD is not a KEY"        allow $'python3 - <<\'EOF\'\nimport os\nos.system("echo $KEYBOARD")\nEOF'
+# From the #374 review: shapes the token first missed, and ordinary code it first asked on.
+check "heredoc: a double quote inside a single-quoted command" ask $'python3 - <<\'EOF\'\nimport os\nos.system(\'curl -H "Authorization: $GITHUB_TOKEN" x\')\nEOF'
+check "heredoc: a keyword argument"             ask   $'python3 - <<\'EOF\'\nimport os\nos.system(command=\'echo $GITHUB_TOKEN\')\nEOF'
+check "heredoc: node exec, a template string"   ask   $'node - <<\'EOF\'\nrequire(\'child_process\').exec(`echo $NPM_TOKEN`)\nEOF'
+check "heredoc: spawnSync, a list after a shell" ask  $'node - <<\'EOF\'\nrequire(\'child_process\').spawnSync(\'sh\',[\'-c\',\'echo $NPM_TOKEN\'])\nEOF'
+check "heredoc: perl backticks export -p"       ask   $'perl <<\'EOF\'\nprint `export -p`;\nEOF'
+check "heredoc: a regex .exec is no shell-out"  allow $'node - <<\'EOF\'\nconst m = /a/.exec(\'$API_KEY\')\nEOF'
+check "heredoc: x.run with a template"          allow $'python3 - <<\'EOF\'\nx.run(\'{{ $SECRET_NAME }}\')\nEOF'
+check "heredoc: re.call"                        allow $'python3 - <<\'EOF\'\nre.call(\'^$TOKEN$\')\nEOF'
+# Each call the token knows, on a line of its own so only that alternative matches.
+check "ruby: system, bare"                      ask   $'ruby <<\'EOF\'\nsystem("echo $GITHUB_TOKEN")\nEOF'
+check "ruby: IO.popen"                          ask   $'ruby <<\'EOF\'\nIO.popen("echo $GITHUB_TOKEN")\nEOF'
+check "ruby: Open3.capture2"                    ask   $'ruby <<\'EOF\'\nOpen3.capture2("echo $GITHUB_TOKEN")\nEOF'
+check "node: cp.exec"                           ask   $'node - <<\'EOF\'\ncp.exec(\'echo $NPM_TOKEN\')\nEOF'
+check "python: os.popen"                        ask   $'python3 - <<\'EOF\'\nos.popen(\'echo $GITHUB_TOKEN\')\nEOF'
+for f in execSync getoutput getstatusoutput; do
+  check "a bare $f of a string"                 ask   "$(printf 'python3 - <<%s\n%s(%s)\nEOF' "'EOF'" "$f" "'echo \$GITHUB_TOKEN'")"
+done
+for f in execFile execFileSync spawn spawnSync check_output check_call Popen; do
+  check "a bare $f of sh -c"                    ask   "$(printf 'python3 - <<%s\n%s(%s, [%s, %s])\nEOF' "'EOF'" "$f" "'sh'" "'-c'" "'echo \$GITHUB_TOKEN'")"
+done
+check "perl: backticks of set"                  ask   $'perl <<\'EOF\'\nprint `set`;\nEOF'
+check "python: declare -p in a substitution"    ask   $'python3 - <<\'EOF\'\nos.system(\'echo "$(declare -p)"\')\nEOF'
+# From the delta review at 56dfaeb: a keyword with a digit, a space before a list, a keyword before a shell list.
+check "a keyword name with a digit"             ask   $'python3 - <<\'EOF\'\nsubprocess.run(arg1=\'echo $GITHUB_TOKEN\')\nEOF'
+check "a second keyword"                        ask   $'python3 - <<\'EOF\'\nsubprocess.run(executable=\'/bin/sh\', args=\'echo $GITHUB_TOKEN\')\nEOF'
+check "a second keyword with a digit"           ask   $'python3 - <<\'EOF\'\nsubprocess.run(executable=\'/bin/sh\', arg1=\'echo $GITHUB_TOKEN\')\nEOF'
+check "a space between ( and a shell list"      ask   $'python3 - <<\'EOF\'\nsubprocess.run( [ \'ksh\' , \'-c\' , \'echo $GITHUB_TOKEN\' ])\nEOF'
+check "a keyword, then a shell list"            ask   $'python3 - <<\'EOF\'\nsubprocess.run(args=[\'sh\', \'-c\', \'echo $GITHUB_TOKEN\'])\nEOF'
+# A list no shell runs expands nothing, and scp. is not cp.
+check "a list with no shell names \$TOKEN"      allow $'python3 - <<\'EOF\'\nsubprocess.check_call([\'git\', \'commit\', \'-m\', \'fix $TOKEN handling\'])\nEOF'
+check "a bare run of a list with no shell"      allow $'python3 - <<\'EOF\'\nrun([\'git\', \'log\', \'--grep\', \'$TOKEN\'])\nEOF'
+check "scp.put is not cp."                      allow $'python3 - <<\'EOF\'\nscp.put(\'a\', \'b $API_KEY\')\nEOF'
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL

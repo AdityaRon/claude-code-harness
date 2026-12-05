@@ -451,6 +451,22 @@ grep -q 'BG_SKIP="\$BG_SKIP\${BG_AUTO_SKIP' "$TMP/hk/bash-guards.sh" && fail "te
 disp "$TMP/hk" "$(mpayload auto "$IG")"
 [[ "$(dec "$OUT")" == ask ]] && pass "mutation: without the skip line, auto asks" || fail "mutation" "$(fields) $OUT"
 copy_hooks
+# env-guard reads no quoted body that python alone runs (lib/command.sh inert_rest):
+# default mode asks through interpreter-guard, and auto mode leaves it to the classifier.
+# A shell's body is still env-guard's, so it is denied in both. Label, default, auto, command.
+DCASES=(
+  "a lone set in a python body" ask allow $'python3 - <<\'EOF\'\nset\nEOF'
+  "a python shell-out of \$GITHUB_TOKEN" ask allow $'python3 - <<\'EOF\'\nimport os\nos.system("echo $GITHUB_TOKEN")\nEOF'
+  "a python test string naming \${SECRET}" allow allow $'python3 -I - <<\'EOF\'\ncases = [\'echo ${GITHUB_TOKEN}\']\nEOF'
+  "a lone set in a bash body" deny deny $'bash <<\'EOF\'\nset\nEOF'
+)
+for ((i = 0; i < ${#DCASES[@]}; i += 4)); do
+  for m in default auto; do
+    want=${DCASES[i+1]}; [[ $m == auto ]] && want=${DCASES[i+2]}
+    disp "$TMP/hk" "$(mpayload "$m" "${DCASES[i+3]}")"
+    [[ "$(dec "$OUT")" == "$want" ]] && pass "$m: ${DCASES[i]}: $want" || fail "$m: ${DCASES[i]}" "want $want: $(fields) $OUT"
+  done
+done
 # A notes body is text to rm-guard too (strip_inert_heredocs); a real rm after it is not.
 for m in default auto; do
   disp "$TMP/hk" "$(mpayload "$m" $'cat >> notes.md <<\'EOF\'\nNever run `rm -rf ~/`.\nEOF')"
