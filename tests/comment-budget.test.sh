@@ -74,6 +74,12 @@ check_contains "flagged from the offending edit" "added a comment block of 7 lin
 check_eq       "exit 2" "2" "$(run_rc "$P")"
 
 echo ""
+echo "=== MultiEdit adding a long comment where old_string is empty is flagged ==="
+# A tab-split read drops an empty first field, which shifted new into old.
+P=$(multi_payload "f.py" "" "$LONG7" "a = 1" "b = 2")
+check_eq       "exit 2" "2" "$(run_rc "$P")"
+
+echo ""
 echo "=== a repo shipping its own comment-budget.py is left to it, silently ==="
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
