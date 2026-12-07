@@ -697,6 +697,7 @@ mutant_eg() {   # NAME SED-SCRIPT TEST ARGS...: TEST as it reads with env-guard.
   HOOK="$TMP/m/env-guard.sh" "$@"
 }
 mutant_eg "escapes not read" '/is a backslash, and/s/^.*$/  :/' check "mutation: an escaped \$ goes deny" deny $'cat <<EOF\n\\${SECRET}\nEOF'
+mutant_eg "\\\\ not read" 's/B=\$\{B\/\/(\\){4}\/\}; //' check "mutation: \\\\\${SECRET} goes allow" allow $'cat <<EOF\n\\\\${SECRET}\nEOF'
 mutant_eg "is-set not read" 's/while \[\[ "\$B" =~ \$ISSET_RE \]\]/while false/' check "mutation: \${VAR:+set} goes deny" deny $'cat <<EOF\n${GITHUB_TOKEN:+set}\nEOF'
 mutant_eg "hint not passed" 's/local m hint=\$\{4:-\}/local m hint=""/' hinted "mutation: the apostrophe hint returns" yes $'python3 - <<EOF\n# it\'s\nprint("${SECRET}")\nEOF'
 echo ""
