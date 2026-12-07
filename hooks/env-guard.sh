@@ -19,6 +19,9 @@ joined_pass "$CMD"   # the command as bash joins its lines too (lib/io.sh)
 word_filter '\.env|environ|(^|[^a-z0-9_])(env|printenv|export|set|declare|compgen|nc|ncat|socat|eval|dd)([^a-z0-9_]|$)|\.aws|\.netrc|id_(rsa|dsa|ecdsa|ed25519)|\.pem|\.key|credential|\.npmrc|\.pgpass|\.kube|\.docker|\.pypirc|\.ssh|\.gnupg|gcloud|\.azure|kubeconfig|\.claude\.json|service[_-]account|tfstate|tfvars|\.(p12|pfx|jks|keystore)|hosts\.yml|secret|passw|[$_{]key|token|curl|wget' "$CMD" || exit 0
 # A commit message or a notes file is text, not a command, and so is a quoted
 # body python, perl, ruby or node runs alone: interpreter-guard reads that (lib.sh).
+# The command as typed is kept for the expanded-body rule below: the strip keeps an
+# unquoted body's lines but may drop the terminator that marks them as a body.
+RAW=$CMD
 CMD=$(strip_inert_heredocs "$CMD" interp)
 
 # Committed template files (.env.example / .sample / .template / .dist / .tpl)
@@ -330,13 +333,29 @@ add "evaluates an environment dump"         "${A}${EVAL_ENV}"
 HEREDOC_INTERP='(^|[^[:alnum:]_.-])(python[0-9.]*|node|ruby|perl|bash|sh)([[:space:]][^|;&<]*)?<<([^<]|$)'
 WORD_APOS=$'[[:alnum:]]\\\\?\'[[:alnum:]]'
 
-block() {   # block WHY MATCH [RULE]: a shadowed RULE returns, and the scan goes on
-  local m hint=""
-  m=$(printf '%s' "$2" | head -1 | sed -E 's/^[|&;`$([:space:]]+//; s/[|&;`)>[:space:]]+$//' | cut -c1-80)
-  [[ "$CMD" =~ $HEREDOC_INTERP && "$CMD" =~ $WORD_APOS ]] \
+block() {   # block WHY MATCH [RULE] [HINT]: a shadowed RULE returns, and the scan goes on
+  local m hint=${4:-}
+  # A leading $( is a boundary; a lone $ starts the match (`${SECRET}`).
+  m=$(printf '%s' "$2" | head -1 | sed -E 's/^([|&;`([:space:]]|\$\()+//; s/[|&;`)>[:space:]]+$//' | cut -c1-80)
+  [[ -z "$hint" && "$CMD" =~ $HEREDOC_INTERP && "$CMD" =~ $WORD_APOS ]] \
     && hint=" If \`$m\` is not a line your script runs (an apostrophe in a heredoc body can make this guard misread a later line), start the command with the interpreter alone on its line (\`python3 - <<'EOF'\`, nothing before it or after the <<), whose quoted body this guard does not read, or write it to a file and run it (\`python3 -I f.py\`)."
   decide deny "${3:-}" "Blocked: \`$m\` $1. Reference variables by name in code; do not print, dump, or transmit their values.$hint"
 }
+
+# An unquoted heredoc's body is expanded as a double-quoted string is: the shell
+# puts a secret's value in the text before the command reads it, so `cat <<EOF`
+# then `${API_TOKEN}` prints it as `echo` would, and so does python's print of
+# it. Whatever reads the body, it is denied; a quoted delimiter keeps the body
+# literal. Read from the command as typed, and only when it holds a << and a
+# secret-named $: no process starts otherwise.
+if [[ "$RAW" == *'<<'* ]] && [[ "$RAW" =~ $SECRET_VAR_CONTAINS || "$RAW" =~ $SECRET_VAR_SUFFIX ]]; then
+  B=$(expanded_heredoc_bodies "$RAW")
+  B=${B//\\\\/}; B=${B//\\\$/}   # \\ is a backslash, and \$ a literal $
+  while [[ "$B" =~ $ISSET_RE ]]; do B="${BASH_REMATCH[1]} ISSET ${BASH_REMATCH[2]}"; done
+  M=$(printf '%s\n' "$B" | grep -m1 -E "$SECRET_VAR_CONTAINS|$SECRET_VAR_SUFFIX") \
+    && block "expands a secret variable in an unquoted heredoc's body" "$M" "" \
+       " The shell puts its value in the body before the command reads it. If the body is meant as literal text, quote the delimiter (\`<<'EOF'\`)."
+fi
 
 # One grep over every pattern first: SCAN_LC holds the other two texts (the
 # operand rewrite only removes tokens), so a miss here is a miss for all

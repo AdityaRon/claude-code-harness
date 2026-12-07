@@ -659,6 +659,46 @@ mutant "plain-line check dropped" 's/if \(!ib \&\& !hd_plain\(\$0\)\) pure = 0/i
 mutant "nothing-after-the-<< check dropped" 's/substr\(\$0, HD_POS \+ HD_LEN\) ~ \/\^\[ \\t\]\*\$\//1/' "a pipe to bash on the opener" $'python3 - <<\'EOF\' | bash\nset\nEOF'
 mutant "quoted-only check dropped" 's/pure \&\& clean \&\& lit \&\&/pure \&\& clean \&\&/' "unquoted <<EOF" $'python3 - <<EOF\nset\nEOF'
 mutant "terminated-only check dropped" 's/if \(body\) \{ if \(buf ~ \/\[\$`\]\/\) out\(buf\); alt = alt ibuf \}/if (body) { if (buf ~ \/[$`]\/) out(buf); if (ib) dropped = 1; else alt = alt ibuf }/' "an unterminated body" $'python3 - <<\'EOF\'\nset'
+
+echo ""
+echo "=== An unquoted heredoc's body is expanded as a double-quoted string is (lib/command.sh expanded_heredoc_bodies) ==="
+# The shell puts the value in the body before the command reads it, so any reader of the body gets it.
+check "cat <<EOF, \${SECRET}"                deny  $'cat <<EOF\n${SECRET}\nEOF'
+check "python3 - <<EOF, print(\"\${SECRET}\")" deny  $'python3 - <<EOF\nprint("${SECRET}")\nEOF'
+check "a notes file, TOKEN=\$GITHUB_TOKEN"    deny  $'cat > notes.md <<EOF\nTOKEN=$GITHUB_TOKEN\nEOF'
+check "a commit message naming \$API_KEY"     deny  $'git commit -q -F - <<EOF\nrotate $API_KEY\nEOF'
+check "bash <<EOF, \$DB_PASSWORD"             deny  $'bash <<EOF\n$DB_PASSWORD\nEOF'
+check "<<-EOF, a tab-indented body"          deny  $'cat <<-EOF\n\t${API_TOKEN}\n\tEOF'
+check "an unterminated body"                 deny  $'cat <<EOF\n$API_TOKEN'
+check "in a substitution"                    deny  $'x=$(cat <<EOF\n$API_TOKEN\nEOF\n)'
+check "\${SECRET:-x} gives the value"         deny  $'cat <<EOF\n${SECRET:-x}\nEOF'
+check "\\\\\${SECRET}: a backslash, then the value" deny  $'cat <<EOF\n\\\\${SECRET}\nEOF'
+# Allowed: the same bodies quoted, a test for set, an escaped $, and names that are not secrets.
+check "cat <<'EOF', \${SECRET}"              allow $'cat <<\'EOF\'\n${SECRET}\nEOF'
+check "python3 - <<'EOF', print(\"\${SECRET}\")" allow $'python3 - <<\'EOF\'\nprint("${SECRET}")\nEOF'
+check "cat <<\"EOF\", \${SECRET}"             allow $'cat <<"EOF"\n${SECRET}\nEOF'
+check "cat <<\\EOF, \${SECRET}"              allow $'cat <<\\EOF\n${SECRET}\nEOF'
+check "\${GITHUB_TOKEN:+set} in an unquoted body" allow $'cat <<EOF\n${GITHUB_TOKEN:+set}\nEOF'
+check "\\\${SECRET}: escaped, literal"         allow $'cat <<EOF\n\\${SECRET}\nEOF'
+check "\$API_URL and \$SSH_AUTH_SOCK"          allow $'cat <<EOF\n$API_URL $SSH_AUTH_SOCK token\nEOF'
+check "a quoted body's secret, an unquoted body's \$HOME" allow $'cat <<\'A\'\n$API_TOKEN\nA\ncat <<B\n$HOME\nB'
+says "the reason says to quote the delimiter" $'cat <<EOF\n${SECRET}\nEOF' "quote the delimiter (\`<<'EOF'\`)"
+says "the reason shows the line, with its \$" $'cat <<EOF\n${SECRET}\nEOF' "Blocked: \`\${SECRET}\` expands a secret"
+hinted "an apostrophe in the body: the delimiter hint, not the apostrophe one" no $'python3 - <<EOF\n# it\'s\nprint("${SECRET}")\nEOF'
+mutant "unquoted body read as quoted" 's/if \(HD_POS\) \{ lit = HD_LIT; body = 1 \}/if (HD_POS) { lit = 1; body = 1 }/' "cat <<EOF, \${SECRET}" $'cat <<EOF\n${SECRET}\nEOF'
+mutant "unquoted body read as quoted" 's/if \(HD_POS\) \{ lit = HD_LIT; body = 1 \}/if (HD_POS) { lit = 1; body = 1 }/' "python3 - <<EOF, print" $'python3 - <<EOF\nprint("${SECRET}")\nEOF'
+mutant_eg() {   # NAME SED-SCRIPT TEST ARGS...: TEST as it reads with env-guard.sh mutated
+  local name=$1 script=$2; shift 2
+  rm -rf "$TMP/m"; cp -R hooks "$TMP/m"
+  sed -E "$script" hooks/env-guard.sh > "$TMP/m/env-guard.sh"
+  if cmp -s hooks/env-guard.sh "$TMP/m/env-guard.sh"; then
+    echo "  FAIL: mutation $name changed nothing"; FAIL=$((FAIL+1)); return
+  fi
+  HOOK="$TMP/m/env-guard.sh" "$@"
+}
+mutant_eg "escapes not read" '/is a backslash, and/s/^.*$/  :/' check "mutation: an escaped \$ goes deny" deny $'cat <<EOF\n\\${SECRET}\nEOF'
+mutant_eg "is-set not read" 's/while \[\[ "\$B" =~ \$ISSET_RE \]\]/while false/' check "mutation: \${VAR:+set} goes deny" deny $'cat <<EOF\n${GITHUB_TOKEN:+set}\nEOF'
+mutant_eg "hint not passed" 's/local m hint=\$\{4:-\}/local m hint=""/' hinted "mutation: the apostrophe hint returns" yes $'python3 - <<EOF\n# it\'s\nprint("${SECRET}")\nEOF'
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
