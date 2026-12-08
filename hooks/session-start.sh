@@ -340,6 +340,10 @@ git rev-parse --git-dir &>/dev/null 2>&1 && CUR_HEAD=$(git rev-parse HEAD 2>/dev
 
 # Walk edited_files, classify each. One hash process for all of them, not one
 # each: a long session edits dozens. A file the hasher cannot read has drifted.
+# An empty sha256 is sent as "-": a tab split drops an empty field and shifts
+# the rest, which read exists:true with no hash (a file unreadable at the
+# snapshot) as no "exists" and lost its "missing:" line. "-" matches no hash, so
+# a file present with none recorded (absent then, or unreadable then) drifted.
 DRIFT_LINES=() PATHS=() WANT=() GOT_P=() GOT_H=()
 while IFS=$'\t' read -r path expected_hash expected_exists; do
   [[ -z "$path" ]] && continue
@@ -349,8 +353,9 @@ while IFS=$'\t' read -r path expected_hash expected_exists; do
     fi
     continue
   fi
-  [[ -n "$expected_hash" ]] && { PATHS+=("$path"); WANT+=("$expected_hash"); }
-done < <(jq -r '.edited_files[]? | [.path, .sha256, (.exists|tostring)] | @tsv' "$SNAP" 2>/dev/null)
+  PATHS+=("$path"); WANT+=("$expected_hash")
+done < <(jq -r '.edited_files[]? | select((.path // "") != "")
+  | [.path, (.sha256 // "" | if . == "" then "-" else . end), (.exists | tostring)] | @tsv' "$SNAP" 2>/dev/null)
 if [[ ${#PATHS[@]} -gt 0 ]]; then
   while IFS= read -r line; do
     GOT_H+=("${line%%  *}"); GOT_P+=("${line#*  }")
