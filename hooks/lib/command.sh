@@ -591,6 +591,19 @@ drop_data_heredocs() {   # TEXT [all]
   printf '%s' "$out"
 }
 
+# The lines of each heredoc body the shell expands, its delimiter unquoted, as a
+# double-quoted string is: a $NAME there is its value in the text, whatever reads
+# the body (env-guard). An unterminated body runs to the end. Prints nothing more
+# and returns 3 at a line hd_scan cannot read; a guard's unreadable_check asks there.
+expanded_heredoc_bodies() {   # TEXT
+  case "$1" in *'<<'*) ;; *) return 0 ;; esac
+  printf '%s\n' "$1" | awk "$HEREDOC_AWK"'
+    body && hd_bad_end($0) { exit 3 }
+    body { if (hd_end($0)) body = 0; else if (!lit) print; next }
+    { hd_scan($0); if (HD_BAD) exit 3
+      if (HD_POS) { lit = HD_LIT; body = 1 } }'
+}
+
 # A quoted or backslash-escaped `&`, `;` or `|` is text, not a separator, but the
 # guards' [^|;&] spans stop at it and hid the flags after it. Rewritten to %26,
 # %3B, %7C for matching only. An unquoted one, URL or not, still separates.

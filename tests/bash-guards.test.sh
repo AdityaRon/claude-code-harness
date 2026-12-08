@@ -459,6 +459,11 @@ DCASES=(
   "a python shell-out of \$GITHUB_TOKEN" ask allow $'python3 - <<\'EOF\'\nimport os\nos.system("echo $GITHUB_TOKEN")\nEOF'
   "a python test string naming \${SECRET}" allow allow $'python3 -I - <<\'EOF\'\ncases = [\'echo ${GITHUB_TOKEN}\']\nEOF'
   "a lone set in a bash body" deny deny $'bash <<\'EOF\'\nset\nEOF'
+  # An unquoted body is expanded before any reader runs: a secret in it is env-guard's to deny.
+  "cat <<EOF, \${SECRET}" deny deny $'cat <<EOF\n${SECRET}\nEOF'
+  "python3 - <<EOF, print(\"\${SECRET}\")" deny deny $'python3 - <<EOF\nprint("${SECRET}")\nEOF'
+  "cat <<'EOF', \${SECRET}" allow allow $'cat <<\'EOF\'\n${SECRET}\nEOF'
+  "cat <<EOF, \${GITHUB_TOKEN:+set}" allow allow $'cat <<EOF\n${GITHUB_TOKEN:+set}\nEOF'
 )
 for ((i = 0; i < ${#DCASES[@]}; i += 4)); do
   for m in default auto; do
