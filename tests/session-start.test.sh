@@ -89,6 +89,27 @@ check_contains "missing file named"   "missing: $TARGET"      "$OUT"
 printf 'original content\n' > "$TARGET"  # restore for later cases
 
 echo ""
+echo "=== A file recorded with no hash: absent at the snapshot, or unreadable then ==="
+# session-snapshot writes sha256:"" for both. An empty field once vanished from
+# the tab-split read and the fields shifted, so exists:true lost its "missing:".
+rm "$TARGET"
+write_snap "sess-nohash-gone" "$TARGET" "" "true"
+OUT=$(run_resume "sess-nohash-gone")
+check_contains "unreadable then, gone now: missing" "missing: $TARGET" "$OUT"
+printf 'original content\n' > "$TARGET"
+write_snap "sess-nohash-here" "$TARGET" "" "true"
+OUT=$(run_resume "sess-nohash-here")
+check_contains "unreadable then, present now: drifted" "drifted: $TARGET" "$OUT"
+write_snap "sess-created" "$TARGET" "" "false"
+OUT=$(run_resume "sess-created")
+check_contains "absent then, present now: drifted" "drifted: $TARGET" "$OUT"
+rm "$TARGET"
+write_snap "sess-still-gone" "$TARGET" "" "false"
+OUT=$(run_resume "sess-still-gone")
+check_not_contains "absent then and now: silent" "Resume drift" "$OUT"
+printf 'original content\n' > "$TARGET"
+
+echo ""
 echo "=== No snapshot on disk → silent fallback ==="
 OUT=$(run_resume "sess-nonexistent-id")
 check_not_contains "no drift output" "Resume drift" "$OUT"
