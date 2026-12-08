@@ -208,7 +208,8 @@ Where each row of the summary table comes from:
 [Memory](docs/memory.md) · [Long-running sessions](docs/long-running-sessions.md) ·
 [Permission friction](docs/permission-friction.md) ·
 [Session routing](docs/session-routing.md) ·
-[Keeping up with Claude Code](docs/upstream-contract.md) · [Changelog](CHANGELOG.md)
+[Keeping up with Claude Code](docs/upstream-contract.md) · [Changelog](CHANGELOG.md) ·
+[Contributing](.github/CONTRIBUTING.md) · [Security](.github/SECURITY.md)
 
 ## License
 
