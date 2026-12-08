@@ -168,6 +168,9 @@ AFTER=$(sig "${TREES[@]}")
 # The folders above a changed file count as changed too, so a skill the release
 # adds (its folder new beside its files) is part of what it changed.
 CHANGED=$(git -C "$SKSRC" diff --name-only v1.0.0 "$PIN_COMMIT" -- skills/) || fail "the files the pin changed" "no v1.0.0 in $SKSRC"
+# skill-forge's templates install to ~/.local/share/skill-forge/, where a row reads
+# skill-forge/templates/...: a template the pin changed counts under that name too.
+CHANGED=$(printf '%s\n' "$CHANGED"; sed -n 's#^skills/\(skill-forge/templates/\)#\1#p' <<<"$CHANGED")
 CHANGED_DIRS=$(awk -F/ '{ p = $1; for (i = 2; i < NF; i++) { p = p "/" $i; print p } }' <<<"$CHANGED" | sort -u)
 unchanged() { awk 'NR == FNR { c[$0] = 1; next } !($3 in c)' <(printf '%s\n%s\n' "$CHANGED" "$CHANGED_DIRS") <(printf '%s\n' "$1"); }
 pinned_bytes() {   # AFTER BEFORE: each changed file installed holds the pin's blob
@@ -176,7 +179,8 @@ pinned_bytes() {   # AFTER BEFORE: each changed file installed holds the pin's b
     [[ -n "$p" ]] || continue
     # Not installed either side (a skill's tests/): nothing to hold.
     awk -v p="$p" '$3 == p { f = 1 } END { exit !f }' <<<"$1"$'\n'"$2" || continue
-    want=$(git -C "$SKSRC" rev-parse "$PIN_COMMIT:$p" 2>/dev/null)
+    # --verify -q: without it a path missing at the pin echoes back as if it were a blob.
+    want=$(git -C "$SKSRC" rev-parse --verify -q "$PIN_COMMIT:$p" || git -C "$SKSRC" rev-parse --verify -q "$PIN_COMMIT:skills/$p")
     [[ -n "$want" && "$(awk -v p="$p" '$3 == p { print $2 }' <<<"$1")" == "$want" ]] || { echo "$p"; return 1; }
   done <<<"$CHANGED"
 }
