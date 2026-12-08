@@ -98,7 +98,8 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
   skills-src/              ← skills-sync.sh's clone of claude-code-skills, at that tag
   skills/                  ← written by that clone's install.sh, never by this repo's:
                              memory-audit, memory-archive, pr-review, comms-hub (with its panel mod),
-                             slack-draft, skill-forge (its templates go to ~/.local/share/skill-forge/)
+                             slack-draft, harness-checkup, agent-run-forensics,
+                             skill-forge (its templates go to ~/.local/share/skill-forge/)
   skills.manifest  skills.version  ← what claude-code-skills' install.sh wrote, and its release
   rules/*.md               ← copied from rules/; local-*.md and other files left alone
   local-settings/*.json    ← yours, read by install.sh and network-guard
@@ -134,8 +135,9 @@ Rules go to `~/.claude/rules/` and load in every session in every project:
 
 Skills come from [claude-code-skills](https://github.com/AdityaRon/claude-code-skills)
 at the release `config/skills.pin` names, installed by that repo's `install.sh`:
-`memory-audit`, `memory-archive`, `pr-review`, `comms-hub`, `slack-draft` and
-`skill-forge`. Each one's protocol and tests are there. If the fetch fails, the
+`memory-audit`, `memory-archive`, `pr-review`, `comms-hub`, `slack-draft`,
+`harness-checkup`, `agent-run-forensics` and `skill-forge`. Each one's protocol
+and tests are there. If the fetch fails, the
 skills already installed stay as they were, `install.sh` says why and finishes,
 and `harness-update.sh` retries at its next run. A machine whose
 `HARNESS_UPDATE_URL` names another clone of this repo sets `HARNESS_SKILLS_URL`
