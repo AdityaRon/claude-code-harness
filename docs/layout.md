@@ -10,6 +10,8 @@ everything else is grouped by what it is.
 install.sh  doctor.sh    ← install once per machine; run every suite in tests/
 CHANGELOG.md             ← one entry per release
 LICENSE                  ← MIT
+.github/                 ← CI workflows and their scripts; CONTRIBUTING.md and SECURITY.md, which
+                           GitHub links from new PRs and the Security tab
 .claude/skills/verify/   ← /verify in a session in this clone (doctor.sh --changed, then the stamp);
                            not installed
 bin/                     ← every file installed flat to ~/.claude by install.sh
