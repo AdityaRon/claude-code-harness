@@ -382,9 +382,11 @@ def report(args, now):
     for key, s in list(sessions.items()) + list(subs.items()):
         if args.max_rewrites is not None and cold(s) > args.max_rewrites:
             name = key if isinstance(key, str) else '/'.join(k[:8] for k in key)
-            n_c = s['rewrite_causes']['compaction']
+            rc = s['rewrite_causes']
+            n_c = rc['compaction']
             alerts.append(f"{name[:17]} rewrote its context {cold(s)} times after a cold or broken cache "
-                          f"(ttl-gap or other; {n_c} compaction{'' if n_c == 1 else 's'} not counted), "
+                          f"(ttl-gap {rc['ttl-gap']}, other {rc['other']}; "
+                          f"{n_c} compaction{'' if n_c == 1 else 's'} not counted), "
                           f"over --max-rewrites {args.max_rewrites}"
                           + (f"; {args.rewrite_hint}" if args.rewrite_hint else ''))
 

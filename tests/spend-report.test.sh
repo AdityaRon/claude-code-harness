@@ -257,19 +257,19 @@ OUT=$(sr_root boundary --max-rewrites 0); RC=$?
 [[ $RC -eq 0 && "$OUT" != *ALERT* ]] && pass "rewrites that are all compactions do not alert at --max-rewrites 0" || fail "compaction-only alert (rc=$RC)" "$OUT"
 has 'rewrites 1 (ttl-gap 0, compaction 1, other 0)' "the compaction still shows in the session row, split by cause"
 OUT=$(sr_root gap70 --max-rewrites 0); RC=$?
-[[ $RC -eq 1 && "$OUT" == *'ALERT: '*'rewrote its context 1 times after a cold or broken cache (ttl-gap or other; 0 compactions not counted), over --max-rewrites 0'* ]] \
+[[ $RC -eq 1 && "$OUT" == *'ALERT: '*'rewrote its context 1 times after a cold or broken cache (ttl-gap 1, other 0; 0 compactions not counted), over --max-rewrites 0'* ]] \
   && pass "a ttl-gap rewrite alerts, and the alert says what it counted" || fail "ttl-gap alert (rc=$RC)" "$OUT"
 OUT=$(sr_root mixed --max-rewrites 1); RC=$?
 [[ $RC -eq 0 && "$OUT" != *ALERT* ]] && pass "3 rewrites, 2 compactions and 1 ttl-gap, are under --max-rewrites 1" || fail "mixed under limit (rc=$RC)" "$OUT"
 OUT=$(sr_root mixed --max-rewrites 0); RC=$?
-[[ $RC -eq 1 && "$OUT" == *'rewrote its context 1 times after a cold or broken cache (ttl-gap or other; 2 compactions not counted)'* ]] \
+[[ $RC -eq 1 && "$OUT" == *'rewrote its context 1 times after a cold or broken cache (ttl-gap 1, other 0; 2 compactions not counted)'* ]] \
   && pass "the mixed session alerts at 0 with 1 counted and 2 compactions left out" || fail "mixed alert (rc=$RC)" "$OUT"
 has 'rewrites 3 (ttl-gap 1, compaction 2, other 0)' "the row shows all three rewrites, split by cause"
 OUT=$(sr_root mixed --json)
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); s=list(d["sessions"].values())[0]; assert s["rewrites"]==3 and s["rewrite_causes"]=={"ttl-gap":1,"compaction":2,"other":0}, s' "$OUT" 2>&1 \
   && pass "--json keeps rewrites as the total and adds rewrite_causes, every cause named" || fail "--json rewrite_causes" "$OUT"
 OUT=$(sr_root single --max-rewrites 0); RC=$?
-[[ $RC -eq 1 && "$OUT" == *'(ttl-gap or other; 1 compaction not counted)'* ]] \
+[[ $RC -eq 1 && "$OUT" == *'(ttl-gap 1, other 0; 1 compaction not counted)'* ]] \
   && pass "one compaction is named in the singular" || fail "singular compaction (rc=$RC)" "$OUT"
 OUT=$(python3 "$SR" --help 2>&1)
 has 'or other), not compactions' "--help says --max-rewrites leaves compactions out"
