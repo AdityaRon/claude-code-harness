@@ -44,7 +44,7 @@ resume_notice() {
   now=$(date +%s); idle=$((now - last))
   (( last > 0 && idle > TTL )) || return 0
   log_audit "$(date -u +%Y-%m-%dT%H:%M:%SZ) | SUBAGENT-RESUME | $to idle=$idle tokens=$ctx"
-  msg="Harness note (subagent-cache-guard): the subagent you just messaged had been idle $((idle / 60)) min, past its $((TTL / 60))-minute prompt cache, with about $(((ctx + 500) / 1000))k tokens of context. This resume writes all of them to the cache again at the write price. Before the next resume of an agent idle this long with a context this large, compare a fresh agent with a written brief (state in files), and keep long waits in the main session, whose cache lasts an hour. Nothing was blocked. CLAUDE_SUBAGENT_RESUME_WARN_TOKENS sets the threshold; 0 turns this off."
+  msg="Harness note (subagent-cache-guard): the subagent you just messaged had been idle $(((idle + 59) / 60)) min, past its $((TTL / 60))-minute prompt cache, with about $(((ctx + 500) / 1000))k tokens of context. This resume writes all of them to the cache again at the write price. Before the next resume of an agent idle this long with a context this large, compare a fresh agent with a written brief (state in files), and keep long waits in the main session, whose cache lasts an hour. Nothing was blocked. CLAUDE_SUBAGENT_RESUME_WARN_TOKENS sets the threshold; 0 turns this off."
   jq -nc --arg c "$msg" '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$c}}'
 }
 
@@ -74,7 +74,9 @@ NOW=$(date +%s); LAST=0; GAPS=0; STOPPED=0
 if [[ "$EVENT" == SubagentStop ]]; then
   printf '%s %s 2\n' "$NOW" "$GAPS" > "$F" 2>/dev/null
   # The context the agent ends with, for resume_notice: its last usage in the
-  # transcript's tail, all four token counts.
+  # transcript's tail, all four token counts. A size from an earlier run never
+  # outlives this stop.
+  rm -f "$F.ctx" 2>/dev/null
   if [[ -n "$TPATH" && -f "$TPATH" ]]; then
     CTX=$(tail -c 400000 "$TPATH" 2>/dev/null | jq -nR '[inputs | fromjson? | .message.usage? | select(type == "object")
       | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens, .output_tokens | numbers] | add] | last // empty' 2>/dev/null)
