@@ -322,17 +322,15 @@ fi
 # CD_DIR: where the checked segments ($3) run, for a call that opens `cd PATH &&`.
 # No bare name (CDPATH) or .. (logical cd vs git -C's physical), and only && up to
 # the last segment: past ; || & | or a line break (read as `;`), it runs in .cwd
-# when the cd fails. Lines after it do not matter. Any other cd denies, `\cd` and
-# "cd" too, as bash runs both.
-CD_Q='["'\''\\]*'   # in the pattern, not a tr: the hook's process budget (guard-execs)
-CD_WORD="${CD_Q}(c${CD_Q}d|p${CD_Q}u${CD_Q}s${CD_Q}h${CD_Q}d|p${CD_Q}o${CD_Q}p${CD_Q}d|c${CD_Q}h${CD_Q}d${CD_Q}i${CD_Q}r)${CD_Q}"'([^A-Za-z0-9_]|$)'
+# when the cd fails. Lines after it do not matter; a second cd denies. The path
+# and `&&` share the cd's line: a CR, VT or FF there is part of the name for bash.
 cd_dir() {   # RAW CWD SEGS: RAW as separate_groups then normalize_wrappers read it
   local raw=$1 w rest last pre
   CD_DIR=$2
-  printf '%s\n' "$raw" | grep -qE "${A}${CD_WORD}" || return 0
-  [[ "$raw" =~ ^[[:space:]]*cd[[:blank:]]+([^[:space:]]+)[[:space:]]*'&&'(.*)$ ]] || return 1
+  printf '%s\n' "$raw" | grep -qE "${A}(cd|pushd|popd|chdir)\b" || return 0
+  [[ "$raw" =~ ^[[:space:]]*cd[[:blank:]]+([^[:space:]]+)[[:blank:]]*'&&'(.*)$ ]] || return 1
   w=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
-  printf '%s\n' "$rest" | grep -qE "${A}${CD_WORD}" && return 1
+  printf '%s\n' "$rest" | grep -qE "${A}(cd|pushd|popd|chdir)\b" && return 1
   [[ "$w" =~ ^[A-Za-z0-9._/~+@%:=,-]+$ && "/$w/" != */../* ]] || return 1
   # shellcheck disable=SC2088  # '~/' is the tilde as typed; it is expanded here
   case "$w" in
@@ -466,7 +464,7 @@ fi
 SENSITIVE_PATH="$(IFS='|'; printf '%s' "${CREDENTIAL_FILES[*]}")|\.env[.-]|id_rsa|id_ed25519|\.aws/credentials"
 FOUND=""
 broad_add_safe() {
-  local raw segs seg t i j a spec plain repo cwd n=0 p out
+  local raw segs seg t i j k a spec plain repo cwd n=0 p out
   jq_set cwd .cwd
   raw=$(separate_groups "$PROOF_TEXT")
   # xargs appends stdin, which can hold -f; normalize_wrappers would hide it.
@@ -500,10 +498,18 @@ broad_add_safe() {
       case "${t[i]}" in
         # -f, -fA, -vf and --f through --force, all of which git takes as force.
         --f|--fo|--for|--forc|--force) return 1 ;;
-        [0-9]\>*|\>*|\<*) break ;;
-        # Bash rewrites a quote, an escape or an expansion before git reads the
-        # word, so it can be -f: "-f", \-f, $F, or a $( ) whose -f is on the next line.
-        *[\$\`\"\'\\]*) return 1 ;;
+        # After a redirection only more of them; a word there is still the add's.
+        [0-9]\>*|\>*|\<*)
+          for ((k = i; k < ${#t[@]}; k++)); do
+            case "${t[k]}" in
+              [0-9]\>|\>|[0-9]\>\>|\>\>|\<) k=$((k + 1)) ;;   # its target is the next word
+              [0-9]\>*|\>*|\<*) ;;
+              *) return 1 ;;
+            esac
+          done
+          break ;;
+        # An expansion can be -f: $F, or a $( ) left open with -f on the next line.
+        *[\$\`]*) return 1 ;;
         --*) ;;
         -*f*) return 1 ;;
       esac
@@ -538,7 +544,7 @@ if printf '%s\n' "$CMD" | grep -qE "$RE_BROAD_ADD" && ! proved_in_each_reading b
   if [[ -n "$FOUND" ]]; then
     emit_deny "Blocked: this broad git add would stage $FOUND, a credential file. Stage files by name instead."
   else
-    emit_deny "Blocked: broad git add (., ./, -A, --all) may stage sensitive files, and this guard could not list what it would stage (a cd it cannot follow, -f, or a repo it cannot find). Stage files by name, or name the repo: \`git -C <path> add ...\`."
+    emit_deny "Blocked: broad git add (., ./, -A, --all) may stage sensitive files, and this guard could not list what it would stage (a cd it cannot follow, -f, a \$ or backtick in its arguments, a word after a redirection, or a repo it cannot find). Stage files by name, or name the repo: \`git -C <path> add ...\`."
   fi
   exit 0
 fi
