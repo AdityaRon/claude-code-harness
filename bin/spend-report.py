@@ -30,6 +30,11 @@ that file; its cost is still counted once.
 Away spend is what ran when no prompt had been typed in any session for --away
 minutes, such as a loop's ticks overnight or a subagent still running after you left.
 
+--max-rewrites counts only the rewrites a compact window does not explain (ttl-gap
+and other: the cache went cold or broke); compactions still show in each row's split.
+In --json a session's or subagent's `rewrites` is every rewrite, `rewrite_causes`
+its split by cause.
+
 Exit status: 0; 1 when a --max-* limit is passed (each printed as ALERT); 2 on a
 bad argument.
 """
@@ -247,6 +252,18 @@ def share(acc):
     return round(100 * acc['write'] / t) if t else 0
 
 
+def split(s):
+    """A row's rewrites by cause, as ' rewrites 13 (ttl-gap 3, compaction 9, other 1)'; '' when there are none."""
+    if not s['rewrites']:
+        return ''
+    return f" rewrites {s['rewrites']} (" + ', '.join(f"{k} {s['rewrite_causes'][k]}" for k in CAUSES) + ')'
+
+
+def cold(s):
+    """Rewrites that cost money a compact window does not explain: the cache lapsed or broke."""
+    return s['rewrites'] - s['rewrite_causes']['compaction']
+
+
 def first_cause(turn):
     """The cause of the rewrite a turn's first call made, or 'none'."""
     return turn['first'] and turn['first']['cause'] or 'none'
@@ -287,8 +304,8 @@ def report(args, now):
         return dict.fromkeys(BUCKETS, 0.0)
 
     tot, adv, away_acc = acc(), acc(), acc()
-    sessions = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'away': 0.0, 'project': ''})
-    subs = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'away': 0.0, 'first': None})
+    sessions = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'project': ''})
+    subs = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'first': None})
     turns = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'ctx': 0, 'first': None, 'synthetic': 0})
     # Cache-write tokens, and each cause's rewrite calls and tokens, main sessions and subagents apart.
     causes = {g: {'written': 0, **{k: {'calls': 0, 'tokens': 0} for k in CAUSES}} for g in ('main', 'subagents')}
@@ -309,6 +326,8 @@ def report(args, now):
             add(r['cost'], both)
             r['calls'] += 1
             r['rewrites'] += c['rewrite']
+            if c['cause']:
+                r['rewrite_causes'][c['cause']] += 1
             r['away'] += total(both) if c['away'] else 0
         if c['aid']:
             sub = subs[(c['sid'], c['aid'])]
@@ -351,19 +370,24 @@ def report(args, now):
     out.append('\nsessions: cost, calls, write share, rewrites, spent away, session, project')
     for sid, s in sorted(sessions.items(), key=lambda kv: -total(kv[1]['cost']))[:args.top]:
         out.append(f"  ${total(s['cost']):8.2f} {s['calls']:5d} {share(s['cost']):3d}% {s['rewrites']:3d} "
-                   f"${s['away']:7.2f}  {sid[:8]}  {s['project']}")
+                   f"${s['away']:7.2f}  {sid[:8]}  {s['project']}{split(s)}")
     out.append('\nsubagents: cost, calls, write share, rewrites, spent away, started, session/agent, type')
     for (sid, aid), s in sorted(subs.items(), key=lambda kv: -total(kv[1]['cost']))[:args.top]:
         out.append(f"  ${total(s['cost']):8.2f} {s['calls']:5d} {share(s['cost']):3d}% {s['rewrites']:3d} "
-                   f"${s['away']:7.2f}  {loc(s['first'])}  {sid[:8]}/{aid[:8]}  {agents.get((sid, aid), '')}")
+                   f"${s['away']:7.2f}  {loc(s['first'])}  {sid[:8]}/{aid[:8]}  {agents.get((sid, aid), '')}{split(s)}")
     for (sid, aid), s in subs.items():
         if args.max_write_share is not None and total(s['cost']) >= 1 and share(s['cost']) > args.max_write_share:
             alerts.append(f"subagent {sid[:8]}/{aid[:8]} spent {share(s['cost'])}% of ${total(s['cost']):.2f} "
                           f"on cache writes, over --max-write-share {args.max_write_share}%")
     for key, s in list(sessions.items()) + list(subs.items()):
-        if args.max_rewrites is not None and s['rewrites'] > args.max_rewrites:
+        if args.max_rewrites is not None and cold(s) > args.max_rewrites:
             name = key if isinstance(key, str) else '/'.join(k[:8] for k in key)
-            alerts.append(f"{name[:17]} rewrote its context {s['rewrites']} times, over --max-rewrites {args.max_rewrites}"
+            rc = s['rewrite_causes']
+            n_c = rc['compaction']
+            alerts.append(f"{name[:17]} rewrote its context {cold(s)} times after a cold or broken cache "
+                          f"(ttl-gap {rc['ttl-gap']}, other {rc['other']}; "
+                          f"{n_c} compaction{'' if n_c == 1 else 's'} not counted), "
+                          f"over --max-rewrites {args.max_rewrites}"
                           + (f"; {args.rewrite_hint}" if args.rewrite_hint else ''))
 
     listed = []
@@ -431,7 +455,8 @@ def main(argv=None):
     ap.add_argument('--max-away', type=float, metavar='USD')
     ap.add_argument('--max-ticks', type=float, metavar='USD')
     ap.add_argument('--max-write-share', type=int, metavar='PCT', help='for a subagent that cost $1 or more')
-    ap.add_argument('--max-rewrites', type=int, metavar='N', help='for any one session or subagent')
+    ap.add_argument('--max-rewrites', type=int, metavar='N', help='for any one session or subagent: rewrites after a cold or broken cache '
+                    '(ttl-gap or other), not compactions, which still show in the report')
     ap.add_argument('--rewrite-hint', metavar='TEXT', help='what to change, appended to each rewrite ALERT')
     args = ap.parse_args(argv)
     try:
