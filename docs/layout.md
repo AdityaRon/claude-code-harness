@@ -21,7 +21,8 @@ bin/                     ← every file installed flat to ~/.claude by install.s
   session-route.sh       ← which session owns this PR (docs/session-routing.md)
   relocate-clones.sh     ← moves a clone out of ~/Desktop, ~/Documents or ~/Downloads (docs/known-limitations.md)
   spend-report.py        ← what sessions, subagents and loop ticks cost, and what caused each context
-                           rewrite (a lapsed cache TTL, a compaction), from local transcripts
+                           rewrite (a lapsed cache TTL, a compaction), from local transcripts;
+                           --max-rewrites alerts only on a cold or broken cache, not compactions
   disk-space.py          ← what job folders and Bazel output bases hold (report, bazel), and moves idle large transcripts aside (transcripts); harness-update.sh
                            records the totals, large transcripts and the guards' p90 on each run (daily once scheduled) for
                            session-start's warnings (doctor.sh --disk);

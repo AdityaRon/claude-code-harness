@@ -237,6 +237,37 @@ price_of() {  # MODEL -> the cost of its call, or what went unpriced
 [[ "$(price_of claude-sonnet-5-5)" == 14.10 ]] && pass "claude-sonnet-5-5 reads the cache at \$0.10" \
   || fail "claude-sonnet-5-5 price" "$(price_of claude-sonnet-5-5)"
 
+echo "=== --max-rewrites counts a cold or broken cache, not compactions ==="
+python3 - "$TMP/causes/mixed/proj" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import os, sys, datetime as dt
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+base = dt.datetime(2026, 10, 20, 9, 0, tzinfo=dt.timezone.utc)
+at = lambda m: base + dt.timedelta(minutes=m)
+call = lambda m, n: T.asst(at(m), f'm{n}', out=10, w1=100_000)
+# Two compactions, then a 70 minute gap (past the 1 h TTL): 3 rewrites, 2 of them compactions.
+T.write(os.path.join(sys.argv[1], 'sess.jsonl'), [
+    call(0, 1), T.boundary(at(5)), call(10, 2), T.boundary(at(15)), call(20, 3), call(90, 4)])
+PY
+sr_root() { TZ=UTC python3 "$SR" --root "$TMP/causes/$1" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 "${@:2}" 2>&1; }
+OUT=$(sr_root boundary --max-rewrites 0); RC=$?
+[[ $RC -eq 0 && "$OUT" != *ALERT* ]] && pass "rewrites that are all compactions do not alert at --max-rewrites 0" || fail "compaction-only alert (rc=$RC)" "$OUT"
+has 'rewrites 1 (ttl-gap 0, compaction 1, other 0)' "the compaction still shows in the session row, split by cause"
+OUT=$(sr_root gap70 --max-rewrites 0); RC=$?
+[[ $RC -eq 1 && "$OUT" == *'ALERT: '*'rewrote its context 1 times after a cold or broken cache (ttl-gap or other; 0 compactions not counted), over --max-rewrites 0'* ]] \
+  && pass "a ttl-gap rewrite alerts, and the alert says what it counted" || fail "ttl-gap alert (rc=$RC)" "$OUT"
+OUT=$(sr_root mixed --max-rewrites 1); RC=$?
+[[ $RC -eq 0 && "$OUT" != *ALERT* ]] && pass "3 rewrites, 2 compactions and 1 ttl-gap, are under --max-rewrites 1" || fail "mixed under limit (rc=$RC)" "$OUT"
+OUT=$(sr_root mixed --max-rewrites 0); RC=$?
+[[ $RC -eq 1 && "$OUT" == *'rewrote its context 1 times after a cold or broken cache (ttl-gap or other; 2 compactions not counted)'* ]] \
+  && pass "the mixed session alerts at 0 with 1 counted and 2 compactions left out" || fail "mixed alert (rc=$RC)" "$OUT"
+has 'rewrites 3 (ttl-gap 1, compaction 2, other 0)' "the row shows all three rewrites, split by cause"
+OUT=$(sr_root mixed --json)
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); s=list(d["sessions"].values())[0]; assert s["rewrites"]==3 and s["rewrite_causes"]=={"ttl-gap":1,"compaction":2}, s' "$OUT" 2>&1 \
+  && pass "--json keeps rewrites as the total and adds rewrite_causes" || fail "--json rewrite_causes" "$OUT"
+OUT=$(python3 "$SR" --help 2>&1)
+has 'or other), not compactions' "--help says --max-rewrites leaves compactions out"
+
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit "$FAIL"
