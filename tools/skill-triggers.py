@@ -29,8 +29,10 @@ A skill whose folder is not in <home>/.claude/skills is skipped with a notice;
 one that is there but absent from the init event's skills list could not run.
 
 The CLI runs with a scrubbed environment (HOME, PATH, the OAuth token and a few
-locale and terminal variables), and is killed as soon as its first main-thread
-tool call is not Skill, so no model-chosen tool runs with the token reachable.
+locale and terminal variables), and is killed as soon as any main-thread tool
+call that is not Skill appears in its stream, first or after a Skill call. Whether
+the CLI starts that tool before the event reaches us is not known, so a read-only
+tool may get a moment with the token in its environment.
 
 The report is public (a step summary, an issue body): it carries short
 categories only. The model's result text and the CLI's stderr go to this
@@ -86,6 +88,7 @@ class Run:
     def __init__(self):
         self.init = None        # the system/init event
         self.first_tool = None  # (name, input) of the first main-thread tool_use
+        self.other_tool = False  # any main-thread tool_use that is not Skill, in any message
         self.result = None      # the result event
         self.timed_out = False
         self.spawn_error = ""
@@ -163,13 +166,13 @@ def run_claude(args, prompt):
                     continue
                 had_tool = run.first_tool is not None
                 feed(run, ev)
-                if run.first_tool is not None and not had_tool:
-                    if run.first_tool[0] != "Skill":
-                        # The model chose a tool that would run next, with the token
-                        # in reach: stop now. The verdict is "not loaded".
-                        stop = True
-                    else:
-                        deadline = min(deadline, time.monotonic() + args.grace)
+                if run.other_tool:
+                    # The model chose a tool other than Skill (first, or after a Skill
+                    # call in the same or a later message) that would run next with the
+                    # token in reach: stop now. The verdict is already set by first_tool.
+                    stop = True
+                elif run.first_tool is not None and not had_tool:
+                    deadline = min(deadline, time.monotonic() + args.grace)
             if run.result is not None:
                 break
     finally:
@@ -194,13 +197,14 @@ def feed(run, ev):
     if t == "system" and ev.get("subtype") == "init":
         run.init = ev
     elif t == "assistant" and ev.get("parent_tool_use_id") is None:
-        if run.first_tool is None:
-            content = (ev.get("message") or {}).get("content")
-            for b in content if isinstance(content, list) else []:
-                if isinstance(b, dict) and b.get("type") == "tool_use":
-                    inp = b.get("input")
+        content = (ev.get("message") or {}).get("content")
+        for b in content if isinstance(content, list) else []:
+            if isinstance(b, dict) and b.get("type") == "tool_use":
+                inp = b.get("input")
+                if run.first_tool is None:
                     run.first_tool = (b.get("name"), inp if isinstance(inp, dict) else {})
-                    break
+                if b.get("name") != "Skill":
+                    run.other_tool = True
     elif t == "result":
         run.result = ev
 

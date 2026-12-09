@@ -102,7 +102,6 @@ jobs:
           [ -n "$ONLY" ] && ARGS+=(--only "$ONLY")
           RC=0
           python3 tools/skill-triggers.py "${ARGS[@]}" || RC=$?
-          cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
           # Every case ran against every skill: a full run, none skipped.
           FULL=false
           grep -qx 'Coverage: full' "$RUNNER_TEMP/summary.md" 2>/dev/null && FULL=true
@@ -119,6 +118,12 @@ jobs:
             echo "$DELIM"
           } >> "$GITHUB_OUTPUT"
           [ "$RC" = 0 ] || echo "::error::skill-triggers.py exited $RC; the job summary has the table."
+
+      # Whatever the run step did (finished, timed out, cancelled), publish the
+      # table so far: the tool rewrites it after each skill.
+      - name: Publish the summary
+        if: always()
+        run: cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
       - name: Fail the job on a non-zero exit
         if: steps.run.outputs.rc != '0'

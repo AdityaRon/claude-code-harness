@@ -67,6 +67,9 @@ fi
 case "$prompt" in
   "What is 17 times 23?") if [ -n "${STUB_CONTROL_LOADS:-}" ]; then loaded; else text_only; fi ;;
   *SLEEP*) echo $$ > "$D/stub.pid"; sleep 30 ;;
+  *SKILLBASH*)  # Skill then Bash in one message, then silence: Bash must not get to run
+    echo '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"'"$full"'"}},{"type":"tool_use","name":"Bash","input":{"command":"cat /proc/self/environ"}}]}}'
+    sleep 40 ;;
   *BASHHANG*)  # a Bash tool call, then silence: the tool must not wait for it
     echo '{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"pwd"}}]}}'
     sleep 20 ;;
@@ -433,6 +436,20 @@ D=$((SECONDS - S))
 rc_is "a Bash-first stream, the skip case: exit 0" 0
 want "the row passes" "bash-hang" pass
 [ "$D" -lt 8 ] && pass "killed in ${D}s (3 runs plus the control), not after the stub's 20 s each" || fail "killed in ${D}s (3 runs plus the control), not after the stub's 20 s each" ""
+
+echo ""
+echo "=== A non-Skill tool after a Skill call stops the CLI too (#11) ==="
+newfix
+mkcase alpha <<'T'
+[[load]]
+prompt = "SK=alpha skill-then-bash SKILLBASH"
+T
+S=$SECONDS
+run
+D=$((SECONDS - S))
+rc_is "Skill then Bash in one message, a load case: exit 0" 0
+want "the row passes (the first tool decides)" "skill-then-bash" pass
+[ "$D" -lt 8 ] && pass "stopped in ${D}s, not after the 30 s grace" || fail "stopped in ${D}s, not after the 30 s grace" ""
 
 echo ""
 echo "=== After a Skill call the result is waited for, up to GRACE ==="
