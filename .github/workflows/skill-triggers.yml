@@ -4,12 +4,14 @@ name: Skill triggers
 # tools/skill-triggers.py runs `claude -p` once per case from each skill's
 # triggers.toml (kept in the claude-code-skills repo) in a fake HOME holding the
 # pinned release, and reads whether the first tool call is the Skill tool.
-# Dispatch only for now (a push trigger would spend subscription usage on every
-# merge): a schedule waits for a baseline of repeated runs. The report is public,
-# so it carries short categories only; detail goes to the job log. A red run is informative; a green one is weak evidence, since a clean
-# HOME lacks the rules, memory and other skills of a real session. Each case
-# costs about $0.11 to $0.13 (measured on a full local setup, 2026-12-09).
+# No push trigger: it would spend subscription usage on every merge. The report
+# is public, so it carries short categories only; detail goes to the job log.
+# A green run is weak evidence: a clean HOME lacks a real session's rules,
+# memory and other skills.
 on:
+  # Inputs are empty on a schedule: the pinned release, runs 1, every skill.
+  schedule:
+    - cron: '41 7 * * 1'
   workflow_dispatch:
     inputs:
       ref:
