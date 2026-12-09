@@ -1,8 +1,8 @@
 # This machine
 
-- Never `git reset --hard` or `--merge`; other forms are fine.
-- A branch cut from origin/main tracks main: push `origin <branch>`, never the
-  `HEAD:main` git suggests.
+- Never `git reset --hard` or `--merge`, nor reset pushed commits.
+- Push `origin <branch>`, never a bare push or `HEAD:main`: a branch cut from
+  origin/main tracks main.
 - A conflict spanning every line of a file is a line-ending flip, not content.
 - Never root a long-running background job inside `.claude/worktrees/`.
 - Temp files go in the session's job tmp directory, never `/tmp`, which
