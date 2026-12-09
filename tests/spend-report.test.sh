@@ -271,6 +271,9 @@ python3 -c 'import json,sys; d=json.loads(sys.argv[1]); s=list(d["sessions"].val
 OUT=$(sr_root single --max-rewrites 0); RC=$?
 [[ $RC -eq 1 && "$OUT" == *'(ttl-gap 1, other 0; 1 compaction not counted)'* ]] \
   && pass "one compaction is named in the singular" || fail "singular compaction (rc=$RC)" "$OUT"
+OUT=$(sr_root edge --max-rewrites 0); RC=$?
+[[ $RC -eq 1 && "$OUT" == *'rewrote its context 2 times after a cold or broken cache (ttl-gap 1, other 1; 0 compactions not counted)'* ]] \
+  && pass "an other rewrite is counted and named on the alert line" || fail "other on the alert (rc=$RC)" "$OUT"
 OUT=$(python3 "$SR" --help 2>&1)
 has 'or other), not compactions' "--help says --max-rewrites leaves compactions out"
 
