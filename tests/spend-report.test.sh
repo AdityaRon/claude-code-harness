@@ -248,6 +248,9 @@ call = lambda m, n: T.asst(at(m), f'm{n}', out=10, w1=100_000)
 # Two compactions, then a 70 minute gap (past the 1 h TTL): 3 rewrites, 2 of them compactions.
 T.write(os.path.join(sys.argv[1], 'sess.jsonl'), [
     call(0, 1), T.boundary(at(5)), call(10, 2), T.boundary(at(15)), call(20, 3), call(90, 4)])
+# One compaction, then the same gap: 2 rewrites, 1 of them a compaction.
+T.write(os.path.join(os.path.dirname(os.path.dirname(sys.argv[1])), 'single', 'proj', 'sess.jsonl'), [
+    call(0, 1), T.boundary(at(5)), call(10, 2), call(80, 3)])
 PY
 sr_root() { TZ=UTC python3 "$SR" --root "$TMP/causes/$1" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 "${@:2}" 2>&1; }
 OUT=$(sr_root boundary --max-rewrites 0); RC=$?
@@ -263,8 +266,11 @@ OUT=$(sr_root mixed --max-rewrites 0); RC=$?
   && pass "the mixed session alerts at 0 with 1 counted and 2 compactions left out" || fail "mixed alert (rc=$RC)" "$OUT"
 has 'rewrites 3 (ttl-gap 1, compaction 2, other 0)' "the row shows all three rewrites, split by cause"
 OUT=$(sr_root mixed --json)
-python3 -c 'import json,sys; d=json.loads(sys.argv[1]); s=list(d["sessions"].values())[0]; assert s["rewrites"]==3 and s["rewrite_causes"]=={"ttl-gap":1,"compaction":2}, s' "$OUT" 2>&1 \
-  && pass "--json keeps rewrites as the total and adds rewrite_causes" || fail "--json rewrite_causes" "$OUT"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); s=list(d["sessions"].values())[0]; assert s["rewrites"]==3 and s["rewrite_causes"]=={"ttl-gap":1,"compaction":2,"other":0}, s' "$OUT" 2>&1 \
+  && pass "--json keeps rewrites as the total and adds rewrite_causes, every cause named" || fail "--json rewrite_causes" "$OUT"
+OUT=$(sr_root single --max-rewrites 0); RC=$?
+[[ $RC -eq 1 && "$OUT" == *'(ttl-gap or other; 1 compaction not counted)'* ]] \
+  && pass "one compaction is named in the singular" || fail "singular compaction (rc=$RC)" "$OUT"
 OUT=$(python3 "$SR" --help 2>&1)
 has 'or other), not compactions' "--help says --max-rewrites leaves compactions out"
 

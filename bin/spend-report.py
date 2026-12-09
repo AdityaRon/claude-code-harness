@@ -304,8 +304,8 @@ def report(args, now):
         return dict.fromkeys(BUCKETS, 0.0)
 
     tot, adv, away_acc = acc(), acc(), acc()
-    sessions = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': collections.Counter(), 'away': 0.0, 'project': ''})
-    subs = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': collections.Counter(), 'away': 0.0, 'first': None})
+    sessions = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'project': ''})
+    subs = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'first': None})
     turns = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'ctx': 0, 'first': None, 'synthetic': 0})
     # Cache-write tokens, and each cause's rewrite calls and tokens, main sessions and subagents apart.
     causes = {g: {'written': 0, **{k: {'calls': 0, 'tokens': 0} for k in CAUSES}} for g in ('main', 'subagents')}
@@ -382,8 +382,9 @@ def report(args, now):
     for key, s in list(sessions.items()) + list(subs.items()):
         if args.max_rewrites is not None and cold(s) > args.max_rewrites:
             name = key if isinstance(key, str) else '/'.join(k[:8] for k in key)
+            n_c = s['rewrite_causes']['compaction']
             alerts.append(f"{name[:17]} rewrote its context {cold(s)} times after a cold or broken cache "
-                          f"(ttl-gap or other; {s['rewrite_causes']['compaction']} compactions not counted), "
+                          f"(ttl-gap or other; {n_c} compaction{'' if n_c == 1 else 's'} not counted), "
                           f"over --max-rewrites {args.max_rewrites}"
                           + (f"; {args.rewrite_hint}" if args.rewrite_hint else ''))
 
