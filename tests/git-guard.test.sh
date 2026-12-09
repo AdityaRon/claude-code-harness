@@ -479,6 +479,8 @@ check_wt "--delete, quoted name"               ask   "git push origin --delete '
 check_wt "--delete, after a literal cd"        allow "cd $M && git push origin --delete b-pushed" "/tmp"
 check_wt "--delete, only the remote, after a cd" ask "cd $M && git push origin --delete b-orphan" "/tmp"
 check_wt "--delete, after a cd and ;"          ask   "cd $M; git push origin --delete b-pushed" "/tmp"
+check_wt "--delete, after a cd, then a line"   allow "cd $M && git push origin --delete b-pushed"$'\n'"git status" "/tmp"
+check_wt "--delete, a line between cd and push" ask  "cd $M && true"$'\n'"git push origin --delete b-pushed" "/tmp"
 check_wt "--delete, after a second cd"         ask   "cd $M && cd .. && git push origin --delete b-pushed" "/tmp"
 check_wt "--delete, after a cd to a variable"  ask   "cd \$M && git push origin --delete b-pushed" "/tmp"
 check_wt "--delete, names from xargs"          ask   "echo b-pushed | xargs git push origin --delete" "$M"
@@ -538,6 +540,12 @@ check_wt "ignored .env, -Af"                 deny  "git add -Af" "$G3"
 check_wt "ignored .env, -fA"                 deny  "git add -fA" "$G3"
 check_wt "ignored .env, --forc ."            deny  "git add --forc ." "$G3"
 check_wt "ignored .env, --f ."               deny  "git add --f ." "$G3"
+# Bash rewrites these to -f before git reads them; each allowed and staged .env.
+check_wt "ignored .env, a quoted -f"         deny  'git add -A "-f"' "$G3"
+check_wt "ignored .env, an escaped -f"       deny  'git add -A \-f' "$G3"
+check_wt "ignored .env, an ANSI-C -f"        deny  $'git add -A $\'\\x2df\'' "$G3"
+check_wt "ignored .env, -f from a \$( )"     deny  'git add -A $(printf -- -%s f)' "$G3"
+check_wt "ignored .env, -f in a variable"    deny  'F=-f; git add -A $F' "$G3"
 echo s > "$G/sub/.env"
 check_wt "-A, an untracked .env below"       deny  "git add -A" "$G"
 check_wt ". from the root, .env below"       deny  "git add ." "$G"
@@ -562,7 +570,7 @@ check_wt "after a cd ~, then -C r"            allow "cd ~ && git -C r add -A" "/
 check_wt "after a cd ./sub from .cwd"         allow "cd ./sub && git add -A ." "$G"
 check_wt "after a cd, a pipe after the add"   allow "cd $G && git add -A && git commit -m x 2>&1 | tail -3" "/tmp"
 # A line after the add changes nothing about where it runs. Any line break denied
-# (5 denials on one machine, 12-07 to 12-08): a commit message heredoc, a line
+# (5 denials on the work machine, 12-07 to 12-08, from its notes): a commit message heredoc, a line
 # after its EOF, a second command line.
 NL_HEREDOC="cd ~/r && git add -A src && git commit -q -F - <<'EOF'"$'\n'"subject"$'\n\n'"cd /tmp && git add -A ."$'\n'"EOF"
 NL_AFTER_EOF="cd ~/r && git add -A src && git commit -q -F - <<'EOF'"$'\n'"subject"$'\n'"EOF"$'\n'"git log -1 --oneline"
@@ -575,6 +583,10 @@ check_wt "a line break, then a second broad add"  deny  "$NL_LINE"$'\n'"git add 
 check_wt "a cd to a variable, then a line"        deny  "cd \$X && git add -A src"$'\n'"git status" "/tmp"
 check_wt "two cds, then a line"                   deny  "cd $G && cd sub && git add -A"$'\n'"git status" "/tmp"
 check_wt "a cd whose path is on the next line"    deny  "cd"$'\n'"~/r && git add -A src" "/tmp"
+# The add's line can end inside a $( ) or backticks whose next line is -f.
+check_wt "a \$( ) open at the add's line end"     deny  "cd ~/r && git add -A src \$("$'\n'"echo -f"$'\n'")" "/tmp"
+check_wt "backticks open at the add's line end"   deny  "cd ~/r && git add -A src \`"$'\n'"echo -f"$'\n'"\`" "/tmp"
+check_wt "an open \$( ), then a commit heredoc"   deny  "cd ~/r && git add -A src \$("$'\n'"echo -f"$'\n'") && git commit -q -F - <<'EOF'"$'\n'"subject"$'\n'"EOF" "/tmp"
 echo s > "$H/src/.env"
 check_wt "after a cd, a credential file"      deny  "cd ~/r && git add -A src && git commit -m wip" "/tmp"
 for c in "cd ~/r && git add -A src && git commit -m wip" "$NL_HEREDOC" "$NL_AFTER_EOF" "$NL_LINE"; do
@@ -612,6 +624,10 @@ check_wt "after a cd ./sub with no .cwd"      deny  "cd ./sub && git add -A" ""
 check_wt "a cd after a clean add"             deny  "git add -A && cd $G && git add -A" "$G"
 check_wt "after a cd, a -f add"               deny  "cd $G && git add -f ." "/tmp"
 check_wt "after a cd, a .env elsewhere in .cwd" allow "cd $G && git add -A" "$G2"
+# Bash runs \cd and "cd" as cd: each allowed, read status in one repo, and staged another's .env.
+check_wt "a leading escaped cd"               deny  "\\cd $G2 && git add -A" "$G"
+check_wt "a quoted second cd"                 deny  "cd $G && \"cd\" $G2 && git add -A" "/tmp"
+check_wt "an escaped second cd"               deny  "cd $G && \\cd $G2 && git add -A" "/tmp"
 # Status reads the add's own pathspecs when each is plain: a credential file
 # outside them is not what `add -A src` stages. Anything the shell or git would
 # rewrite reads the whole repo, as before.

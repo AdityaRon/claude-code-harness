@@ -321,17 +321,16 @@ fi
 
 # CD_DIR: where the checked segments ($3) run, for a call that opens `cd PATH &&`.
 # No bare name (CDPATH) or .. (logical cd vs git -C's physical), and only && up to
-# the last segment: past ; || & | or a line break, it runs in .cwd when the cd
-# fails. A line after it changes nothing (a commit's heredoc, a `git status`):
-# any line break denied once, 5 times on one machine 12-07 to 12-08. A cd on any
-# line still does, and a message heredoc's body is gone by now (strip_messages).
+# the last segment: past ; || & | or a line break (read as `;`), it runs in .cwd
+# when the cd fails. Lines after it do not matter. Any other cd denies, `\cd` and
+# "cd" too, as bash runs both.
 cd_dir() {   # RAW CWD SEGS: RAW as separate_groups then normalize_wrappers read it
   local raw=$1 w rest last pre
   CD_DIR=$2
-  printf '%s\n' "$raw" | grep -qE "${A}(cd|pushd|popd|chdir)\b" || return 0
-  [[ "$raw" =~ ^[[:space:]]*cd[[:blank:]]+([^[:space:]]+)[[:blank:]]*'&&'(.*)$ ]] || return 1
+  printf '%s\n' "$raw" | tr -d '"'\''\\' | grep -qE "${A}(cd|pushd|popd|chdir)\b" || return 0
+  [[ "$raw" =~ ^[[:space:]]*cd[[:blank:]]+([^[:space:]]+)[[:space:]]*'&&'(.*)$ ]] || return 1
   w=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
-  printf '%s\n' "$rest" | grep -qE "${A}(cd|pushd|popd|chdir)\b" && return 1
+  printf '%s\n' "$rest" | tr -d '"'\''\\' | grep -qE "${A}(cd|pushd|popd|chdir)\b" && return 1
   [[ "$w" =~ ^[A-Za-z0-9._/~+@%:=,-]+$ && "/$w/" != */../* ]] || return 1
   # shellcheck disable=SC2088  # '~/' is the tilde as typed; it is expanded here
   case "$w" in
@@ -499,9 +498,12 @@ broad_add_safe() {
       case "${t[i]}" in
         # -f, -fA, -vf and --f through --force, all of which git takes as force.
         --f|--fo|--for|--forc|--force) return 1 ;;
+        [0-9]\>*|\>*|\<*) break ;;
+        # Bash rewrites a quote, an escape or an expansion before git reads the
+        # word, so it can be -f: "-f", \-f, $F, or a $( ) whose -f is on the next line.
+        *[\$\`\"\'\\]*) return 1 ;;
         --*) ;;
         -*f*) return 1 ;;
-        [0-9]\>*|\>*|\<*) break ;;
       esac
     done
     # Status reads only this add's pathspecs when each is a plain path no shell or
