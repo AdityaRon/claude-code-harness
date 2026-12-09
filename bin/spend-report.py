@@ -253,7 +253,7 @@ def share(acc):
 
 
 def split(s):
-    """A row's rewrites by cause, as ' rewrites 13 (compaction 9, ttl-gap 3, other 1)'; '' when there are none."""
+    """A row's rewrites by cause, as ' rewrites 13 (ttl-gap 3, compaction 9, other 1)'; '' when there are none."""
     if not s['rewrites']:
         return ''
     return f" rewrites {s['rewrites']} (" + ', '.join(f"{k} {s['rewrite_causes'][k]}" for k in CAUSES) + ')'
