@@ -5,6 +5,9 @@
 # runs claude with a scrubbed environment, so the stub gets its settings from files
 # beside it (conf, stub.log, stub.args, stub.vars), not from the environment.
 set -u
+# GitHub Actions sets this, and the tool then writes its report there instead of
+# stdout; the tests read stdout, and the one that checks this variable sets it.
+unset GITHUB_STEP_SUMMARY
 PASS=0; FAIL=0
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 TMP=$(printf '%s' "$TMP" | sed 's|//*|/|g')
