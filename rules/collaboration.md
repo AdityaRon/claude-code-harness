@@ -12,8 +12,8 @@
 
 - The handoff IS the deliverable: per item, the link, the verdict, and what the user
   must do. Separate "approved, needs a merge" from "needs you to read and approve".
-- Give facts and evidence; present the call, do not take it.
+- Approval, merges and outward-facing acts are the user's unless granted: there,
+  give facts and evidence and present the call.
 - Never say tests or builds passed unless you ran them.
-- Approval is the user's unless the task grants it.
 - Never hand over a path to a file I created. Give the command that produces it.
 - Never cite a session-local task id in shared text.

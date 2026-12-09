@@ -36,8 +36,6 @@
 - Before compacting or clearing, write a handoff, `trackers/<name>.md`,
   replaced in place: `## Scope`, `## Open`, `## Owed`, `## Settled`,
   `## Next on restart`; a `STATE:` line from `date -u`; and `Crons:` with each
-  session cron as its expression and prompt, or `none`. Under 5 KB.
-  memory-lint checks only files marked so. A ledger it points to is read by
-  slice (`grep`, `sed -n`), never whole; `tracker-prune.py FILE` lists the
-  settled rows it would move to `<name>-archive.md`. Never cut a tracker that
-  has no other copy.
+  session cron, or `none`. Under 5 KB. memory-lint checks only files marked so.
+  Read a ledger by slice, never whole; `tracker-prune.py FILE` lists rows to
+  archive. Never cut a tracker that has no other copy.
