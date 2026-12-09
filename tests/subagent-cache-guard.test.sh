@@ -29,6 +29,17 @@ stop() { jq -nc --arg a "$1" '{hook_event_name:"SubagentStop",agent_id:$a,agent_
 echo "=== a main session is never counted ==="
 call "no agent_id" allow
 [[ ! -d "$TMP/state" ]] && { echo "  OK: no state written"; PASS=$((PASS+1)); } || { echo "  FAIL: state written"; FAIL=$((FAIL+1)); }
+# A tool's own arguments can carry an agent_id (the Webflow MCP does). That is
+# not a subagent: it once made every such main-session call share one counter
+# named after the event, which stayed stopped across sessions.
+for i in 1 2 3 4 5 6; do
+  jq -nc '{hook_event_name:"PreToolUse",tool_name:"mcp__w",tool_input:{agent_id:"model|harness|abc"},session_id:"s1"}' \
+    | bash "$HOOK" >/dev/null 2>&1
+  [[ -f "$TMP/state/PreToolUse" ]] && ago PreToolUse 400 "$(gaps PreToolUse)"
+done
+OUT=$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"mcp__w",tool_input:{agent_id:"model|harness|abc"},session_id:"s1"}' | bash "$HOOK" 2>/dev/null)
+[[ -z "$OUT" && ! -e "$TMP/state/PreToolUse" ]] && { echo "  OK: an agent_id inside tool_input is not a subagent"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL: main-session call counted as a subagent"; FAIL=$((FAIL+1)); }
 
 echo "=== gaps past the 5-minute TTL count, shorter ones do not ==="
 call "first call" allow a1

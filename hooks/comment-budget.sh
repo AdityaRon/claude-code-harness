@@ -101,11 +101,13 @@ case "$TOOL" in
   MultiEdit)
     # NUL/newline-unsafe fields go through base64 first — old_string/new_string
     # can hold anything, including the tab a bare @tsv would otherwise break on.
-    while IFS=$'\t' read -r ob nb; do
+    # Split on "," (never in base64), not tab: read drops an empty first field
+    # when IFS is whitespace, so an empty old_string shifted new into old.
+    while IFS=, read -r ob nb; do
       [ -z "$ob$nb" ] && continue
       check_pair "$ob" "$nb"
       [ -n "$FOUND" ] && break
-    done < <(printf '%s' "$INPUT" | jq -r '.tool_input.edits[]? | [(.old_string // "" | @base64), (.new_string // "" | @base64)] | @tsv')
+    done < <(printf '%s' "$INPUT" | jq -r '.tool_input.edits[]? | [(.old_string // "" | @base64), (.new_string // "" | @base64)] | join(",")')
     ;;
 esac
 

@@ -9,7 +9,11 @@ if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   #
 
 read_input
 [[ "$INPUT" == *'"agent_id"'* ]] || exit 0
-IFS=$'\t' read -r AGENT EVENT < <(jq_get '[.agent_id // "", .hook_event_name // ""] | @tsv')
+# Split on "|", not tab: a tab-split read drops an empty first field, and a
+# tool's own arguments can carry an "agent_id" (the Webflow MCP does), so a
+# main-session call once counted as agent "PreToolUse". The id check below
+# rejects "|", and an empty id exits there.
+IFS='|' read -r AGENT EVENT < <(jq_get '(.agent_id // "") + "|" + (.hook_event_name // "")')
 [[ "$AGENT" =~ ^[A-Za-z0-9_.-]{1,80}$ && "$AGENT" != .* ]] || exit 0
 
 MAX=${CLAUDE_SUBAGENT_MAX_COLD_STARTS:-5}
