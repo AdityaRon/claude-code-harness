@@ -269,5 +269,32 @@ issue_case 7
 [[ "$ILOG" == *"issue comment 7 --body-file issue.md"* && "$ILOG" != *"issue create"* ]] \
   && pass "with one open, the counterexample is a comment on it" || fail "issue comment" "[$ILOG]"
 
+echo ""
+echo "=== skill-triggers.yml: a weekly run that could not run opens an issue ==="
+TRIG_WF=.github/workflows/skill-triggers.yml
+grep -q "^    - cron: '" "$TRIG_WF" && grep -q '^    if: \${{ !cancelled() }}$' "$TRIG_WF" \
+  && pass "$TRIG_WF runs on a cron, and its issue job runs unless the run was cancelled" || fail "trigger cron" "$(grep -n 'cron\|^    if:' "$TRIG_WF")"
+grep -q "^        if: github.event_name == 'schedule' && needs.triggers.outputs.rc != '0' && needs.triggers.outputs.rc != '1'$" "$TRIG_WF" \
+  && pass "only a scheduled run that did not exit 0 or 1 opens the could-not-run issue" || fail "could-not-run if" "$(grep -n 'event_name' "$TRIG_WF")"
+step_sh() {  # STEP-NAME OUT: the run script of that step in $TRIG_WF
+  awk -v n="name: $1" 'index($0, n){f=1} f && /^        run: \|$/{on=1; next}
+       on && $0 != "" && !/^          /{exit} on' "$TRIG_WF" | sed 's/^          //' > "$2"
+}
+step_sh "Open the could-not-run issue" "$TMP/trig-open.sh"
+step_sh "Close the could-not-run issue" "$TMP/trig-close.sh"
+trig_case() {  # SCRIPT STUB_OPEN RC: runs the step in $d with the stub gh; sets ILOG
+  ( cd "$d" && rm -f gh.log issue.md && STUB_OPEN=$2 RC=$3 GH_TOKEN=x OWNER=o REPO=r RUN=https://example.invalid/run PATH="$d/bin:$PATH" bash "$1" ) > "$d.out" 2>&1
+  ILOG=$(cat "$d/gh.log" 2>/dev/null)
+}
+trig_case "$TMP/trig-open.sh" "" 2
+[[ "$ILOG" == *"issue create --repo r --title skill triggers: the weekly run could not run --body-file issue.md --assignee o"* ]] \
+  && grep -q '(exit 2: ' "$d/issue.md" && pass "with none open, the could-not-run issue is opened with the exit code" || fail "could-not-run create" "[$ILOG] $(cat "$d.out")"
+trig_case "$TMP/trig-open.sh" 9 ""
+[[ "$ILOG" == *"issue comment 9 --repo r --body-file issue.md"* && "$ILOG" != *"issue create"* ]] && grep -q '(exit none: ' "$d/issue.md" \
+  && pass "with one open, a run that failed before the tool ran is a comment on it" || fail "could-not-run comment" "[$ILOG] $(cat "$d/issue.md" 2>&1)"
+trig_case "$TMP/trig-close.sh" 9 0
+[[ "$ILOG" == *"issue close 9 --repo r --comment The cases ran as of https://example.invalid/run."* ]] \
+  && pass "a run that ran closes the could-not-run issue" || fail "could-not-run close" "[$ILOG] $(cat "$d.out")"
+
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
