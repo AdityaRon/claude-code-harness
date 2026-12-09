@@ -561,12 +561,28 @@ check_wt "after a cd to an absolute path"     allow "cd $G && git add -A" "/tmp"
 check_wt "after a cd ~, then -C r"            allow "cd ~ && git -C r add -A" "/tmp"
 check_wt "after a cd ./sub from .cwd"         allow "cd ./sub && git add -A ." "$G"
 check_wt "after a cd, a pipe after the add"   allow "cd $G && git add -A && git commit -m x 2>&1 | tail -3" "/tmp"
+# A line after the add changes nothing about where it runs. Any line break denied
+# (5 denials on one machine, 12-07 to 12-08): a commit message heredoc, a line
+# after its EOF, a second command line.
+NL_HEREDOC="cd ~/r && git add -A src && git commit -q -F - <<'EOF'"$'\n'"subject"$'\n\n'"cd /tmp && git add -A ."$'\n'"EOF"
+NL_AFTER_EOF="cd ~/r && git add -A src && git commit -q -F - <<'EOF'"$'\n'"subject"$'\n'"EOF"$'\n'"git log -1 --oneline"
+NL_LINE="cd ~/r && git add -A src"$'\n'"git status --short"
+check_wt "after a cd, add, a commit heredoc"      allow "$NL_HEREDOC" "/tmp"
+check_wt "after a cd, add, a line after its EOF"  allow "$NL_AFTER_EOF" "/tmp"
+check_wt "after a cd, add, then a second line"    allow "$NL_LINE" "/tmp"
+check_wt "a line break, then a second cd and add" deny  "$NL_LINE"$'\n'"cd /tmp && git add -A ." "/tmp"
+check_wt "a line break, then a second broad add"  deny  "$NL_LINE"$'\n'"git add -A ." "/tmp"
+check_wt "a cd to a variable, then a line"        deny  "cd \$X && git add -A src"$'\n'"git status" "/tmp"
+check_wt "two cds, then a line"                   deny  "cd $G && cd sub && git add -A"$'\n'"git status" "/tmp"
+check_wt "a cd whose path is on the next line"    deny  "cd"$'\n'"~/r && git add -A src" "/tmp"
 echo s > "$H/src/.env"
 check_wt "after a cd, a credential file"      deny  "cd ~/r && git add -A src && git commit -m wip" "/tmp"
-R_ENV=$(jq -nc --arg c "cd ~/r && git add -A src && git commit -m wip" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/tmp"}' \
-  | HOME="$WT_HOME" TMPDIR="" bash hooks/git-guard.sh 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
-[[ "$R_ENV" == *"stage src/.env, a credential file"* ]] && { echo "  OK: the deny names src/.env"; PASS=$((PASS+1)); } \
-  || { echo "  FAIL: the deny should name src/.env: $R_ENV"; FAIL=$((FAIL+1)); }
+for c in "cd ~/r && git add -A src && git commit -m wip" "$NL_HEREDOC" "$NL_AFTER_EOF" "$NL_LINE"; do
+  R_ENV=$(jq -nc --arg c "$c" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/tmp"}' \
+    | HOME="$WT_HOME" TMPDIR="" bash hooks/git-guard.sh 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
+  [[ "$R_ENV" == *"stage src/.env, a credential file"* ]] && { echo "  OK: the deny names src/.env: ${c%%$'\n'*}"; PASS=$((PASS+1)); } \
+    || { echo "  FAIL: the deny should name src/.env: ${c%%$'\n'*}: $R_ENV"; FAIL=$((FAIL+1)); }
+done
 rm "$H/src/.env"
 R_CD=$(jq -nc --arg c "cd \$X && git add -A" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/tmp"}' \
   | HOME="$WT_HOME" TMPDIR="" bash hooks/git-guard.sh 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')

@@ -321,13 +321,15 @@ fi
 
 # CD_DIR: where the checked segments ($3) run, for a call that opens `cd PATH &&`.
 # No bare name (CDPATH) or .. (logical cd vs git -C's physical), and only && up to
-# the last segment: past ; || & or |, it runs in .cwd when the cd fails.
+# the last segment: past ; || & | or a line break, it runs in .cwd when the cd
+# fails. A line after it changes nothing (a commit's heredoc, a `git status`):
+# any line break denied once, 5 times on one machine 12-07 to 12-08. A cd on any
+# line still does, and a message heredoc's body is gone by now (strip_messages).
 cd_dir() {   # RAW CWD SEGS: RAW as separate_groups then normalize_wrappers read it
   local raw=$1 w rest last pre
   CD_DIR=$2
   printf '%s\n' "$raw" | grep -qE "${A}(cd|pushd|popd|chdir)\b" || return 0
-  [[ "$raw" != *$'\n'* ]] || return 1
-  [[ "$raw" =~ ^[[:space:]]*cd[[:space:]]+([^[:space:]]+)[[:space:]]*'&&'(.*)$ ]] || return 1
+  [[ "$raw" =~ ^[[:space:]]*cd[[:blank:]]+([^[:space:]]+)[[:blank:]]*'&&'(.*)$ ]] || return 1
   w=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
   printf '%s\n' "$rest" | grep -qE "${A}(cd|pushd|popd|chdir)\b" && return 1
   [[ "$w" =~ ^[A-Za-z0-9._/~+@%:=,-]+$ && "/$w/" != */../* ]] || return 1
@@ -343,7 +345,7 @@ cd_dir() {   # RAW CWD SEGS: RAW as separate_groups then normalize_wrappers read
   last=${3##*$'\n'}
   [[ -n "$last" && "$rest" == *"$last"* ]] || return 1
   pre=${rest%"$last"*}; pre=${pre//&&/}
-  [[ "$pre" != *[\;\|\&]* ]] || return 1
+  [[ "$pre" != *[\;\|\&]* && "$pre" != *$'\n'* ]] || return 1
   CD_DIR=$w
 }
 
