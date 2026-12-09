@@ -36,6 +36,7 @@ bin/                     ← every file installed flat to ~/.claude by install.s
                            each memory index; offline, and it prints no prompt text and no dollar amounts
 tools/                   ← run from the clone only, by CI, releases and whoever maintains a fork
   upstream-check.sh      ← the daily breakage check
+  skill-triggers.py      ← whether each skill's description still makes `claude -p` load it (skill-triggers.yml; needs python 3.11+)
   fork-setup.sh          ← what a fork's GitHub settings need before the workflows run
   hook-bench.py  release-notes.sh  ← the release benchmark and notes
   guard-props.py         ← property checks: guard fast paths, inert heredocs, count_mark (docs/guards.md)
