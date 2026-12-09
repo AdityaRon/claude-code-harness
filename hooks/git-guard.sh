@@ -324,13 +324,15 @@ fi
 # the last segment: past ; || & | or a line break (read as `;`), it runs in .cwd
 # when the cd fails. Lines after it do not matter. Any other cd denies, `\cd` and
 # "cd" too, as bash runs both.
+CD_Q='["'\''\\]*'   # in the pattern, not a tr: the hook's process budget (guard-execs)
+CD_WORD="${CD_Q}(c${CD_Q}d|p${CD_Q}u${CD_Q}s${CD_Q}h${CD_Q}d|p${CD_Q}o${CD_Q}p${CD_Q}d|c${CD_Q}h${CD_Q}d${CD_Q}i${CD_Q}r)${CD_Q}"'([^A-Za-z0-9_]|$)'
 cd_dir() {   # RAW CWD SEGS: RAW as separate_groups then normalize_wrappers read it
   local raw=$1 w rest last pre
   CD_DIR=$2
-  printf '%s\n' "$raw" | tr -d '"'\''\\' | grep -qE "${A}(cd|pushd|popd|chdir)\b" || return 0
+  printf '%s\n' "$raw" | grep -qE "${A}${CD_WORD}" || return 0
   [[ "$raw" =~ ^[[:space:]]*cd[[:blank:]]+([^[:space:]]+)[[:space:]]*'&&'(.*)$ ]] || return 1
   w=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
-  printf '%s\n' "$rest" | tr -d '"'\''\\' | grep -qE "${A}(cd|pushd|popd|chdir)\b" && return 1
+  printf '%s\n' "$rest" | grep -qE "${A}${CD_WORD}" && return 1
   [[ "$w" =~ ^[A-Za-z0-9._/~+@%:=,-]+$ && "/$w/" != */../* ]] || return 1
   # shellcheck disable=SC2088  # '~/' is the tilde as typed; it is expanded here
   case "$w" in
