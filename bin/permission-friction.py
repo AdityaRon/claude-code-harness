@@ -288,7 +288,7 @@ def collect(cut):
         return g
 
     def answers(uid, decision, reason, name):
-        """bash-guards runs the seven Bash guards in one hook. Its timing log keeps each
+        """bash-guards runs the eight Bash guards in one hook. Its timing log keeps each
         one's decision by tool_use_id, so an answer goes back to the guards that gave it,
         one entry each, as when they were separate hooks. With no line, it stays its own."""
         nonlocal timing

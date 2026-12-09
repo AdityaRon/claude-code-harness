@@ -195,7 +195,7 @@ grow() { jq -c --arg g "$1" '[.guards[] | select(.guard == $g)] | map([.n, (.p50
 [ "$(python3 "$REPO/bin/hook-latency.py" --projects "$P" --settings "$TMP/settings.json" --timing-log "$TL" --total --hook rm-guard --json | jq -c '[.guards[].guard]')" = '["rm-guard"]' ] \
   && pass "--hook keeps one guard" || fail "--hook on guards" ""
 TXT=$(python3 "$REPO/bin/hook-latency.py" --projects "$P" --settings "$TMP/settings.json" --timing-log "$TL" --total 2>&1)
-[[ "$TXT" == *"wall time with the seven (six in auto mode) running at once"* && "$TXT" == *"4 calls logged, 2 in the window (0 dated by their at= column"*"1 with no at= and no call found"* ]] \
+[[ "$TXT" == *"wall time with the eight (seven in auto mode) running at once"* && "$TXT" == *"4 calls logged, 2 in the window (0 dated by their at= column"*"1 with no at= and no call found"* ]] \
   && pass "the text says what the seconds are and what was left out" || fail "guard table text" "$TXT"
 [ "$(jq -c '[(.guards | length), .timing.lines]' "$TMP/day.json")" = '[0,0]' ] \
   && pass "no timing log: no guard rows" || fail "no timing log" "$(jq -c '.timing' "$TMP/day.json")"

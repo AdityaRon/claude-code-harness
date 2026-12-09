@@ -6,6 +6,7 @@ tests/audit.test.sh
 tests/comment-budget.test.sh
 tests/config-guard.test.sh
 tests/rm-guard.test.sh
+tests/pr-guard.test.sh
 tests/memory-lint.test.sh
 tests/mod-gate.test.sh
 tests/notify.test.sh

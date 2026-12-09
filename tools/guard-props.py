@@ -62,7 +62,7 @@ WORDS = ['kubectl', 'printenv', 'env', 'export', 'set', 'declare', 'compgen', 'e
          'secret', 'password', '$API_KEY', 'token', 'curl', 'wget', 'scp', 'rsync', 'sftp', 'http://example.com',
          'python3', 'node', 'ruby', 'perl', 'php', 'bash', 'zsh', 'sh', 'deno', 'bun', 'net-allowlist', 'local-settings',
          'git', 'push', 'reset', 'clean', 'add', 'config', 'stash', 'worktree', 'rm', '.claude/settings.json',
-         '.claude/hooks/lib.sh', '.gitconfig', '.bashrc', '.zshrc', 'Library/LaunchAgents/x.plist']
+         '.claude/hooks/lib.sh', '.gitconfig', '.bashrc', '.zshrc', 'Library/LaunchAgents/x.plist', 'gh pr ready', 'gh pr create']
 TEMPLATES = ['{w}', '{w} get pods', '{w} --context prod delete pod api-1', 'echo hi | {w}', '{w} -c "import os; print(os.environ)"',
              'cat ~/{w}', '{w} https://example.com/x', 'ls; {w} -la', 'x=$({w} version)', 'grep -rn "{w}" docs/',
              '{w} -d @body.json https://api.example.com/v1', 'git commit -m "{w} fix"',
@@ -73,6 +73,8 @@ SUFFIXES = ['2', '_x', '.sh', '-cli', 's', '.exe']
 # Files config-guard protects, made in the Runner's HOME so a glob the full read expands
 # (compgen -G) finds them, and the writes the generator puts a spelling of one in.
 HOME_FILES = ['.bashrc', '.zshrc', '.gitconfig', '.config/git/config', '.claude/settings.json']
+# pr-guard denies only where pr-review's ready-check.sh knows --mark; without it its full read is never seen.
+READY_CHECK = ('.claude/skills/pr-review/bin/ready-check.sh', '# ready-check.sh PR [--reviewed-sha SHA] [--mark]\n')
 PATH_TEMPLATES = ['cp x {p}', 'echo x >> {p}', 'echo x>{p}', 'sed -i s/a/b/ {p}', 'tee -a {p} < x', 'mv x {p}']
 # Commands a heredoc body is written by or fed to; the property holds only where both bodies drop.
 CARRIERS = ["cat >> notes.md <<'EOF'\n{b}\nEOF", 'cat > notes/todo.md <<EOF\n{b}\nEOF', "tee -a log.txt <<'X'\n{b}\nX",
@@ -278,6 +280,9 @@ class Runner:
             os.makedirs(os.path.dirname(os.path.join(self.home, f)), exist_ok=True)
             with open(os.path.join(self.home, f), 'w') as fh:
                 fh.write('{}\n' if f.endswith('.json') else '')
+        os.makedirs(os.path.dirname(os.path.join(self.home, READY_CHECK[0])), exist_ok=True)
+        with open(os.path.join(self.home, READY_CHECK[0]), 'w') as fh:
+            fh.write(READY_CHECK[1])
         self.env = dict(os.environ, HOME=self.home, CLAUDE_AUDIT_LOG=os.devnull, CLAUDE_GUARD_TIMING_LOG=os.devnull,
                         CLAUDE_NET_ALLOWLIST='', CLAUDE_LOCAL_SETTINGS_DIR=os.path.join(tmp, 'no-local-settings'),
                         CLAUDE_NET_TUNNEL_RE='^cch-no-tunnel$', CLAUDE_STATE_DIR=os.path.join(tmp, 'state'))

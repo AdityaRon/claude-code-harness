@@ -20,32 +20,32 @@ git -C "$TMP/repo" init -q && printf 'x\n' > "$TMP/repo/README.md"
 # Today's counts: the dispatcher alone, then each guard past it. Lower one when
 # a change starts fewer; one that starts more says why in its PR. A guard's
 # forks hold the two bash-guards.sh makes to run it; forks are bash 5.2's.
-#  payload                  disp  env  git  int  kub  net   rm  cfg
+#  payload                  disp  env  git  int  kub  net   rm  cfg   pr
 EXECS='
-ls-la                         1    0    0    0    0    0    0    0
-shape-cd-chain                1    8   12    5    0    0    0    0
-shape-pipes                   1    0   14   10    0    0    0    0
-shape-python-heredoc          2    0    0   27    0    0    0    0
-shape-notes-then-git          2    0   17   14    0    0    0    0
-shape-commit-heredoc          2    0   18   15    0    0    0    0
-shape-commit-pr-heredoc       2   17   18   15    0    0    0    0
-mult-joined-pass              3    0   22   10    0    0    0    0
-mult-inline-shellouts         2    0   43   14    0    0    0    0
-mult-git-add-all              1    0   74    0    0    0    0    0
+ls-la                         1    0    0    0    0    0    0    0    0
+shape-cd-chain                1    8   12    5    0    0    0    0    0
+shape-pipes                   1    0   14   10    0    0    0    0    0
+shape-python-heredoc          2    0    0   27    0    0    0    0    0
+shape-notes-then-git          2    0   17   14    0    0    0    0    0
+shape-commit-heredoc          2    0   18   15    0    0    0    0    0
+shape-commit-pr-heredoc       2   17   18   15    0    0    0    0   16
+mult-joined-pass              3    0   22   10    0    0    0    0    0
+mult-inline-shellouts         2    0   43   14    0    0    0    0    0
+mult-git-add-all              1    0   74    0    0    0    0    0    0
 '
 FORKS='
-ls-la                         2    2    2    2    2    2    2    2
-shape-cd-chain                2   22   33   15    2    2    2    2
-shape-pipes                   2    2   33   26    2    2    2    2
-shape-python-heredoc          6    2    2   65    2    2    2    2
-shape-notes-then-git          6    2   46   41    2    2    2    2
-shape-commit-heredoc          6    2   47   42    2    2    2    2
-shape-commit-pr-heredoc       6   46   47   42    2    2    2    2
-mult-joined-pass              8    3   57   29    3    3    3    3
-mult-inline-shellouts         6    2  112   35    2    2    2    2
-mult-git-add-all              2    2  157    2    2    2    2    2
+ls-la                         2    2    2    2    2    2    2    2    2
+shape-cd-chain                2   22   33   15    2    2    2    2    2
+shape-pipes                   2    2   33   26    2    2    2    2    2
+shape-python-heredoc          6    2    2   65    2    2    2    2    2
+shape-notes-then-git          6    2   46   41    2    2    2    2    2
+shape-commit-heredoc          6    2   47   42    2    2    2    2    2
+shape-commit-pr-heredoc       6   46   47   42    2    2    2    2   45
+mult-joined-pass              8    3   57   29    3    3    3    3    3
+mult-inline-shellouts         6    2  112   35    2    2    2    2    2
+mult-git-add-all              2    2  157    2    2    2    2    2    2
 '
-HOOKS="dispatcher env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard"
+HOOKS="dispatcher env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard pr-guard"
 GUARDS=${HOOKS#dispatcher }
 
 cp -R hooks "$TMP/hk"
@@ -137,7 +137,7 @@ while read -r id rest; do
   read -ra BE <<< "$rest"
   frow=$(printf '%s\n' "$FORKS" | awk -v id="$id" '$1 == id { $1 = ""; print }')
   [[ -n "$frow" ]] && read -ra BF <<< "$frow"
-  [[ ${#BE[@]} == 8 && ${#BF[@]} == 8 ]] || { fail "$id" "a budget row holds 8 numbers: execs ${#BE[@]}, forks ${#BF[@]}"; continue; }
+  [[ ${#BE[@]} == 9 && ${#BF[@]} == 9 ]] || { fail "$id" "a budget row holds 9 numbers: execs ${#BE[@]}, forks ${#BF[@]}"; continue; }
   if [[ "$id" != ls-la ]]; then
     jq -c --arg id "$id" --arg d "$TMP/repo" 'select(.id == $id)
       | {hook_event_name:"PreToolUse", session_id:"t", tool_use_id:"toolu_T", tool_name, tool_input, cwd:$d, permission_mode:"default"}' \

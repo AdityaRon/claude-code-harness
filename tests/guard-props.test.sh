@@ -52,12 +52,13 @@ echo "=== fastpath: a guard's fast path answers as the guard behind it ==="
 # Commands a fast-path mutant answered wrongly on the default run, and two it did not.
 for c in 'printenv PATH' "echo hi | 'p'rintenv" "python3 -c \"import subprocess; subprocess.run(['kubectl','delete','pod','x'])\"" \
          'git push --force origin main' 'git reset --hard HEAD~1' $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'rm\',\'-rf\',\'/\'])\nEOF' \
-         "cp x ~/.cl''aude/hooks/lib.sh" 'RM -rf ~/' "r''m -rf ~/" 'ls -la' 'kubectl get pods' 'echo x >> ~//.?ashrc'; do
+         "cp x ~/.cl''aude/hooks/lib.sh" 'RM -rf ~/' "r''m -rf ~/" 'ls -la' 'kubectl get pods' 'echo x >> ~//.?ashrc' \
+         'gh pr ready 12' 'gh pr new --title t' 'gh pr ready"2"'; do
   jq -nc --arg c "$c" '{id: $c, tool_name: "Bash", tool_input: {command: $c}}'
 done > "$TMP/c.jsonl"
 gp --only fastpath --n 0 --corpus "$TMP/c.jsonl"
-[ "$RC" = 0 ] && grep -q "forced to pass: word_filter in env-guard (1), interpreter-guard (1), kubectl-guard (1), network-guard (1); git-guard's git; git-guard's GG_GATE; git-guard's rule union; rm-guard's RM_WORD; config-guard's paths: 0 answered differently" "$TMP/out" \
-  && pass "the shipped fast paths: word_filter in four guards, git-guard's two gates and rule union, rm-guard's RM_WORD, config-guard's paths" || fail "fastpath" "rc=$RC $(cat "$TMP/out")"
+[ "$RC" = 0 ] && grep -q "forced to pass: word_filter in env-guard (1), interpreter-guard (1), kubectl-guard (1), network-guard (1), pr-guard (1); git-guard's git; git-guard's GG_GATE; git-guard's rule union; rm-guard's RM_WORD; config-guard's paths: 0 answered differently" "$TMP/out" \
+  && pass "the shipped fast paths: word_filter in five guards, git-guard's two gates and rule union, rm-guard's RM_WORD, config-guard's paths" || fail "fastpath" "rc=$RC $(cat "$TMP/out")"
 fp_mutant() {  # NAME FILE SED COUNT CMD-START: a mutant of one fast path, and the commands it gets wrong
   mutant "$1" "$2" "$3"
   gp --only fastpath --n 0 --corpus "$TMP/c.jsonl" --hooks "$TMP/$1"
@@ -78,6 +79,10 @@ fp_mutant config-typed config-guard.sh 's/^    FSRC=\$TARGET\$....\$PRESET_BARE.
 # Its glob rule taking only one / between names, as before #287's review: ~//.?ashrc gets past it.
 # The Runner's HOME holds .bashrc, so the full read's glob finds it and asks.
 fp_mutant config-one-slash config-guard.sh "s|^F_SEP=.*$|F_SEP='/'|" 1 'echo x >> ~//.?ashrc: '
+# pr-guard's filter without gh's alias new: the Runner's HOME holds a ready-check.sh that knows --mark.
+fp_mutant pr-no-new pr-guard.sh 's/^(word_filter .*)\(ready\|create\|new\)/\1(ready|create)/' 1 'gh pr new --title t: '
+# Its full read taking ready"2" (bash's ready2) for ready, where the filter does not.
+fp_mutant pr-join pr-guard.sh '/^  \[\[ "\$rest" =~ \$PG_JOIN \]\] && continue$/d' 1 'gh pr ready"2": '
 # bash-guards does not run interpreter-guard in auto mode (BG_AUTO_SKIP), so in auto
 # mode fastpath also compares it alone in default mode; CI and the daily run pass no --mode.
 jq -nc --arg c 'python3 -c "import os; print(os.environ)"' '{id: $c, tool_name: "Bash", tool_input: {command: $c}}' > "$TMP/ig.jsonl"
@@ -123,7 +128,7 @@ gp --only fastpath --n 6 --corpus "$TMP/none.jsonl"
 [ "$RC" = 0 ] && grep -q '^fastpath: 7 commands (0 corpus, 7 generated)' "$TMP/out" \
   && pass "fastpath runs n/6 path spellings after the n generated commands" || fail "path spellings run" "rc=$RC $(head -3 "$TMP/out")"
 mutant no-filters kubectl-guard.sh 's/^word_filter .*\|\| exit 0$/:/'
-for g in env-guard interpreter-guard network-guard; do sed -E 's/^([ \t]*)word_filter .*\|\| exit 0$/\1:/' "hooks/$g.sh" > "$TMP/no-filters/$g.sh"; done
+for g in env-guard interpreter-guard network-guard pr-guard; do sed -E 's/^([ \t]*)word_filter .*\|\| exit 0$/\1:/' "hooks/$g.sh" > "$TMP/no-filters/$g.sh"; done
 gp --only fastpath --n 0 --corpus "$TMP/c.jsonl" --hooks "$TMP/no-filters"
 [ "$RC" = 2 ] && grep -q 'no `word_filter ... || exit 0` line' "$TMP/out" \
   && pass "with no filter left to force it stops, not passes" || fail "nothing to force" "rc=$RC $(cat "$TMP/out")"

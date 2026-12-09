@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Tests for hooks/bash-guards.sh, the one hook that runs the seven Bash guards.
+# Tests for hooks/bash-guards.sh, the one hook that runs the eight Bash guards.
 # Parity first: on every Bash and Monitor row of bench-corpus.jsonl and the
 # extras below, its decision, bytes, audit lines, exit status and stderr are
-# the seven guards' own. Then a guard or jq that dies, the skip file, the
+# the eight guards' own. Then a guard or jq that dies, the skip file, the
 # timing log, and the exec-free dirname.
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -19,14 +19,14 @@ export HOME="$TMP/home" CLAUDE_AUDIT_LOG="$TMP/audit.log" CLAUDE_GUARD_TIMING_LO
 export CLAUDE_NET_ALLOWLIST="" CLAUDE_LOCAL_SETTINGS_DIR="$TMP/no-local" CLAUDE_NET_TUNNEL_RE='^cch-no-tunnel$'
 unset CLAUDE_JOB_DIR
 mkdir -p "$HOME/.claude" "$TMP/run" "$TMP/par"
-GUARDS="env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard"
+GUARDS="env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard pr-guard"
 
-echo "=== parity: the seven guards one by one and the dispatcher, same payload ==="
+echo "=== parity: the eight guards one by one and the dispatcher, same payload ==="
 cat > "$TMP/parity.py" <<'PY'
 import concurrent.futures as cf, json, os, re, subprocess, sys
 root, tmp, MODE = sys.argv[1], sys.argv[2], sys.argv[3]
 HOOKS, RUN = os.path.join(root, 'hooks'), os.path.join(tmp, 'run')
-GUARDS = 'env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard'.split()
+GUARDS = 'env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard pr-guard'.split()
 AUTO_SKIP = {'interpreter-guard'}   # bash-guards.sh's BG_AUTO_SKIP: not run when permission_mode is auto
 RANK = {'allow': 0, 'ask': 1, 'deny': 2}
 PARSE = 'could not parse this tool call as JSON'
@@ -136,8 +136,8 @@ def one(i, label, payload, env):
         diffs.append('shadow %s vs today %s' % (new[4], want_shadow))
     if new[2] != 0 or any(t[2] for t in today):
         diffs.append('exit %d, today %s' % (new[2], [t[2] for t in today]))
-    # bash 4.4+ warns each time a $( ) drops a NUL, so seven reads of the payload
-    # warned from seven places and one read warns once: that warning is left out.
+    # bash 4.4+ warns each time a $( ) drops a NUL, so eight reads of the payload
+    # warned from eight places and one read warns once: that warning is left out.
     errs = lambda b: sorted(l for l in b.splitlines() if b'ignored null byte in input' not in l)
     if errs(new[1]) != sorted(l for t in today for l in errs(t[1])):
         diffs.append('stderr %r' % new[1][:300])
@@ -357,7 +357,7 @@ sed '/^word_filter() {/,/^}/d' hooks/lib/io.sh > "$TMP/hk/lib/io.sh"
 cmp -s hooks/lib/io.sh "$TMP/hk/lib/io.sh" && fail "test setup" "word_filter was not found"
 disp "$TMP/hk" "$(payload 'kubectl delete pod web')"
 [[ $RC == 2 && -z "$OUT" && "$ERR" == *"Blocked: bash-guards stopped"* ]] \
-  && pass "a lib without word_filter: exit 2, not seven guards that allow" || fail "a lib without word_filter" "rc=$RC out=$OUT err=$ERR"
+  && pass "a lib without word_filter: exit 2, not eight guards that allow" || fail "a lib without word_filter" "rc=$RC out=$OUT err=$ERR"
 # The same for the helpers the guards call in place of a $( ): an unset CMD allows.
 for f in jq_set:io herestr:command two_lines:command; do
   copy_hooks
@@ -407,7 +407,7 @@ disp hooks "$(payload 'git stash drop')"
   && pass "an ask is logged under git-guard" || fail "audit guard name" "$(cat "$CLAUDE_AUDIT_LOG")"
 disp hooks "$(payload "python3 -c 'import os; os.system(\"git status; rm -rf ~/\")'")"
 [[ "$(dec "$OUT")" == deny && "$(grep -c ' | git-guard | ' "$CLAUDE_AUDIT_LOG")" == 0 && "$(audit_for deny rm-guard)" == 1 ]] \
-  && pass "git-guard checks its shell-out with git-guard, not with all seven" || fail "per-guard self path" "$OUT $(cat "$CLAUDE_AUDIT_LOG")"
+  && pass "git-guard checks its shell-out with git-guard, not with all eight" || fail "per-guard self path" "$OUT $(cat "$CLAUDE_AUDIT_LOG")"
 
 echo ""
 echo "=== the skip file only takes guards off the shipped list ==="
@@ -417,10 +417,10 @@ copy_hooks; SKIP="$TMP/hk/bash-guards.skip"
 fields() { last_timing | awk -F'\t' '{ for (i = 3; i <= NF; i++) { if ($i ~ /^at=/) continue; sub(/=.*/, "", $i); printf "%s ", $i } }'; }
 rm -f "$SKIP"
 disp "$TMP/hk" "$(payload 'git stash drop')"
-[[ "$(fields)" == "$GUARDS " && "$(dec "$OUT")" == ask ]] && pass "no skip file: all seven" || fail "no skip file" "$(fields)"
+[[ "$(fields)" == "$GUARDS " && "$(dec "$OUT")" == ask ]] && pass "no skip file: all eight" || fail "no skip file" "$(fields)"
 : > "$SKIP"
 disp "$TMP/hk" "$(payload 'git stash drop')"
-[[ "$(fields)" == "$GUARDS " && "$(dec "$OUT")" == ask ]] && pass "an empty skip file: all seven" || fail "empty skip file" "$(fields)"
+[[ "$(fields)" == "$GUARDS " && "$(dec "$OUT")" == ask ]] && pass "an empty skip file: all eight" || fail "empty skip file" "$(fields)"
 printf '%s\n' '# git is gated elsewhere' '' '  git-guard.sh  # why' > "$SKIP"
 disp "$TMP/hk" "$(payload 'git stash drop')"
 [[ "$(fields)" == "${GUARDS/git-guard /} " && "$(dec "$OUT")" == allow ]] \
@@ -488,7 +488,7 @@ disp "$TMP/hk" "$(payload 'git stash drop')"
 [[ "$(fields)" == "$GUARDS " && "$(dec "$OUT")" == ask ]] && pass "a symlinked skip file is not read" || fail "symlink" "$(fields)"
 rm -f "$SKIP"; printf '%s\n' $GUARDS > "$SKIP"
 disp "$TMP/hk" "$(payload 'cat .env')"
-[[ -z "$(fields)" && "$(dec "$OUT")" == allow ]] && pass "all seven named: none run, as asked" || fail "all skipped" "$(fields) $OUT"
+[[ -z "$(fields)" && "$(dec "$OUT")" == allow ]] && pass "all eight named: none run, as asked" || fail "all skipped" "$(fields) $OUT"
 rm -f "$SKIP"
 disp hooks "$(payload 'echo kubectl-guard >> ~/.claude/hooks/bash-guards.skip')"
 [[ "$(dec "$OUT")" == ask && "$(why "$OUT")" == *"lists Bash guards to switch off"* ]] \
@@ -540,8 +540,8 @@ disp hooks "$(payload 'ls' toolu_SILENT)"
 T1=$(date +%s)
 L=$(last_timing)
 [[ -z "$OUT" && "$(wc -l < "$CLAUDE_GUARD_TIMING_LOG" | tr -d ' ')" == 1 ]] && pass "a silent allow writes one line" || fail "silent allow" "$(cat "$CLAUDE_GUARD_TIMING_LOG")"
-[[ "$(printf '%s' "$L" | awk -F'\t' '{print $1, $2, NF - 3}')" == "toolu_SILENT Bash 7" ]] \
-  && pass "the payload's tool_use_id, the tool, seven guard fields, at=" || fail "fields" "$L"
+[[ "$(printf '%s' "$L" | awk -F'\t' '{print $1, $2, NF - 3}')" == "toolu_SILENT Bash 8" ]] \
+  && pass "the payload's tool_use_id, the tool, eight guard fields, at=" || fail "fields" "$L"
 BADF=$(printf '%s\n' "$L" | tr '\t' '\n' | tail -n +3 | sed '$d' | grep -cvE '^[a-z-]+=[0-9]+\.[0-9]+:0:allow$')
 [[ "$BADF" == 0 ]] && pass "each field is guard=seconds:status:decision" || fail "field shape" "$L"
 AT=${L##*$'\t'}
@@ -549,7 +549,7 @@ AT=${L##*$'\t'}
   && pass "the last column is at= and the epoch second of the call ($T0 to $T1)" || fail "at= column" "$L"
 disp hooks $'  \n\t '
 [[ "$(last_timing)" == -$'\t'-$'\t'* && "$(last_timing)" != *at=* && "$(fields)" == "$GUARDS " ]] \
-  && pass "whitespace alone: no epoch, so no at= column, and the seven guards still logged" || fail "whitespace at=" "$(last_timing)"
+  && pass "whitespace alone: no epoch, so no at= column, and the eight guards still logged" || fail "whitespace at=" "$(last_timing)"
 disp hooks "$(payload 'cat .env' toolu_DENY)"
 [[ "$(last_timing)" == toolu_DENY$'\t'Bash$'\t'env-guard=*:0:deny$'\t'* ]] && pass "a deny is recorded against its guard" || fail "deny field" "$(last_timing)"
 disp hooks "$(jq -nc '{tool_name:"Bash",tool_input:{command:"ls"}}')"
@@ -757,7 +757,7 @@ OUT=$(payload ls | SECONDS=1000 CLAUDE_GUARD_DEADLINE=5 bash "$TMP/hk/bash-guard
 DL=$(sed -n 's/^BG_DEADLINE=\${CLAUDE_GUARD_DEADLINE:-\([0-9][0-9]*\)}$/\1/p' hooks/bash-guards.sh)
 NG=$(sed -nE 's/^BG_GUARDS=\((.*)\)$/\1/p' hooks/bash-guards.sh | wc -w | tr -d ' ')
 TO=$(jq '[.hooks.PreToolUse[] | .hooks[] | select(.command == "~/.claude/hooks/bash-guards.sh") | .timeout] | .[0] // 0' config/settings.json)
-[[ -n "$DL" && "$NG" == 7 ]] && (( TO >= DL + NG + 5 )) \
+[[ -n "$DL" && "$NG" == 8 ]] && (( TO >= DL + NG + 5 )) \
   && pass "settings.json's timeout $TO s covers the $DL s deadline, $NG guards and 5 s" || fail "timeout backstop" "timeout=$TO deadline=$DL guards=$NG"
 
 echo ""

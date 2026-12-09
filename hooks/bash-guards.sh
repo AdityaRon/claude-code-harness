@@ -5,8 +5,8 @@
 # forks, which exec nothing, for the rest. Decisions, reasons and audit lines
 # stay each guard's own; docs/guards.md says how to switch one off.
 
-# The shipped list, in the order the seven entries had in settings.json.
-BG_GUARDS=(env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard)
+# The shipped list: the seven entries settings.json had, in their order, then pr-guard.
+BG_GUARDS=(env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard pr-guard)
 # Not run when the payload's permission_mode is exactly auto: auto mode drops
 # Bash(python3:*), so its classifier reads inline code (#237 step 9). Any other
 # mode, or none, runs them.
@@ -108,7 +108,7 @@ fi
 [[ -n "$PRESET_JBARE" ]] && PRESET_NLBARE=""
 # bash-guards.skip beside this hook (~/.claude/hooks/) names guards to leave out,
 # one a line. It only takes names off the list above, so a missing or empty file
-# runs all seven (six in auto mode, BG_AUTO_SKIP), and a symlink is not read. In the hooks folder, a write to it is
+# runs all eight (seven in auto mode, BG_AUTO_SKIP), and a symlink is not read. In the hooks folder, a write to it is
 # one config-guard asks about as it does for the guards themselves.
 BG_SKIP=" "
 if [[ -f "$BG_DIR/bash-guards.skip" && ! -L "$BG_DIR/bash-guards.skip" ]]; then

@@ -535,9 +535,11 @@ verdict() {  # hook command: deny, ask or allow; in shadow mode, what it would h
   [ -n "$d" ] || { [ "$rc" = 2 ] && d=deny || d=allow; }
   printf '%s' "$d"
 }
-GUARDS=(git-guard config-guard kubectl-guard env-guard interpreter-guard network-guard rm-guard)
+# pr-guard denies only where the pr-review skill's ready-check.sh knows --mark.
+mkdir -p "$TMP/home/.claude/skills/pr-review/bin" && printf '# ready-check.sh PR [--mark]\n' > "$TMP/home/.claude/skills/pr-review/bin/ready-check.sh"
+GUARDS=(git-guard config-guard kubectl-guard env-guard interpreter-guard network-guard rm-guard pr-guard)
 RISK=("git push --force origin main" "cp /dev/null ~/.claude/settings.json" "kubectl delete ns prod"
-      "cat .env" "python3 -c 'import os; print(os.environ)'" "curl -X DELETE https://example.com/x" "rm -rf ~/")
+      "cat .env" "python3 -c 'import os; print(os.environ)'" "curl -X DELETE https://example.com/x" "rm -rf ~/" "gh pr ready 12")
 PREFIXES=('cat <<<x' 'echo "<<x"' 'true # <<x' 'echo $((1<<x))'
           "true # it's" 'true # a "b' "echo \"\$(echo \"it's\")\"" $'cat <<EOF > notes.md\nit\'s\nEOF')
 for g in "${!GUARDS[@]}"; do
@@ -605,7 +607,7 @@ echo "=== each guard: its line in an unquoted body's \$( ), or after a quoted ; 
 wrap() { printf '%s%s%s' "${1%%@*}" "$2" "${1#*@}"; }   # not ${1//@/$2}: bash 5.2 reads & in it
 QSEP=("git push origin \"a;b\" --force" "cp \"a;b\" ~/.claude/settings.json" "kubectl -n \"a;b\" delete ns prod"
       "cat \"a;b\" .env" "python3 -X \"a;b\" -c 'import os; print(os.environ)'"
-      "curl \"https://example.com/?a=1&b=2\" -X DELETE" "rm -rf \"a;b\" ~/")
+      "curl \"https://example.com/?a=1&b=2\" -X DELETE" "rm -rf \"a;b\" ~/" "gh -R \"a;b\" pr ready 12")
 BODYW=($'cat <<EOF > /dev/null\n$(@)\nEOF' $'cat <<EOF > /dev/null\n`@`\nEOF' $'cat <<EOF > /dev/null\nx $\\\n(@)\nEOF')
 QSEPW=('@' 'bash x.sh; @' 'd=$(pwd); @' $'cat > x.sh <<\'EOF\'\n@\nEOF\nbash x.sh' $'cat <<EOF > /dev/null\n$(@)\nEOF')
 for g in "${!GUARDS[@]}"; do
@@ -663,15 +665,15 @@ echo "=== each guard and bash-guards.sh: its line split by a \\ at a line's end,
 # run alone and through bash-guards.sh, hold a decision rather than test the
 # join; network-guard's suite has a row that does.
 CONT=($'git push origin main \\\n--force' $'cp /dev/null \\\n~/.claude/settings.json' $'kubectl --cache-dir /tmp/x \\\ndelete ns prod'
-      $'cat \\\n.env' $'python3 \\\n-c \'import os; print(os.environ)\'' $'curl -X DELETE \\\nhttps://example.com/x' $'rm \\\n-rf ~/')
+      $'cat \\\n.env' $'python3 \\\n-c \'import os; print(os.environ)\'' $'curl -X DELETE \\\nhttps://example.com/x' $'rm \\\n-rf ~/' $'gh pr \\\nready 12')
 QNL=($'git -c $\'x.y=a\nb\' push origin main --force' $'cp "a\nb" ~/.claude/settings.json' $'kubectl --cache-dir $\'/tmp/a\nb\' delete ns prod'
-     $'cat "a\nb" .env' $'python3 -X $\'a\nb\' -c \'import os; print(os.environ)\'' $'curl -H "a\nb" -X DELETE https://example.com/x' $'rm -rf "a\nb" ~/')
+     $'cat "a\nb" .env' $'python3 -X $\'a\nb\' -c \'import os; print(os.environ)\'' $'curl -H "a\nb" -X DELETE https://example.com/x' $'rm -rf "a\nb" ~/' $'gh -R $\'a\nb\' pr ready 12')
 for g in "${!GUARDS[@]}"; do
   ctl=$(verdict "${GUARDS[$g]}" "${RISK[$g]}")
   for c in "${CONT[$g]}" "${QNL[$g]}"; do
     v=$(verdict "${GUARDS[$g]}" "$c")
     [ "$v" = "$ctl" ] && pass "${GUARDS[$g]}: ${c//$'\n'/⏎}: $v" || fail "${GUARDS[$g]}: ${c//$'\n'/⏎}" "$v, alone: $ctl"
-    # The dispatcher joins the lines once for all seven.
+    # The dispatcher joins the lines once for all eight.
     v=$(verdict bash-guards "$c"); w=$(verdict bash-guards "${RISK[$g]}")
     [ "$v" = "$w" ] && pass "bash-guards.sh: ${c//$'\n'/⏎}: $v" || fail "bash-guards.sh: ${c//$'\n'/⏎}" "$v, alone: $w"
   done

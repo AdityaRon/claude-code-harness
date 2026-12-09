@@ -7,7 +7,7 @@ state changes, log the rest, and measure what each costs.
 <!-- readme-figures:hero:begin -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/hero-dark.svg">
-  <img alt="Diagram of one Bash call, left to right. The call goes to bash-guards, a dispatcher that parses it once with jq and forks the 7 Bash guards in parallel: env-guard, git-guard, interpreter-guard, kubectl-guard, network-guard, rm-guard and config-guard. Their answers merge, deny over ask over allow, and a deny ends the call there. Otherwise it goes on to Claude Code's permission rules, then to auto mode's classifier, which decides by judgment what no guard or rule names. A separate lane below holds the session hooks, which run outside the decision, audit after it on every call: session-start (at session start), pre-compact (before compaction), memory-lint (after a memory write), audit (every event, logged)." src="docs/figures/hero-light.svg" width="880">
+  <img alt="Diagram of one Bash call, left to right. The call goes to bash-guards, a dispatcher that parses it once with jq and forks the 8 Bash guards in parallel: env-guard, git-guard, interpreter-guard, kubectl-guard, network-guard, rm-guard, config-guard and pr-guard. Their answers merge, deny over ask over allow, and a deny ends the call there. Otherwise it goes on to Claude Code's permission rules, then to auto mode's classifier, which decides by judgment what no guard or rule names. A separate lane below holds the session hooks, which run outside the decision, audit after it on every call: session-start (at session start), pre-compact (before compaction), memory-lint (after a memory write), audit (every event, logged)." src="docs/figures/hero-light.svg" width="880">
 </picture>
 <!-- readme-figures:hero:end -->
 
@@ -61,7 +61,7 @@ from [claude-code-skills](https://github.com/AdityaRon/claude-code-skills) at a
 pinned release, and checks every hook. Requirements, updating, forks and what
 lands in `~/.claude`: [docs/install.md](docs/install.md).
 
-## The seven Bash guards
+## The eight Bash guards
 
 `bash-guards` parses each Bash and Monitor call once and forks these in
 parallel; a deny beats an ask, and an ask beats an allow.
@@ -75,6 +75,7 @@ parallel; a deny beats an ask, and an ask beats an allow.
 | `network-guard` | file uploads and pipe-to-shell | edits to the network allowlist | request bodies, `DELETE`, hosts off the allowlist, `scp` and `rsync` |
 | `rm-guard` | recursive `rm` of home, root or a top-level folder | `disk-space.py --apply` | `rm -rf` outside the session's scratch folder |
 | `config-guard` | moving or emptying `~/.claude` | writes to installed hooks, settings, shell startup files, `~/.gitconfig`, LaunchAgents and mods | |
+| `pr-guard` | `gh pr ready` (but `--undo`) and a `gh pr create` that is not a draft, once pr-review's `ready-check.sh` knows `--mark` | | |
 
 Shadow means the rule logs what it would have decided and decides nothing, in
 auto mode only, until the 2026-11-29 review. Each guard in full:

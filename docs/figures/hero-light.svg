@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="404" viewBox="0 0 880 404" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
 <title id="t">One Bash call through the harness</title>
-<desc id="d">Diagram of one Bash call, left to right. The call goes to bash-guards, a dispatcher that parses it once with jq and forks the 7 Bash guards in parallel: env-guard, git-guard, interpreter-guard, kubectl-guard, network-guard, rm-guard and config-guard. Their answers merge, deny over ask over allow, and a deny ends the call there. Otherwise it goes on to Claude Code's permission rules, then to auto mode's classifier, which decides by judgment what no guard or rule names. A separate lane below holds the session hooks, which run outside the decision, audit after it on every call: session-start (at session start), pre-compact (before compaction), memory-lint (after a memory write), audit (every event, logged).</desc>
+<desc id="d">Diagram of one Bash call, left to right. The call goes to bash-guards, a dispatcher that parses it once with jq and forks the 8 Bash guards in parallel: env-guard, git-guard, interpreter-guard, kubectl-guard, network-guard, rm-guard, config-guard and pr-guard. Their answers merge, deny over ask over allow, and a deny ends the call there. Otherwise it goes on to Claude Code's permission rules, then to auto mode's classifier, which decides by judgment what no guard or rule names. A separate lane below holds the session hooks, which run outside the decision, audit after it on every call: session-start (at session start), pre-compact (before compaction), memory-lint (after a memory write), audit (every event, logged).</desc>
 <rect x="0.5" y="0.5" width="879" height="403" rx="6" fill="#ffffff" stroke="#d0d7de"/>
 <defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#8c959f"/></marker></defs>
 <text x="24" y="32" font-size="17" fill="#1f2328" font-weight="600">One Bash call, left to right</text>
@@ -13,35 +13,39 @@
 <text x="195" y="185" font-size="13" fill="#59636e" text-anchor="middle">then a fork</text>
 <text x="195" y="202" font-size="13" fill="#59636e" text-anchor="middle">per guard</text>
 <path d="M108 172 L130 172" stroke="#8c959f" stroke-width="1.5" fill="none" marker-end="url(#head)"/>
-<text x="362" y="51" font-size="14" fill="#59636e" text-anchor="middle">7 guards, in parallel</text>
-<rect x="292" y="63" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
-<text x="362" y="80.5" font-size="14" fill="#1f2328" text-anchor="middle">env-guard</text>
-<path d="M258 145 L290 76" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<path d="M432 76 L466 145" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<rect x="292" y="95" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
-<text x="362" y="112.5" font-size="14" fill="#1f2328" text-anchor="middle">git-guard</text>
-<path d="M258 154 L290 108" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<path d="M432 108 L466 154" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<rect x="292" y="127" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
-<text x="362" y="144.5" font-size="14" fill="#1f2328" text-anchor="middle">interpreter-guard</text>
-<path d="M258 163 L290 140" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<path d="M432 140 L466 163" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<rect x="292" y="159" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
-<text x="362" y="176.5" font-size="14" fill="#1f2328" text-anchor="middle">kubectl-guard</text>
-<path d="M258 172 L290 172" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<path d="M432 172 L466 172" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<rect x="292" y="191" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
-<text x="362" y="208.5" font-size="14" fill="#1f2328" text-anchor="middle">network-guard</text>
-<path d="M258 181 L290 204" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<path d="M432 204 L466 181" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<rect x="292" y="223" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
-<text x="362" y="240.5" font-size="14" fill="#1f2328" text-anchor="middle">rm-guard</text>
-<path d="M258 190 L290 236" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<path d="M432 236 L466 190" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<rect x="292" y="255" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
-<text x="362" y="272.5" font-size="14" fill="#1f2328" text-anchor="middle">config-guard</text>
-<path d="M258 199 L290 268" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
-<path d="M432 268 L466 199" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<text x="362" y="35" font-size="14" fill="#59636e" text-anchor="middle">8 guards, in parallel</text>
+<rect x="292" y="47" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="362" y="64.5" font-size="14" fill="#1f2328" text-anchor="middle">env-guard</text>
+<path d="M258 140.5 L290 60" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<path d="M432 60 L466 140.5" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<rect x="292" y="79" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="362" y="96.5" font-size="14" fill="#1f2328" text-anchor="middle">git-guard</text>
+<path d="M258 149.5 L290 92" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<path d="M432 92 L466 149.5" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<rect x="292" y="111" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="362" y="128.5" font-size="14" fill="#1f2328" text-anchor="middle">interpreter-guard</text>
+<path d="M258 158.5 L290 124" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<path d="M432 124 L466 158.5" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<rect x="292" y="143" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="362" y="160.5" font-size="14" fill="#1f2328" text-anchor="middle">kubectl-guard</text>
+<path d="M258 167.5 L290 156" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<path d="M432 156 L466 167.5" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<rect x="292" y="175" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="362" y="192.5" font-size="14" fill="#1f2328" text-anchor="middle">network-guard</text>
+<path d="M258 176.5 L290 188" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<path d="M432 188 L466 176.5" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<rect x="292" y="207" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="362" y="224.5" font-size="14" fill="#1f2328" text-anchor="middle">rm-guard</text>
+<path d="M258 185.5 L290 220" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<path d="M432 220 L466 185.5" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<rect x="292" y="239" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="362" y="256.5" font-size="14" fill="#1f2328" text-anchor="middle">config-guard</text>
+<path d="M258 194.5 L290 252" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<path d="M432 252 L466 194.5" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<rect x="292" y="271" width="140" height="26" rx="6" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="362" y="288.5" font-size="14" fill="#1f2328" text-anchor="middle">pr-guard</text>
+<path d="M258 203.5 L290 284" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
+<path d="M432 284 L466 203.5" stroke="#8c959f" stroke-width="1.2" fill="none" marker-end="url(#head)"/>
 <rect x="468" y="130" width="146" height="84" rx="8" fill="#f6f8fa" stroke="#2a78d6" stroke-width="1.5"/>
 <text x="541" y="151" font-size="14" fill="#1f2328" font-weight="600" text-anchor="middle">deny &gt; ask &gt; allow</text>
 <text x="541" y="168" font-size="13" fill="#59636e" text-anchor="middle">strongest answer</text>

@@ -35,7 +35,7 @@ timed() {   # timed HOOK PAYLOAD LABEL
 each_guard() {
   local payload g
   payload=$(jq -nc --arg c "$1" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test"}')
-  for g in env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard bash-guards tcc-check; do
+  for g in env-guard git-guard interpreter-guard kubectl-guard network-guard rm-guard config-guard pr-guard bash-guards tcc-check; do
     timed "$g" "$payload" "$g"
   done
 }
@@ -71,6 +71,16 @@ EOF
 kubectl get pods; git status; rm -f notes.tmp"
 echo "=== and a ${#CMD}-byte inline python script ==="
 each_guard "$CMD"
+
+echo ""
+# pr-guard reads in full only past its filter: gh, pr, then ready, create or new.
+CMD="gh pr create --draft --title t --body-file - <<'EOF'
+$BODY
+EOF
+gh pr ready 12 --undo"
+echo "=== pr-guard reads a ${#CMD}-byte command naming gh pr create in under ${LIMIT}s ==="
+payload=$(jq -nc --arg c "$CMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test"}')
+for g in pr-guard bash-guards; do timed "$g" "$payload" "$g"; done
 
 echo ""
 # A shadowed ask (hooks/lib/shadow.sh) on a long heredoc, in a UTF-8 locale as on
