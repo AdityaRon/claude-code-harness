@@ -1,0 +1,176 @@
+name: Skill triggers
+
+# Does each skill's description still make Claude load it on a cold prompt?
+# tools/skill-triggers.py runs `claude -p` once per case from each skill's
+# triggers.toml (kept in the claude-code-skills repo) in a fake HOME holding the
+# pinned release, and reads whether the first tool call is the Skill tool.
+# Dispatch only for now (a push trigger would spend subscription usage on every
+# merge): a schedule waits for a baseline of repeated runs. The report is public,
+# so it carries short categories only; detail goes to the job log. A red run is informative; a green one is weak evidence, since a clean
+# HOME lacks the rules, memory and other skills of a real session. Each case
+# costs about $0.11 to $0.13 (measured on a full local setup, 2026-12-09).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'claude-code-skills ref to test; empty means the release config/skills.pin names'
+        required: false
+        default: ''
+      runs:
+        description: 'runs per case before the retry rule'
+        required: false
+        default: '1'
+      only:
+        description: 'one skill name; empty means all'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# One run at a time, none cancelled: each spends subscription usage.
+concurrency:
+  group: skill-triggers
+  cancel-in-progress: false
+
+jobs:
+  triggers:
+    name: skill triggers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      rc: ${{ steps.run.outputs.rc }}
+      only: ${{ steps.run.outputs.only }}
+      full: ${{ steps.run.outputs.full }}
+      summary: ${{ steps.run.outputs.summary }}
+    steps:
+      # Every input is checked before any other step uses it, and the checks
+      # reject a newline, so no value can split a line written to GITHUB_OUTPUT.
+      - name: Validate the inputs
+        env:
+          REF: ${{ inputs.ref }}
+          RUNS: ${{ inputs.runs }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          case "$REF" in -*|*[!A-Za-z0-9._/-]*) echo "::error::ref is not a plain git ref"; exit 2 ;; esac
+          case "$ONLY" in *[!A-Za-z0-9._-]*) echo "::error::only must match [A-Za-z0-9._-]*"; exit 2 ;; esac
+          case "${RUNS:-1}" in [1-5]) ;; *) echo "::error::runs must be a number from 1 to 5"; exit 2 ;; esac
+
+      # No credential stays in .git/config while npm runs postinstall scripts.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Install the skills under test into a fake HOME
+        id: home
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          FAKE="$RUNNER_TEMP/fake-home"
+          mkdir -p "$FAKE/.claude"
+          if [ -z "$REF" ]; then
+            HOME="$FAKE" bash bin/skills-sync.sh --pin config/skills.pin
+          else
+            URL=$(sed -n 's/^url=//p' config/skills.pin | head -1)
+            git clone --quiet "$URL" "$RUNNER_TEMP/skills-ref"
+            git -C "$RUNNER_TEMP/skills-ref" checkout --quiet --detach "$REF"
+            HOME="$FAKE" bash "$RUNNER_TEMP/skills-ref/install.sh"
+          fi
+          # Without this the account's claude.ai skills would load beside the ones under test.
+          echo '{"syncClaudeAiSkills": false}' > "$FAKE/.claude/settings.json"
+          echo "fake=$FAKE" >> "$GITHUB_OUTPUT"
+          # The cases always come from the skills repo's main.
+          URL=$(sed -n 's/^url=//p' config/skills.pin | head -1)
+          git clone --quiet --depth 1 "$URL" "$RUNNER_TEMP/skills-main"
+
+      # The token is in this step's environment only. An exit of 1 is a case
+      # that failed; the step itself stays green so the next job can read it.
+      - name: Run the trigger cases
+        id: run
+        timeout-minutes: 17
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          FAKE: ${{ steps.home.outputs.fake }}
+          RUNS: ${{ inputs.runs }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          claude --version
+          ARGS=(--cases "$RUNNER_TEMP/skills-main" --home "$FAKE" --runs "${RUNS:-1}" --summary "$RUNNER_TEMP/summary.md")
+          [ -n "$ONLY" ] && ARGS+=(--only "$ONLY")
+          RC=0
+          python3 tools/skill-triggers.py "${ARGS[@]}" || RC=$?
+          # Every case ran against every skill: a full run, none skipped.
+          FULL=false
+          grep -qx 'Coverage: full' "$RUNNER_TEMP/summary.md" 2>/dev/null && FULL=true
+          # rc, only and full are validated one-line values; the summary gets a
+          # delimiter no line of it can equal.
+          DELIM="SUMMARY_$(openssl rand -hex 16)"
+          {
+            echo "rc=$RC"
+            echo "only=$ONLY"
+            echo "full=$FULL"
+            echo "summary<<$DELIM"
+            head -c 20000 "$RUNNER_TEMP/summary.md" 2>/dev/null || true
+            echo
+            echo "$DELIM"
+          } >> "$GITHUB_OUTPUT"
+          [ "$RC" = 0 ] || echo "::error::skill-triggers.py exited $RC; the job summary has the table."
+
+      # Whatever the run step did (finished, timed out, cancelled), publish the
+      # table so far: the tool rewrites it after each skill.
+      - name: Publish the summary
+        if: always()
+        run: cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - name: Fail the job on a non-zero exit
+        if: steps.run.outputs.rc != '0'
+        run: exit 1
+
+  # One open issue while cases fail: opened or commented on after exit 1, closed
+  # by the next full green run (every skill covered, none skipped, no `only`). Exit 2 (could not run) is a red run only.
+  issue:
+    name: issue
+    needs: triggers
+    if: always() && (needs.triggers.outputs.rc == '0' || needs.triggers.outputs.rc == '1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open the issue, or comment on the open one
+        if: needs.triggers.outputs.rc == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SUMMARY: ${{ needs.triggers.outputs.summary }}
+        run: |
+          TITLE="skill triggers: a description stopped loading"
+          { echo "Run: $RUN"; echo; printf '%s\n' "$SUMMARY"; } > issue.md
+          # The exact title, opened by this workflow's token: nothing else is touched.
+          N=$(gh issue list --repo "$REPO" --state open --author app/github-actions --search "in:title \"$TITLE\"" --json number,title \
+                -q ".[] | select(.title == \"$TITLE\") | .number" | head -1)
+          if [ -n "$N" ]; then
+            gh issue comment "$N" --repo "$REPO" --body-file issue.md
+          else
+            gh issue create --repo "$REPO" --title "$TITLE" --body-file issue.md --assignee "$OWNER"
+          fi
+
+      # A run limited to one skill says nothing about the others.
+      - name: Close the issue after a full green run
+        if: needs.triggers.outputs.rc == '0' && needs.triggers.outputs.only == '' && needs.triggers.outputs.full == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          TITLE="skill triggers: a description stopped loading"
+          for N in $(gh issue list --repo "$REPO" --state open --author app/github-actions --search "in:title \"$TITLE\"" --json number,title \
+                       -q ".[] | select(.title == \"$TITLE\") | .number"); do
+            gh issue close "$N" --repo "$REPO" --comment "Every case passes as of $RUN."
+          done
