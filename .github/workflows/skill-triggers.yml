@@ -198,8 +198,9 @@ jobs:
             gh issue create --repo "$REPO" --title "$TITLE" --body-file issue.md --assignee "$OWNER"
           fi
 
-      - name: Close the could-not-run issue after a run that ran
-        if: needs.triggers.outputs.rc == '0' || needs.triggers.outputs.rc == '1'
+      # Only a run like the weekly one (the pinned release, every skill) shows it works.
+      - name: Close the could-not-run issue after a full run that ran
+        if: (needs.triggers.outputs.rc == '0' || needs.triggers.outputs.rc == '1') && inputs.ref == '' && needs.triggers.outputs.only == ''
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
