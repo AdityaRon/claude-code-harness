@@ -26,10 +26,10 @@ if [[ -z "${JOINED_PASS:-}" && "$CMD" == *$'\\\n'* ]]; then
   [[ "$PG_J" == *$'\001'* ]] && PG_J=$(herestr "$PG_J" tr '\001' '\n')
   [[ -n "$PG_J" ]] && CMD=$PG_J
 fi
-# A PR body or commit message, by heredoc or quoted, and a notes heredoc are
-# text (lib/command.sh). Then the two readings git-guard matches: wrappers and
+# A PR body or commit message, by heredoc or quoted, a notes heredoc, and a quoted
+# body python, perl, ruby or node runs alone are text (lib/command.sh). Then the two readings git-guard matches: wrappers and
 # assignments out, and that with each command's name normalized (/opt/homebrew/bin/gh, GH).
-CMD=$(strip_message_args "$(strip_inert_heredocs "$CMD")")
+CMD=$(strip_message_args "$(strip_inert_heredocs "$CMD" interp)")
 PG_GROUPS=$(separate_groups "$CMD")
 two_lines PG_READ "$(normalize_wrappers "$PG_GROUPS")" "$(normalize_command "$CMD" "$PG_GROUPS")"
 # A quoted ; | or & is text, but each span below stops at it (gh -R "a;b" pr ready).
