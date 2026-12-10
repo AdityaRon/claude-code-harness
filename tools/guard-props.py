@@ -62,7 +62,7 @@ WORDS = ['kubectl', 'printenv', 'env', 'export', 'set', 'declare', 'compgen', 'e
          'secret', 'password', '$API_KEY', 'token', 'curl', 'wget', 'scp', 'rsync', 'sftp', 'http://example.com',
          'python3', 'node', 'ruby', 'perl', 'php', 'bash', 'zsh', 'sh', 'deno', 'bun', 'net-allowlist', 'local-settings',
          'git', 'push', 'reset', 'clean', 'add', 'config', 'stash', 'worktree', 'rm', '.claude/settings.json',
-         '.claude/hooks/lib.sh', '.gitconfig', '.bashrc', '.zshrc', 'Library/LaunchAgents/x.plist', 'gh pr ready', 'gh pr create']
+         '.claude/hooks/lib.sh', '.gitconfig', '.bashrc', '.zshrc', 'Library/LaunchAgents/x.plist', 'gh pr ready']
 TEMPLATES = ['{w}', '{w} get pods', '{w} --context prod delete pod api-1', 'echo hi | {w}', '{w} -c "import os; print(os.environ)"',
              'cat ~/{w}', '{w} https://example.com/x', 'ls; {w} -la', 'x=$({w} version)', 'grep -rn "{w}" docs/',
              '{w} -d @body.json https://api.example.com/v1', 'git commit -m "{w} fix"',

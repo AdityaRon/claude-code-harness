@@ -75,7 +75,7 @@ parallel; a deny beats an ask, and an ask beats an allow.
 | `network-guard` | file uploads and pipe-to-shell | edits to the network allowlist | request bodies, `DELETE`, hosts off the allowlist, `scp` and `rsync` |
 | `rm-guard` | recursive `rm` of home, root or a top-level folder | `disk-space.py --apply` | `rm -rf` outside the session's scratch folder |
 | `config-guard` | moving or emptying `~/.claude` | writes to installed hooks, settings, shell startup files, `~/.gitconfig`, LaunchAgents and mods | |
-| `pr-guard` | `gh pr ready` (but `--undo`) and a `gh pr create` that is not a draft, once pr-review's `ready-check.sh` knows `--mark` | | |
+| `pr-guard` | `gh pr ready` (but `--undo`), once pr-review's `ready-check.sh` knows `--mark` | | |
 
 Shadow means the rule logs what it would have decided and decides nothing, in
 auto mode only, until the 2026-11-29 review. Each guard in full:

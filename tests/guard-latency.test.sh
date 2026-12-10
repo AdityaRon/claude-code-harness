@@ -73,12 +73,13 @@ echo "=== and a ${#CMD}-byte inline python script ==="
 each_guard "$CMD"
 
 echo ""
-# pr-guard reads in full only past its filter: gh, pr, then ready, create or new.
+# pr-guard reads in full only past its filter: gh, pr, then ready. The last line
+# gets it there; the create before it is not read, but its body is stripped.
 CMD="gh pr create --draft --title t --body-file - <<'EOF'
 $BODY
 EOF
 gh pr ready 12 --undo"
-echo "=== pr-guard reads a ${#CMD}-byte command naming gh pr create in under ${LIMIT}s ==="
+echo "=== pr-guard reads a ${#CMD}-byte PR body heredoc, then gh pr ready, in under ${LIMIT}s ==="
 payload=$(jq -nc --arg c "$CMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test"}')
 for g in pr-guard bash-guards; do timed "$g" "$payload" "$g"; done
 

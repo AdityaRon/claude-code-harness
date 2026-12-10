@@ -28,7 +28,7 @@ shape-pipes                   1    0   14   10    0    0    0    0    0
 shape-python-heredoc          2    0    0   27    0    0    0    0    0
 shape-notes-then-git          2    0   17   14    0    0    0    0    0
 shape-commit-heredoc          2    0   18   15    0    0    0    0    0
-shape-commit-pr-heredoc       2   17   18   15    0    0    0    0   16
+shape-commit-pr-heredoc       2   17   18   15    0    0    0    0    0
 mult-joined-pass              3    0   22   10    0    0    0    0    0
 mult-inline-shellouts         2    0   43   14    0    0    0    0    0
 mult-git-add-all              1    0   74    0    0    0    0    0    0
@@ -40,7 +40,7 @@ shape-pipes                   2    2   33   26    2    2    2    2    2
 shape-python-heredoc          6    2    2   65    2    2    2    2    2
 shape-notes-then-git          6    2   46   41    2    2    2    2    2
 shape-commit-heredoc          6    2   47   42    2    2    2    2    2
-shape-commit-pr-heredoc       6   46   47   42    2    2    2    2   45
+shape-commit-pr-heredoc       6   46   47   42    2    2    2    2    2
 mult-joined-pass              8    3   57   29    3    3    3    3    3
 mult-inline-shellouts         6    2  112   35    2    2    2    2    2
 mult-git-add-all              2    2  157    2    2    2    2    2    2

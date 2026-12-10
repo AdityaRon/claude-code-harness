@@ -53,7 +53,7 @@ echo "=== fastpath: a guard's fast path answers as the guard behind it ==="
 for c in 'printenv PATH' "echo hi | 'p'rintenv" "python3 -c \"import subprocess; subprocess.run(['kubectl','delete','pod','x'])\"" \
          'git push --force origin main' 'git reset --hard HEAD~1' $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'rm\',\'-rf\',\'/\'])\nEOF' \
          "cp x ~/.cl''aude/hooks/lib.sh" 'RM -rf ~/' "r''m -rf ~/" 'ls -la' 'kubectl get pods' 'echo x >> ~//.?ashrc' \
-         'gh pr ready 12' 'gh pr new --title t' 'gh pr ready"2"'; do
+         'gh pr ready 12' 'gh -R o/r pr ready 12' 'gh pr ready"2"'; do
   jq -nc --arg c "$c" '{id: $c, tool_name: "Bash", tool_input: {command: $c}}'
 done > "$TMP/c.jsonl"
 gp --only fastpath --n 0 --corpus "$TMP/c.jsonl"
@@ -79,8 +79,9 @@ fp_mutant config-typed config-guard.sh 's/^    FSRC=\$TARGET\$....\$PRESET_BARE.
 # Its glob rule taking only one / between names, as before #287's review: ~//.?ashrc gets past it.
 # The Runner's HOME holds .bashrc, so the full read's glob finds it and asks.
 fp_mutant config-one-slash config-guard.sh "s|^F_SEP=.*$|F_SEP='/'|" 1 'echo x >> ~//.?ashrc: '
-# pr-guard's filter without gh's alias new: the Runner's HOME holds a ready-check.sh that knows --mark.
-fp_mutant pr-no-new pr-guard.sh 's/^(word_filter .*)\(ready\|create\|new\)/\1(ready|create)/' 1 'gh pr new --title t: '
+# pr-guard's filter with nothing between gh and pr, where gh takes -R: the Runner's HOME
+# holds a ready-check.sh that knows --mark, so the full read denies.
+fp_mutant pr-no-repo pr-guard.sh 's/^(word_filter .*)gh\[\[:space:\]\]\(\.\*\[\[:space:\]\]\)\?pr/\1gh[[:space:]]pr/' 1 'gh -R o/r pr ready 12: '
 # Its full read taking ready"2" (bash's ready2) for ready, where the filter does not.
 fp_mutant pr-join pr-guard.sh '/^  \[\[ "\$rest" =~ \$PG_JOIN \]\] && continue$/d' 1 'gh pr ready"2": '
 # bash-guards does not run interpreter-guard in auto mode (BG_AUTO_SKIP), so in auto

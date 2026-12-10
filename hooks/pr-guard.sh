@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Denies gh pr ready (not --undo) and gh pr create or new without a draft flag:
-# pr-review's ready-check.sh --mark checks the head against a fresh review, then
-# runs gh pr ready itself. Inert while that script is missing or has no --mark.
+# Denies gh pr ready (not --undo): pr-review's ready-check.sh --mark checks the
+# head against a fresh review, then runs gh pr ready itself. Inert while that
+# script is missing or has no --mark. gh pr create and new are not read: that
+# half was dropped under #237's addendum when a fourth review found a draft
+# create it denied (url=$(gh pr create --fill --draft)).
 # Messages and notes heredocs are stripped as in git-guard; past that matching is
 # textual. Not read: gh api, aliases, script files (docs/known-limitations.md).
 if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   # dirname "$0", with no process
@@ -12,13 +14,13 @@ require_parsable_or_deny
 jq_set CMD .tool_input.command
 [[ -z "$CMD" ]] && exit 0
 joined_pass "$CMD"   # the command as bash joins its lines too (lib/io.sh)
-# Each check below needs gh, then pr, then ready, create or new, each after a
-# blank. Normalizing drops quotes, backslashes, paths, case and prefixes, and
-# puts in `;` or `msg`, none of which makes one of those words, so a command that
-# names them in no such order is done here with a builtin match (gh pr view too).
-word_filter '(^|[^[:alnum:]_.-])gh[[:space:]](.*[[:space:]])?pr[[:space:]](.*[[:space:]])?(ready|create|new)([^[:alnum:]_-]|$)' "$CMD" || exit 0
+# Each check below needs gh, then pr, then ready, each after a blank.
+# Normalizing drops quotes, backslashes, paths, case and prefixes, and puts in
+# `;` or `msg`, none of which makes one of those words, so a command that names
+# them in no such order is done here with a builtin match (gh pr view too).
+word_filter '(^|[^[:alnum:]_.-])gh[[:space:]](.*[[:space:]])?pr[[:space:]](.*[[:space:]])?ready([^[:alnum:]_-]|$)' "$CMD" || exit 0
 
-# A flag on a line a \ continues is the same command's (gh pr create \ --draft),
+# A flag on a line a \ continues is the same command's (gh pr ready 12 \ --undo),
 # so the lines bash joins are read joined. A newline inside quotes stays a line:
 # bash -c runs each. joined_pass reads it as part of the word, for the rest.
 if [[ -z "${JOINED_PASS:-}" && "$CMD" == *$'\\\n'* ]]; then
@@ -51,7 +53,7 @@ GHO='([[:space:]]+(-R[[:space:]]*|--repo(=|[[:space:]]+))[^[:space:]|;&]+)*'
 GHPR="gh${GHO}[[:space:]]+pr${GHO}[[:space:]]+"
 # Each segment holding one, to its next separator or backtick: a flag after
 # either belongs to another command (gh pr ready 1 && echo --undo).
-PG_SEGS=$(printf '%s\n' "$PG_READ" | grep -oiE "${A}${GHPR}(ready|create|new)([^[:alnum:]_-][^|;&\`]*|\$)")
+PG_SEGS=$(printf '%s\n' "$PG_READ" | grep -oiE "${A}${GHPR}ready([^[:alnum:]_-][^|;&\`]*|\$)")
 case $? in   # only a clean no-match ends the call
   0) PG_WHY="" ;;
   1) exit 0 ;;
@@ -65,35 +67,21 @@ F='=(false|FALSE|False|f|F|0)'
 E='["'\'']?([[:space:]]|$)'
 UNDO="(^|[[:space:]])[\"']?--undo${T}${E}"
 UNDO_OFF="(^|[[:space:]])[\"']?--undo${F}"
-# gh pr create's bool shorthands are d, e, f and w; any other letter takes a
-# value, the rest of the cluster or the next word.
-DRAFT="(^|[[:space:]])[\"']?(--draft${T}|-[efw]*d[defw]*([BFHRTablmprt][^[:space:]]*)?|-[efw]*d${TV})${E}"
-HELP="(^|[[:space:]])[\"']?(--help|-h|--dry-run)${E}"
-# A create is a draft when the call, messages stripped, holds a draft flag
-# anywhere: one after a multi-line --body "$(cat <<EOF ...)" is past the
-# segment's end. Any such word in the call counts (known-limitations.md).
-PG_DRAFTED=""
-[[ "$CMD" =~ $DRAFT ]] && PG_DRAFTED=1
+HELP="(^|[[:space:]])[\"']?(--help|-h)${E}"
 PG_HOW="bash ~/.claude/skills/pr-review/bin/ready-check.sh <PR> --reviewed-sha <sha> --mark after a fresh review (it runs gh pr ready itself); with no review, --mark alone marks added tests or the top-level README/CHANGELOG, and --skip-kind docs|comments|generated|pin --mark claims a kind the skill lets skip one"
 # A quote or \ that joins the subcommand to a word makes another one (ready"2" is
 # ready2), as the filter reads it; a separator right after it starts another command.
 PG_JOIN='^["'\''\]+[[:alnum:]_-]'
 while IFS= read -r seg; do
   shopt -s nocasematch
-  [[ "$seg" =~ ${GHPR}(ready|create|new)(.*)$ ]] || { shopt -u nocasematch; continue; }
-  n=${#BASH_REMATCH[@]}; sub=${BASH_REMATCH[n-2]}; rest=${BASH_REMATCH[n-1]}
-  case "$sub" in ready) sub=ready ;; *) sub=create ;; esac
+  [[ "$seg" =~ ${GHPR}ready(.*)$ ]] || { shopt -u nocasematch; continue; }
+  n=${#BASH_REMATCH[@]}; rest=${BASH_REMATCH[n-1]}
   shopt -u nocasematch
   [[ "$rest" =~ $PG_JOIN ]] && continue
   rest=${rest%%[|;&\`]*}
   [[ "$rest" =~ $HELP ]] && continue
-  if [[ $sub == ready ]]; then
-    [[ "$rest" =~ $UNDO && ! "$rest" =~ $UNDO_OFF ]] && continue
-    PG_WHY="Blocked: gh pr ready marks a PR ready for review without checking its head against a fresh review. Mark it ready with $PG_HOW. gh pr ready <PR> --undo (back to draft) runs."
-  else
-    [[ -n "$PG_DRAFTED" ]] && continue
-    PG_WHY="Blocked: gh pr create without --draft opens a PR ready for review before a fresh review. Open it as a draft (gh pr create --draft ...), then mark it ready with $PG_HOW."
-  fi
+  [[ "$rest" =~ $UNDO && ! "$rest" =~ $UNDO_OFF ]] && continue
+  PG_WHY="Blocked: gh pr ready marks a PR ready for review without checking its head against a fresh review. Mark it ready with $PG_HOW. gh pr ready <PR> --undo (back to draft) runs."
   break
 done <<< "$PG_SEGS"
 [[ -n "$PG_WHY" ]] || exit 0
