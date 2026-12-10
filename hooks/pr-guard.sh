@@ -59,7 +59,7 @@ case $? in   # only a clean no-match ends the call
 esac
 
 # A bool flag as pflag reads it: --undo, or --undo= a value strconv.ParseBool
-# takes as true. One set false anywhere in the segment counts as not set.
+# takes as true. An --undo set false anywhere in the segment counts as not set.
 TV='=(true|TRUE|True|t|T|1)'; T="(${TV})?"
 F='=(false|FALSE|False|f|F|0)'
 E='["'\'']?([[:space:]]|$)'
@@ -68,16 +68,12 @@ UNDO_OFF="(^|[[:space:]])[\"']?--undo${F}"
 # gh pr create's bool shorthands are d, e, f and w; any other letter takes a
 # value, the rest of the cluster or the next word.
 DRAFT="(^|[[:space:]])[\"']?(--draft${T}|-[efw]*d[defw]*([BFHRTablmprt][^[:space:]]*)?|-[efw]*d${TV})${E}"
-DRAFT_OFF="(^|[[:space:]])[\"']?(--draft|-[efw]*d)${F}"
-DRAFT_LONG="(^|[[:space:]])[\"']?--draft${T}${E}"
 HELP="(^|[[:space:]])[\"']?(--help|-h|--dry-run)${E}"
-# A --draft after a multi-line --body "$(cat <<EOF ...)" or a quoted ; is past
-# the segment's end: a long --draft anywhere after the last create counts. So
-# does one after a real separator (gh pr create; echo --draft): a known limitation.
-PG_AFTER=""
-shopt -s nocasematch
-[[ "$CMD" =~ .*${GHPR}(create|new)([^[:alnum:]_-].*)$ ]] && PG_AFTER=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}
-shopt -u nocasematch
+# A create is a draft when the call, messages stripped, holds a draft flag
+# anywhere: one after a multi-line --body "$(cat <<EOF ...)" is past the
+# segment's end. Any such word in the call counts (known-limitations.md).
+PG_DRAFTED=""
+[[ "$CMD" =~ $DRAFT ]] && PG_DRAFTED=1
 PG_HOW="bash ~/.claude/skills/pr-review/bin/ready-check.sh <PR> --reviewed-sha <sha> --mark after a fresh review (it runs gh pr ready itself); with no review, --mark alone marks added tests or the top-level README/CHANGELOG, and --skip-kind docs|comments|generated|pin --mark claims a kind the skill lets skip one"
 # A quote or \ that joins the subcommand to a word makes another one (ready"2" is
 # ready2), as the filter reads it; a separator right after it starts another command.
@@ -95,9 +91,7 @@ while IFS= read -r seg; do
     [[ "$rest" =~ $UNDO && ! "$rest" =~ $UNDO_OFF ]] && continue
     PG_WHY="Blocked: gh pr ready marks a PR ready for review without checking its head against a fresh review. Mark it ready with $PG_HOW. gh pr ready <PR> --undo (back to draft) runs."
   else
-    if ! [[ "$rest" =~ $DRAFT_OFF ]]; then
-      [[ "$rest" =~ $DRAFT || "$PG_AFTER" =~ $DRAFT_LONG ]] && continue
-    fi
+    [[ -n "$PG_DRAFTED" ]] && continue
     PG_WHY="Blocked: gh pr create without --draft opens a PR ready for review before a fresh review. Open it as a draft (gh pr create --draft ...), then mark it ready with $PG_HOW."
   fi
   break
