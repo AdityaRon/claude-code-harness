@@ -619,6 +619,7 @@ done
 check_wt "a line after, src 2>\`, \` -f"          deny  "cd ~/r && git add -A src 2>\`"$'\n'"echo /dev/null"$'\n'"\` -f" "/tmp"
 check_wt "a line after, a brace {-f,docs}"        deny  "cd ~/r && git add -A {-f,docs}$LN" "/tmp"
 check_wt "a line after, a lone { -f }"            deny  "cd ~/r && git add -A src { -f }$LN" "/tmp"
+check_wt "a line after, a lone { then -f"         deny  "cd ~/r && git add -A src { -f$LN" "/tmp"
 check_wt "a line after, a glob -?"                deny  "cd ~/r && git add -A docs -?$LN" "/tmp"
 check_wt "a line after, a quoted '-f'"            deny  "cd ~/r && git add -A docs '-f'$LN" "/tmp"
 check_wt "a line after, an escaped docs\\ x"      deny  "cd ~/r && git add -A docs\\ x$LN" "/tmp"
