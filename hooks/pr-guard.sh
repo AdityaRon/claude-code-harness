@@ -69,7 +69,16 @@ UNDO_OFF="(^|[[:space:]])[\"']?--undo${F}"
 # value, the rest of the cluster or the next word.
 DRAFT="(^|[[:space:]])[\"']?(--draft${T}|-[efw]*d[defw]*([BFHRTablmprt][^[:space:]]*)?|-[efw]*d${TV})${E}"
 DRAFT_OFF="(^|[[:space:]])[\"']?(--draft|-[efw]*d)${F}"
-PG_HOW="bash ~/.claude/skills/pr-review/bin/ready-check.sh <PR> --reviewed-sha <sha> --mark after a fresh review (it runs gh pr ready itself); with no review, --mark alone marks added tests or the top-level README, and --skip-kind docs|comments|generated|pin --mark claims a kind the skill lets skip one"
+DRAFT_LONG="(^|[[:space:]])[\"']?--draft${T}${E}"
+HELP="(^|[[:space:]])[\"']?(--help|-h|--dry-run)${E}"
+# A --draft after a multi-line --body "$(cat <<EOF ...)" or a quoted ; is past
+# the segment's end: a long --draft anywhere after the create counts. So does
+# one after a real separator (gh pr create; echo --draft): a known limitation.
+PG_AFTER=""
+shopt -s nocasematch
+[[ "$CMD" =~ ${GHPR}(create|new)([^[:alnum:]_-].*)$ ]] && PG_AFTER=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}
+shopt -u nocasematch
+PG_HOW="bash ~/.claude/skills/pr-review/bin/ready-check.sh <PR> --reviewed-sha <sha> --mark after a fresh review (it runs gh pr ready itself); with no review, --mark alone marks added tests or the top-level README/CHANGELOG, and --skip-kind docs|comments|generated|pin --mark claims a kind the skill lets skip one"
 # A quote or \ that joins the subcommand to a word makes another one (ready"2" is
 # ready2), as the filter reads it; a separator right after it starts another command.
 PG_JOIN='^["'\''\]+[[:alnum:]_-]'
@@ -81,11 +90,14 @@ while IFS= read -r seg; do
   shopt -u nocasematch
   [[ "$rest" =~ $PG_JOIN ]] && continue
   rest=${rest%%[|;&\`]*}
+  [[ "$rest" =~ $HELP ]] && continue
   if [[ $sub == ready ]]; then
     [[ "$rest" =~ $UNDO && ! "$rest" =~ $UNDO_OFF ]] && continue
     PG_WHY="Blocked: gh pr ready marks a PR ready for review without checking its head against a fresh review. Mark it ready with $PG_HOW. gh pr ready <PR> --undo (back to draft) runs."
   else
-    [[ "$rest" =~ $DRAFT && ! "$rest" =~ $DRAFT_OFF ]] && continue
+    if ! [[ "$rest" =~ $DRAFT_OFF || "$PG_AFTER" =~ $DRAFT_OFF ]]; then
+      [[ "$rest" =~ $DRAFT || "$PG_AFTER" =~ $DRAFT_LONG ]] && continue
+    fi
     PG_WHY="Blocked: gh pr create without --draft opens a PR ready for review before a fresh review. Open it as a draft (gh pr create --draft ...), then mark it ready with $PG_HOW."
   fi
   break
