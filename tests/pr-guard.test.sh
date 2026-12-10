@@ -126,8 +126,8 @@ echo ""
 echo "=== each deny names the command to run instead ==="
 READY_FIX='bash ~/.claude/skills/pr-review/bin/ready-check.sh <PR> --reviewed-sha <sha> --mark'
 run hooks/pr-guard.sh "$LIVE" Bash 'gh pr ready 12'
-[[ "$D" == deny && "$WHY" == *"$READY_FIX"* && "$WHY" == *"ready-check.sh <PR> --mark for a tests or docs only diff"* && "$WHY" == *"--undo"* ]] \
-  && pass "gh pr ready: names ready-check.sh --reviewed-sha --mark, --mark alone, and --undo" || fail "ready reason" "$D: $WHY"
+[[ "$D" == deny && "$WHY" == *"$READY_FIX"* && "$WHY" == *"--mark alone marks added tests or the top-level README"* && "$WHY" == *"--skip-kind docs|comments|generated|pin --mark"* && "$WHY" == *"--undo"* ]] \
+  && pass "gh pr ready: names ready-check.sh --reviewed-sha --mark, --mark alone, --skip-kind, and --undo" || fail "ready reason" "$D: $WHY"
 run hooks/pr-guard.sh "$LIVE" Bash 'gh pr create --title t --body b'
 [[ "$D" == deny && "$WHY" == *"gh pr create --draft"* && "$WHY" == *"$READY_FIX"* ]] \
   && pass "gh pr create: names gh pr create --draft, then ready-check.sh --mark" || fail "create reason" "$D: $WHY"

@@ -69,7 +69,7 @@ UNDO_OFF="(^|[[:space:]])[\"']?--undo${F}"
 # value, the rest of the cluster or the next word.
 DRAFT="(^|[[:space:]])[\"']?(--draft${T}|-[efw]*d[defw]*([BFHRTablmprt][^[:space:]]*)?|-[efw]*d${TV})${E}"
 DRAFT_OFF="(^|[[:space:]])[\"']?(--draft|-[efw]*d)${F}"
-PG_HOW="bash ~/.claude/skills/pr-review/bin/ready-check.sh <PR> --reviewed-sha <sha> --mark after a fresh review (it runs gh pr ready itself), or bash ~/.claude/skills/pr-review/bin/ready-check.sh <PR> --mark for a tests or docs only diff"
+PG_HOW="bash ~/.claude/skills/pr-review/bin/ready-check.sh <PR> --reviewed-sha <sha> --mark after a fresh review (it runs gh pr ready itself); with no review, --mark alone marks added tests or the top-level README, and --skip-kind docs|comments|generated|pin --mark claims a kind the skill lets skip one"
 # A quote or \ that joins the subcommand to a word makes another one (ready"2" is
 # ready2), as the filter reads it; a separator right after it starts another command.
 PG_JOIN='^["'\''\]+[[:alnum:]_-]'
