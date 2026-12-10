@@ -73,15 +73,18 @@ echo "=== and a ${#CMD}-byte inline python script ==="
 each_guard "$CMD"
 
 echo ""
-# pr-guard reads in full only past its filter: gh, pr, then ready. The last line
-# gets it there; the create before it is not read, but its body is stripped.
+# pr-guard reads in full only past its filter (gh, pr, then ready) and where
+# ready-check.sh knows --mark: a HOME of its own holds one. The create is not
+# read, but its body is stripped; the last line is denied, so the read runs out.
+mkdir -p "$TMP/prhome/.claude/skills/pr-review/bin"
+printf '#!/usr/bin/env bash\n# ready-check.sh PR [--reviewed-sha SHA] [--mark]\n' > "$TMP/prhome/.claude/skills/pr-review/bin/ready-check.sh"
 CMD="gh pr create --draft --title t --body-file - <<'EOF'
 $BODY
 EOF
-gh pr ready 12 --undo"
+gh pr ready 12"
 echo "=== pr-guard reads a ${#CMD}-byte PR body heredoc, then gh pr ready, in under ${LIMIT}s ==="
 payload=$(jq -nc --arg c "$CMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test"}')
-for g in pr-guard bash-guards; do timed "$g" "$payload" "$g"; done
+for g in pr-guard bash-guards; do HOME="$TMP/prhome" timed "$g" "$payload" "$g"; done
 
 echo ""
 # A shadowed ask (hooks/lib/shadow.sh) on a long heredoc, in a UTF-8 locale as on

@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Denies gh pr ready (not --undo): pr-review's ready-check.sh --mark checks the
 # head against a fresh review, then runs gh pr ready itself. Inert while that
-# script is missing or has no --mark. gh pr create and new are not read: that
-# half was dropped under #237's addendum when a fourth review found a draft
-# create it denied (url=$(gh pr create --fill --draft)).
+# script is missing or has no --mark. gh pr create and new are not read (#237).
 # Messages and notes heredocs are stripped as in git-guard; past that matching is
 # textual. Not read: gh api, aliases, script files (docs/known-limitations.md).
 if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   # dirname "$0", with no process
@@ -19,6 +17,12 @@ joined_pass "$CMD"   # the command as bash joins its lines too (lib/io.sh)
 # `;` or `msg`, none of which makes one of those words, so a command that names
 # them in no such order is done here with a builtin match (gh pr view too).
 word_filter '(^|[^[:alnum:]_.-])gh[[:space:]](.*[[:space:]])?pr[[:space:]](.*[[:space:]])?ready([^[:alnum:]_-]|$)' "$CMD" || exit 0
+# The remedy must be there: an older ready-check.sh has no --mark. Builtins, and
+# before the full read, so a machine without it pays nothing more.
+PG_RC="$HOME/.claude/skills/pr-review/bin/ready-check.sh" PG_T=""
+[[ -f "$PG_RC" && -r "$PG_RC" ]] || exit 0
+IFS= read -r -d '' PG_T < "$PG_RC"
+[[ "$PG_T" =~ --mark([^[:alnum:]_-]|$) ]] || exit 0
 
 # A flag on a line a \ continues is the same command's (gh pr ready 12 \ --undo),
 # so the lines bash joins are read joined. A newline inside quotes stays a line:
@@ -32,6 +36,10 @@ fi
 # body python, perl, ruby or node runs alone are text (lib/command.sh). Then the two readings git-guard matches: wrappers and
 # assignments out, and that with each command's name normalized (/opt/homebrew/bin/gh, GH).
 CMD=$(strip_message_args "$(strip_inert_heredocs "$CMD" interp)")
+# An --undo (or =true), --help or -h anywhere in the call, as a word of its own,
+# lets it run: read in the segment, one before ) < > or after a $( ) or 2>&1 was
+# missed. One that is another command's is a recorded way past (#237).
+[[ "$CMD" =~ (^|[^[:alnum:]_-])(--undo(=(true|TRUE|True|t|T|1))?|--help|-h)([^[:alnum:]_=-]|$) ]] && exit 0
 PG_GROUPS=$(separate_groups "$CMD")
 two_lines PG_READ "$(normalize_wrappers "$PG_GROUPS")" "$(normalize_command "$CMD" "$PG_GROUPS")"
 # A quoted ; | or & is text, but each span below stops at it (gh -R "a;b" pr ready).
@@ -51,8 +59,7 @@ A='(^|[|&;]|&&|\|\||\$\(|`)[[:space:]]*(((ba|z|da|k|fi)?sh[[:space:]]+(-[-A-Za-z
 # -R and --repo, which gh takes before pr and before the subcommand too.
 GHO='([[:space:]]+(-R[[:space:]]*|--repo(=|[[:space:]]+))[^[:space:]|;&]+)*'
 GHPR="gh${GHO}[[:space:]]+pr${GHO}[[:space:]]+"
-# Each segment holding one, to its next separator or backtick: a flag after
-# either belongs to another command (gh pr ready 1 && echo --undo).
+# Each segment holding one, to its next separator or backtick.
 PG_SEGS=$(printf '%s\n' "$PG_READ" | grep -oiE "${A}${GHPR}ready([^[:alnum:]_-][^|;&\`]*|\$)")
 case $? in   # only a clean no-match ends the call
   0) PG_WHY="" ;;
@@ -60,14 +67,6 @@ case $? in   # only a clean no-match ends the call
   *) PG_SEGS="" PG_WHY="Blocked: pr-guard's grep failed, so it could not tell whether this command marks a PR ready. Retry; if it repeats, run bash ~/.claude/hooks/pr-guard.sh by hand on the payload." ;;
 esac
 
-# A bool flag as pflag reads it: --undo, or --undo= a value strconv.ParseBool
-# takes as true. An --undo set false anywhere in the segment counts as not set.
-TV='=(true|TRUE|True|t|T|1)'; T="(${TV})?"
-F='=(false|FALSE|False|f|F|0)'
-E='["'\'']?([[:space:]]|$)'
-UNDO="(^|[[:space:]])[\"']?--undo${T}${E}"
-UNDO_OFF="(^|[[:space:]])[\"']?--undo${F}"
-HELP="(^|[[:space:]])[\"']?(--help|-h)${E}"
 PG_HOW="bash ~/.claude/skills/pr-review/bin/ready-check.sh <PR> --reviewed-sha <sha> --mark after a fresh review (it runs gh pr ready itself); with no review, --mark alone marks added tests or the top-level README/CHANGELOG, and --skip-kind docs|comments|generated|pin --mark claims a kind the skill lets skip one"
 # A quote or \ that joins the subcommand to a word makes another one (ready"2" is
 # ready2), as the filter reads it; a separator right after it starts another command.
@@ -78,19 +77,9 @@ while IFS= read -r seg; do
   n=${#BASH_REMATCH[@]}; rest=${BASH_REMATCH[n-1]}
   shopt -u nocasematch
   [[ "$rest" =~ $PG_JOIN ]] && continue
-  rest=${rest%%[|;&\`]*}
-  [[ "$rest" =~ $HELP ]] && continue
-  [[ "$rest" =~ $UNDO && ! "$rest" =~ $UNDO_OFF ]] && continue
   PG_WHY="Blocked: gh pr ready marks a PR ready for review without checking its head against a fresh review. Mark it ready with $PG_HOW. gh pr ready <PR> --undo (back to draft) runs."
   break
 done <<< "$PG_SEGS"
 [[ -n "$PG_WHY" ]] || exit 0
-
-# The remedy must be there: an older ready-check.sh has no --mark. Builtins, so
-# a match on a machine without the skill starts nothing more.
-PG_RC="$HOME/.claude/skills/pr-review/bin/ready-check.sh" PG_T=""
-[[ -f "$PG_RC" && -r "$PG_RC" ]] || exit 0
-IFS= read -r -d '' PG_T < "$PG_RC"
-[[ "$PG_T" =~ --mark([^[:alnum:]_-]|$) ]] || exit 0
 emit_deny "$PG_WHY"
 exit 0
