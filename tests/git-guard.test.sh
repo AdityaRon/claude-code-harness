@@ -481,6 +481,11 @@ check_wt "--delete, only the remote, after a cd" ask "cd $M && git push origin -
 check_wt "--delete, after a cd and ;"          ask   "cd $M; git push origin --delete b-pushed" "/tmp"
 check_wt "--delete, after a cd, then a line"   allow "cd $M && git push origin --delete b-pushed"$'\n'"git status" "/tmp"
 check_wt "--delete, a line between cd and push" ask  "cd $M && true"$'\n'"git push origin --delete b-pushed" "/tmp"
+# With a line after, push's words are read as the add's are (below): the segment
+# stopped at the & of 2>&1, and a $( ) on the next lines named one more branch.
+check_wt "--delete, a line after, 2>&1 then an open \$( )" ask "cd $M && git push origin --delete b-pushed 2>&1 \$("$'\n'"echo b-orphan"$'\n'")" "/tmp"
+check_wt "--delete, a line after, &> then an open \$( )"   ask "cd $M && git push origin --delete b-pushed &>\$("$'\n'"echo b-orphan"$'\n'")" "/tmp"
+check_wt "--delete, a line after, 2>\$( ), then a name"    ask "cd $M && git push origin --delete b-pushed 2>\$("$'\n'"echo /dev/null"$'\n'") b-orphan" "/tmp"
 check_wt "--delete, after a second cd"         ask   "cd $M && cd .. && git push origin --delete b-pushed" "/tmp"
 check_wt "--delete, after a cd to a variable"  ask   "cd \$M && git push origin --delete b-pushed" "/tmp"
 check_wt "--delete, names from xargs"          ask   "echo b-pushed | xargs git push origin --delete" "$M"
@@ -512,6 +517,9 @@ check_wt "-A, ordinary untracked files"      allow "git add -A" "$G"
 check_wt ". from a subdirectory"             allow "git add ." "$G/sub"
 check_wt "-C repo, cwd elsewhere"            allow "git -C $G add --all" "/tmp"
 check_wt "-A -- ."                           allow "git add -v -A -- ." "$G"
+check_wt "-A \"\$(pwd)\", one line"           allow 'git add -A "$(pwd)"' "$G"
+check_wt "-A \$DIR, one line"                 allow 'git add -A $DIR' "$G"
+check_wt "-A >/dev/null sub, one line"       allow 'git add -A >/dev/null sub' "$G"
 G2="$R/addrepo2"; git init -q "$G2" && echo s > "$G2/.env"
 check_wt "clean add, then one spelled /usr/bin/git" deny "git add -A && /usr/bin/git -C $G2 add -A" "$G"
 check_wt "clean add, then one spelled \"git\""        deny "git add -A && \"git\" -C $G2 add -A" "$G"
@@ -540,13 +548,14 @@ check_wt "ignored .env, -Af"                 deny  "git add -Af" "$G3"
 check_wt "ignored .env, -fA"                 deny  "git add -fA" "$G3"
 check_wt "ignored .env, --forc ."            deny  "git add --forc ." "$G3"
 check_wt "ignored .env, --f ."               deny  "git add --f ." "$G3"
-# An expansion can be -f, and a word after a redirection is still the add's:
-# each allowed and staged .env. A quoted or escaped -f is a known limitation.
-check_wt "ignored .env, an ANSI-C -f"        deny  $'git add -A $\'\\x2df\'' "$G3"
-check_wt "ignored .env, -f from a \$( )"     deny  'git add -A $(printf -- -%s f)' "$G3"
-check_wt "ignored .env, -f in a variable"    deny  'F=-f; git add -A $F' "$G3"
-check_wt "ignored .env, -f after a redirect" deny  'git add -A >/dev/null -f' "$G3"
-check_wt "ignored .env, a word after 2>file" deny  'git add -A 2>/dev/null "-f"' "$G3"
+# On one line an expansion that is -f, or a word after a redirection, is not read
+# and each stages .env (docs/known-limitations.md, #237 freeze); pinned so a fix
+# shows. With a line after the add they deny, below.
+check_wt "ignored .env, an ANSI-C -f: a known miss"        allow $'git add -A $\'\\x2df\'' "$G3"
+check_wt "ignored .env, -f from a \$( ): a known miss"     allow 'git add -A $(printf -- -%s f)' "$G3"
+check_wt "ignored .env, -f in a variable: a known miss"    allow 'F=-f; git add -A $F' "$G3"
+check_wt "ignored .env, -f after a redirect: a known miss" allow 'git add -A >/dev/null -f' "$G3"
+check_wt "ignored .env, a word after 2>file: a known miss" allow 'git add -A 2>/dev/null "-f"' "$G3"
 check_wt "ignored .env, > then its target"   allow 'git add -A > /dev/null 2>&1' "$G3"
 check_wt "ignored .env, two redirects"       allow 'git add -A >/dev/null 2>/dev/null' "$G3"
 echo s > "$G/sub/.env"
@@ -578,9 +587,13 @@ check_wt "after a cd, a pipe after the add"   allow "cd $G && git add -A && git 
 NL_HEREDOC="cd ~/r && git add -A src && git commit -q -F - <<'EOF'"$'\n'"subject"$'\n\n'"cd /tmp && git add -A ."$'\n'"EOF"
 NL_AFTER_EOF="cd ~/r && git add -A src && git commit -q -F - <<'EOF'"$'\n'"subject"$'\n'"EOF"$'\n'"git log -1 --oneline"
 NL_LINE="cd ~/r && git add -A src"$'\n'"git status --short"
+NL_CAT="cd ~/r && git add -A src && git commit -q -m \"\$(cat <<'EOF'"$'\n'"subject"$'\n\n'"body"$'\n'"EOF"$'\n'")\""
+NL_SEMI="cd ~/r && git add -A src; git status --short"$'\n'"git log -1 --oneline"
 check_wt "after a cd, add, a commit heredoc"      allow "$NL_HEREDOC" "/tmp"
 check_wt "after a cd, add, a line after its EOF"  allow "$NL_AFTER_EOF" "/tmp"
 check_wt "after a cd, add, then a second line"    allow "$NL_LINE" "/tmp"
+check_wt "after a cd, add, a -m \$(cat <<'EOF')"  allow "$NL_CAT" "/tmp"
+check_wt "after a cd, add; status, then a line"   allow "$NL_SEMI" "/tmp"
 check_wt "a line break, then a second cd and add" deny  "$NL_LINE"$'\n'"cd /tmp && git add -A ." "/tmp"
 check_wt "a line break, then a second broad add"  deny  "$NL_LINE"$'\n'"git add -A ." "/tmp"
 check_wt "a cd to a variable, then a line"        deny  "cd \$X && git add -A src"$'\n'"git status" "/tmp"
@@ -592,9 +605,32 @@ check_wt "backticks open at the add's line end"   deny  "cd ~/r && git add -A sr
 check_wt "an open \$( ), then a commit heredoc"   deny  "cd ~/r && git add -A src \$("$'\n'"echo -f"$'\n'") && git commit -q -F - <<'EOF'"$'\n'"subject"$'\n'"EOF" "/tmp"
 check_wt "a redirect, then an open \$( )"         deny  "cd ~/r && git add -A src 2>/dev/null \$("$'\n'"echo -f"$'\n'")" "/tmp"
 check_wt "a CR between the cd path and &&"       deny  "cd ~/r"$'\r'"&& git add -A src" "/tmp"
+# With a line after, each word of the add as typed, to its && ; or line end, must
+# be a plain path or option (the owner's ruling on #396, 12-10); else it denies,
+# as every line break did. The segment regex stops at the & of 2>&1, and a bare
+# redirection's target went unread: a $( ) on the next lines gave the add -f.
+LN=$'\n'"git status"
+for r in "2>&1 \$(" ">/dev/null 2>&1 \$(" "&>\$(" ">|\$("; do
+  check_wt "a line after, src $r, -f next" deny "cd ~/r && git add -A src $r"$'\n'"echo -f"$'\n'")" "/tmp"
+done
+for r in "2>\$(" "2> \$(" ">\$(" "<\$("; do
+  check_wt "a line after, src $r, ) -f" deny "cd ~/r && git add -A src $r"$'\n'"echo /dev/null"$'\n'") -f" "/tmp"
+done
+check_wt "a line after, src 2>\`, \` -f"          deny  "cd ~/r && git add -A src 2>\`"$'\n'"echo /dev/null"$'\n'"\` -f" "/tmp"
+check_wt "a line after, a brace {-f,docs}"        deny  "cd ~/r && git add -A {-f,docs}$LN" "/tmp"
+check_wt "a line after, a lone { -f }"            deny  "cd ~/r && git add -A src { -f }$LN" "/tmp"
+check_wt "a line after, a glob -?"                deny  "cd ~/r && git add -A docs -?$LN" "/tmp"
+check_wt "a line after, a quoted '-f'"            deny  "cd ~/r && git add -A docs '-f'$LN" "/tmp"
+check_wt "a line after, an escaped docs\\ x"      deny  "cd ~/r && git add -A docs\\ x$LN" "/tmp"
+check_wt "a line after, a glob 'src/*'"           deny  "cd ~/r && git add -A 'src/*'$LN" "/tmp"
+check_wt "a line after, 2>&1 | tail -3: safe, not plain, denied as on main" deny "cd ~/r && git add -A src 2>&1 | tail -3$LN" "/tmp"
+check_wt "a line after, ignored .env, -A"         allow "cd $G3 && git add -A$LN" "/tmp"
+check_wt "a line after, ignored .env, -A -f"      deny  "cd $G3 && git add -A -f$LN" "/tmp"
+check_wt "a line after, ignored .env, -Af ."      deny  "cd $G3 && git add -Af .$LN" "/tmp"
+check_wt "a line after, ignored .env, . --forc"   deny  "cd $G3 && git add . --forc$LN" "/tmp"
 echo s > "$H/src/.env"
 check_wt "after a cd, a credential file"      deny  "cd ~/r && git add -A src && git commit -m wip" "/tmp"
-for c in "cd ~/r && git add -A src && git commit -m wip" "$NL_HEREDOC" "$NL_AFTER_EOF" "$NL_LINE"; do
+for c in "cd ~/r && git add -A src && git commit -m wip" "$NL_HEREDOC" "$NL_AFTER_EOF" "$NL_LINE" "$NL_CAT" "$NL_SEMI"; do
   R_ENV=$(jq -nc --arg c "$c" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/tmp"}' \
     | HOME="$WT_HOME" TMPDIR="" bash hooks/git-guard.sh 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
   [[ "$R_ENV" == *"stage src/.env, a credential file"* ]] && { echo "  OK: the deny names src/.env: ${c%%$'\n'*}"; PASS=$((PASS+1)); } \

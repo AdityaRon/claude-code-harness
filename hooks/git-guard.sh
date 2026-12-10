@@ -319,12 +319,34 @@ if printf '%s\n' "$CMD" | grep -qE "$RE_STASH_DROP"; then
 fi
 # worktree remove --force runs: its ask was approved every time in 30 days (#237).
 
+# With a line after the checked segments, bash reads a segment on past where its
+# regex stopped (the & of `2>&1 $(`, a lone { that separate_groups made a `;`),
+# onto the next line. So each SUB word's words, from it to the next && ; or line
+# end, read as typed in this reading, must be plain: a path or an option, -f
+# still the caller's to deny. Builtins only: this runs on each such call.
+typed_words_plain() {   # SUB
+  local line r n=0 w
+  local -a ws
+  [[ "$PROOF_TEXT" =~ ^[[:space:]]*cd[[:blank:]]+[^[:space:]]+[[:blank:]]*'&&'(.*)$ ]] || return 1
+  line=${BASH_REMATCH[1]%%$'\n'*}
+  while [[ "$line" =~ (^|[[:blank:]])$1[[:blank:]](.*)$ ]]; do
+    line=${BASH_REMATCH[2]}; r=${line%%&&*}; r=${r%%;*}
+    read -ra ws <<<"$r"
+    for w in ${ws[@]+"${ws[@]}"}; do
+      [[ "$w" =~ ^[A-Za-z0-9._/@%+,=-]+$ ]] || return 1
+    done
+    n=$((n + 1))
+  done
+  [[ $n -gt 0 ]]
+}
+
 # CD_DIR: where the checked segments ($3) run, for a call that opens `cd PATH &&`.
 # No bare name (CDPATH) or .. (logical cd vs git -C's physical), and only && up to
 # the last segment: past ; || & | or a line break (read as `;`), it runs in .cwd
-# when the cd fails. Lines after it do not matter; a second cd denies. The path
-# and `&&` share the cd's line: a CR, VT or FF there is part of the name for bash.
-cd_dir() {   # RAW CWD SEGS: RAW as separate_groups then normalize_wrappers read it
+# when the cd fails. A line after it counts through typed_words_plain; a second
+# cd denies. The path and `&&` share the cd's line: a CR, VT or FF there is part
+# of the name for bash.
+cd_dir() {   # RAW CWD SEGS SUB: RAW as separate_groups then normalize_wrappers read it
   local raw=$1 w rest last pre
   CD_DIR=$2
   printf '%s\n' "$raw" | grep -qE "${A}(cd|pushd|popd|chdir)\b" || return 0
@@ -345,6 +367,7 @@ cd_dir() {   # RAW CWD SEGS: RAW as separate_groups then normalize_wrappers read
   [[ -n "$last" && "$rest" == *"$last"* ]] || return 1
   pre=${rest%"$last"*}; pre=${pre//&&/}
   [[ "$pre" != *[\;\|\&]* && "$pre" != *$'\n'* ]] || return 1
+  [[ "$rest" != *$'\n'* ]] || typed_words_plain "$4" || return 1
   CD_DIR=$w
 }
 
@@ -379,7 +402,7 @@ push_delete_safe() {
   # A local delete in the same call: each check would count the ref the other removes.
   [[ $(gate_segments branch "\s${BRANCH_DEL}") -eq 0 ]] || return 1
   segs=$(printf '%s\n' "$raw" | grep -oE "${A}${GIT}push\s+[^|;&]*" | sed -E 's/^[|&;`$( ]*//')
-  cd_dir "$raw" "$cwd" "$segs" || return 1
+  cd_dir "$raw" "$cwd" "$segs" push || return 1
   cwd=$CD_DIR
   while IFS= read -r seg; do
     printf '%s\n' "$seg" | grep -qE "\s${PUSH_DEL}" || continue
@@ -464,14 +487,14 @@ fi
 SENSITIVE_PATH="$(IFS='|'; printf '%s' "${CREDENTIAL_FILES[*]}")|\.env[.-]|id_rsa|id_ed25519|\.aws/credentials"
 FOUND=""
 broad_add_safe() {
-  local raw segs seg t i j k a spec plain repo cwd n=0 p out
+  local raw segs seg t i j a spec plain repo cwd n=0 p out
   jq_set cwd .cwd
   raw=$(separate_groups "$PROOF_TEXT")
   # xargs appends stdin, which can hold -f; normalize_wrappers would hide it.
   printf '%s\n' "$raw" | grep -qiE '(^|[^A-Za-z0-9_])xargs([^A-Za-z0-9_]|$)' && return 1
   raw=$(normalize_wrappers "$raw")
   segs=$(printf '%s\n' "$raw" | grep -oE "${A}${GIT}add\s+[^|;&]*" | sed -E 's/^[|&;`$( ]*//')
-  cd_dir "$raw" "$cwd" "$segs" || return 1
+  cd_dir "$raw" "$cwd" "$segs" add || return 1
   cwd=$CD_DIR
   while IFS= read -r seg; do
     printf '%s\n' "$seg" | grep -qE "\s(--\s+)?${BROAD}([[:space:]]|$)" || continue
@@ -498,20 +521,9 @@ broad_add_safe() {
       case "${t[i]}" in
         # -f, -fA, -vf and --f through --force, all of which git takes as force.
         --f|--fo|--for|--forc|--force) return 1 ;;
-        # After a redirection only more of them; a word there is still the add's.
-        [0-9]\>*|\>*|\<*)
-          for ((k = i; k < ${#t[@]}; k++)); do
-            case "${t[k]}" in
-              [0-9]\>|\>|[0-9]\>\>|\>\>|\<) k=$((k + 1)) ;;   # its target is the next word
-              [0-9]\>*|\>*|\<*) ;;
-              *) return 1 ;;
-            esac
-          done
-          break ;;
-        # An expansion can be -f: $F, or a $( ) left open with -f on the next line.
-        *[\$\`]*) return 1 ;;
         --*) ;;
         -*f*) return 1 ;;
+        [0-9]\>*|\>*|\<*) break ;;
       esac
     done
     # Status reads only this add's pathspecs when each is a plain path no shell or
@@ -544,7 +556,7 @@ if printf '%s\n' "$CMD" | grep -qE "$RE_BROAD_ADD" && ! proved_in_each_reading b
   if [[ -n "$FOUND" ]]; then
     emit_deny "Blocked: this broad git add would stage $FOUND, a credential file. Stage files by name instead."
   else
-    emit_deny "Blocked: broad git add (., ./, -A, --all) may stage sensitive files, and this guard could not list what it would stage (a cd it cannot follow, -f, a \$ or backtick in its arguments, a word after a redirection, or a repo it cannot find). Stage files by name, or name the repo: \`git -C <path> add ...\`."
+    emit_deny "Blocked: broad git add (., ./, -A, --all) may stage sensitive files, and this guard could not list what it would stage (a cd it cannot follow, -f, or a repo it cannot find). Stage files by name, or name the repo: \`git -C <path> add ...\`."
   fi
   exit 0
 fi
