@@ -1,5 +1,5 @@
 # The claude-code-skills release install.sh and harness-update.sh install
 # (bin/skills-sync.sh): its tag, and the commit that tag must be.
 url=https://github.com/AdityaRon/claude-code-skills.git
-tag=v1.4.18
-commit=8866400df5fddc012ddcb68f1d3d03ee42d8ad25
+tag=v1.4.19
+commit=f84cb3dd17730067ce836e30210ea9a6c452df7e
