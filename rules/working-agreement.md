@@ -29,7 +29,7 @@
 - An advisor call sends the whole transcript (~145k fresh tokens, 7-day
   checkup): call it before committing to an approach and when stuck.
   Done-check: brief a fresh subagent if diff and claim fit a short brief; else,
-  or as a subagent, call the advisor. This rule beats the advisor's own advice.
+  or as a subagent, call the advisor. This rule beats the advisor's advice.
 - A background finish wakes a whole-context turn: run commands expected to take
   under 2 minutes in the foreground (longer: a longer timeout, or background),
   and wait on a batch with one background loop.
