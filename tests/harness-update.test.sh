@@ -392,6 +392,44 @@ bash "$UPD" --no-cli --check >/dev/null 2>&1
 [ "$(calls)" = 2 ] && [ "$(cat "$DST")" = date=2000-01-01 ] && pass "no disk-space.py installed: nothing runs" || fail "no tool" "$(calls)"
 
 echo ""
+echo "=== each run, before any early exit, spend-report.py --snapshot writes the closed weeks ==="
+# A stand-in where install.sh puts the real one: it logs its arguments, prints what sr.say holds, fails on sr.fail.
+SRP="$HOME/.claude/spend-report.py"
+cat > "$SRP" <<'PY'
+import os, sys
+h = os.environ["HOME"]
+open(h + "/sr.calls", "a").write(" ".join(sys.argv[1:]) + "\n")
+if os.path.exists(h + "/sr.fail"):
+    print(open(h + "/sr.say").read().strip() if os.path.exists(h + "/sr.say") else "spend-report: [Errno 13] Permission denied")
+    sys.exit(2)
+if os.path.exists(h + "/sr.say"):
+    print(open(h + "/sr.say").read().strip())
+PY
+srcalls() { wc -l < "$HOME/sr.calls" 2>/dev/null | tr -d ' '; }
+: > "$HOME/sr.calls"; printf 'spend-weeks: wrote 2026-W49 (stand-in)\nspend-weeks: wrote 2026-W50 (stand-in)\n' > "$HOME/sr.say"
+printf 'version=v1.0.6\norigin=%s\n' "$TMP/no-origin.git" > "$HV"
+OUT=$(HARNESS_UPDATE_CLONE="$TMP/no-src" bash "$UPD" --no-cli 2>&1); RC=$?
+[ "$RC" = 1 ] && [ "$(cat "$HOME/sr.calls")" = "--snapshot $HOME/.claude/state/spend-weeks" ] \
+  && [[ "$OUT" =~ [0-9]Z\ spend-weeks:\ wrote\ 2026-W49 && "$OUT" =~ [0-9]Z\ spend-weeks:\ wrote\ 2026-W50 ]] \
+  && pass "a run that stops at a failed clone has written the weeks first, and says what it wrote, each line stamped" || fail "snapshot first" "rc=$RC $OUT"
+rm -f "$HOME/sr.say"; old_record; echo "origin=$TMP/origin.git" >> "$HV"
+OUT=$(bash "$UPD" --no-cli --check 2>&1); RC=$?
+[ "$RC" = 0 ] && [ "$(srcalls)" = 2 ] && [[ "$OUT" != *spend* && "$(grep -c 'Z $' <<< "$OUT")" = 0 ]] \
+  && pass "every run calls it; nothing written, nothing said" || fail "quiet snapshot" "rc=$RC $(srcalls) $OUT"
+touch "$HOME/sr.fail"; old_record; echo "origin=$TMP/origin.git" >> "$HV"
+OUT=$(bash "$UPD" --no-cli --check 2>&1); RC=$?
+[ "$RC" = 0 ] && [[ "$OUT" =~ [0-9]Z\ spend-report:\ \[Errno\ 13\]\ Permission\ denied && "$OUT" != *"spend-report: spend-report:"* && "$OUT" == *"v1.0.8 is available"* ]] \
+  && pass "a failure is named once and changes no exit status" || fail "snapshot fails" "rc=$RC $OUT"
+printf 'Traceback (most recent call last):\nKeyError: x\n' > "$HOME/sr.say"; old_record; echo "origin=$TMP/origin.git" >> "$HV"
+OUT=$(bash "$UPD" --no-cli --check 2>&1)
+[[ "$OUT" =~ [0-9]Z\ spend-report:\ Traceback && "$OUT" =~ [0-9]Z\ spend-report:\ KeyError:\ x ]] \
+  && pass "a failure of several lines: each stamped" || fail "multi-line failure" "$OUT"
+rm -f "$HOME/sr.say"
+rm -f "$SRP" "$HOME/sr.fail"; old_record; echo "origin=$TMP/origin.git" >> "$HV"
+bash "$UPD" --no-cli --check >/dev/null 2>&1
+[ "$(srcalls)" = 4 ] && pass "no spend-report.py installed: nothing runs" || fail "no spend-report" "$(srcalls)"
+
+echo ""
 echo "=== a tool newer than today's stamp stamps again; a release install stamps with the installed tool ==="
 cp "$TMP/dsp.stand" "$DSP"; : > "$HOME/disk.calls"
 printf 'date=%s\n' "$(date +%Y-%m-%d)" > "$DST"; touch -t 202001010000 "$DSP"

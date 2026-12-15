@@ -47,15 +47,26 @@ same: `gaps` by main/subagents and bucket (calls, tokens, excess), `bursts` (cou
 sessions in each, excess) and `idle_compactions` (count, tokens, estimate, precomputed,
 unsized).
 
+--snapshot keeps a week's totals for harness-checkup's week-over-week lines: it writes
+each of the last two closed local weeks (Monday 00:00 to Monday 00:00) that DIR lacks as
+DIR/<ISO year>-W<week>.json, and never rewrites one. A file holds the --json totals
+(total, advisor, away, subagent_total, unpriced, rewrite_causes, restarts, calls,
+priced), counts of sessions, subagents, turns and turns whose first call was a ttl-gap
+rewrite: no session id, project or prompt. The weeks it writes are read from the
+transcripts once; a turn counts in the week it was typed in, even when its first call came
+after that week's end. harness-update.sh runs it on every run, --check included; with both
+weeks there it reads no transcript.
+
 --max-rewrites counts only the rewrites a compact window does not explain (ttl-gap
 and other: the cache went cold or broke); compactions still show in each row's split.
 In --json a session's or subagent's `rewrites` is every rewrite, `rewrite_causes`
 its split by cause.
 
 Exit status: 0; 1 when a --max-* limit is passed (each printed as ALERT); 2 on a
-bad argument.
+bad argument or a file it cannot read or write, named on stderr. --snapshot exits 0
+whatever a --max-* limit says.
 """
-import argparse, bisect, collections, datetime as dt, glob, json, os, re, sys
+import argparse, bisect, collections, copy, datetime as dt, glob, json, os, re, sys
 
 PRICED = '2026-11-03'
 # model: input, output, cache read, in USD per million tokens. A cache write costs
@@ -78,6 +89,9 @@ TTL_1H, TTL_5M = dt.timedelta(hours=1), dt.timedelta(minutes=5)
 # Idle-gap buckets of a ttl-gap rewrite: name, top (inclusive); the last has none.
 GAPS = (('to 1 h', TTL_1H), ('1-3 h', dt.timedelta(hours=3)), ('3-10 h', dt.timedelta(hours=10)), ('10 h+', None))
 BURST = dt.timedelta(minutes=20)
+# Raised when a snapshot count changes its definition: harness-checkup names a pair of weeks
+# written by different versions.
+SNAPSHOT_VERSION = 1
 
 
 def when(s, now):
@@ -348,10 +362,12 @@ def first_cause(turn):
     return turn['first'] and turn['first']['cause'] or 'none'
 
 
-def report(args, now):
+def report(args, now, emit=True, data=None):
+    """data: load()'s result, when the caller read the transcripts once for several windows;
+    report() writes into its calls, so each window gets its own copy."""
     since, until = when(args.since, now), when(args.until, now) if args.until else now
     away = dt.timedelta(minutes=args.away)
-    calls, synth, prompts, agents, bounds, compacts = load(args.root, since - away)
+    calls, synth, prompts, agents, bounds, compacts = data if data is not None else load(args.root, since - away)
     prices = dict(PRICES)
     if args.prices:
         prices.update({k: tuple(v) for k, v in json.load(open(args.prices)).items()})
@@ -528,22 +544,80 @@ def report(args, now):
             out.append(f"  {loc(t)} ${total(tr['cost']):7.2f} {tr['calls']:4d} {share(tr['cost']):3d}% "
                        f"{tr['ctx'] // 1000:4d}k  {sid[:8]}  {kind}  {text[:40]}")
     out.extend(f'ALERT: {a}' for a in alerts)
-    if args.json:
-        print(json.dumps({'since': since.isoformat(), 'until': until.isoformat(), 'priced': PRICED,
-                          'calls': len(rows), 'total': grand, 'advisor': adv, 'away': away_acc,
-                          'unpriced': dict(unpriced), 'alerts': alerts, 'rewrite_causes': causes,
-                          'restarts': restarts,
-                          'sessions': sessions,
-                          'subagents': {'/'.join(k): {**v, 'first': v['first'] and v['first'].isoformat()}
-                                        for k, v in subs.items()},
-                          'turns': [{'start': t.isoformat(), 'session': sid, 'kind': kind, 'calls': tr['calls'],
-                                     'ctx': tr['ctx'], 'cost': tr['cost'], 'first_call': first_cause(tr),
-                                     'failed': tr['first'] is None}
-                                    for t, sid, kind, _, tr in listed]},
-                         indent=1))
-    else:
-        print('\n'.join(out))
-    return 1 if alerts else 0
+    sub_total = acc()
+    for s in subs.values():
+        add(sub_total, s['cost'])
+    payload = {'since': since.isoformat(), 'until': until.isoformat(), 'priced': PRICED,
+               'calls': len(rows), 'total': grand, 'advisor': adv, 'away': away_acc, 'subagent_total': sub_total,
+               'unpriced': dict(unpriced), 'alerts': alerts, 'rewrite_causes': causes,
+               'restarts': restarts,
+               'sessions': sessions,
+               'subagents': {'/'.join(k): {**v, 'first': v['first'] and v['first'].isoformat()}
+                             for k, v in subs.items()},
+               'turns': [{'start': t.isoformat(), 'session': sid, 'kind': kind, 'calls': tr['calls'],
+                          'ctx': tr['ctx'], 'cost': tr['cost'], 'first_call': first_cause(tr),
+                          'failed': tr['first'] is None}
+                         for t, sid, kind, _, tr in listed]}
+    if emit:
+        print(json.dumps(payload, indent=1) if args.json else '\n'.join(out))
+    return (1 if alerts else 0), payload
+
+
+def closed_weeks(now):
+    """The last two closed local weeks, older first: (name, Monday 00:00, next Monday 00:00).
+    Each bound is a local midnight of its own date, so a week across a DST change is still
+    Monday to Monday."""
+    monday = now.date() - dt.timedelta(days=now.weekday())
+    bound = lambda d: dt.datetime.combine(d, dt.time()).astimezone()
+    out = []
+    for back in (14, 7):
+        start = monday - dt.timedelta(days=back)
+        y, w, _ = start.isocalendar()
+        out.append((f'{y}-W{w:02d}', bound(start), bound(start + dt.timedelta(days=7))))
+    return out
+
+
+def snapshot(args, now):
+    """Write whichever of the last two closed weeks is missing from args.snapshot, as one JSON
+    file each of totals only; never rewrite one. Prints a line per week written, nothing when
+    both are there (then no transcript is read). Exit 0, whatever a --max-* limit says."""
+    os.makedirs(args.snapshot, exist_ok=True)
+    todo = [(name, start, end, os.path.join(args.snapshot, name + '.json')) for name, start, end in closed_weeks(now)]
+    todo = [w for w in todo if not os.path.exists(w[3])]
+    if not todo:
+        return 0
+    if not os.access(args.snapshot, os.W_OK | os.X_OK):
+        raise OSError(f'{args.snapshot} is not writable, so no week was read')
+    # One read of the transcripts for every week written, from the first one's start less --away.
+    data = load(args.root, todo[0][1] - dt.timedelta(minutes=args.away))
+
+    def run(since, until):
+        window = argparse.Namespace(**{**vars(args), 'since': since.isoformat(), 'until': until.isoformat(),
+                                       'tick_prompt': None})
+        return report(window, now, emit=False, data=copy.deepcopy(data))[1]
+    # Turns from one window reaching a day past the last week's end: a turn typed before a
+    # Monday 00:00 whose first call came after counts in the week it was typed in, once.
+    tail = run(todo[0][1], min(now, todo[-1][2] + dt.timedelta(days=1)))['turns']
+    for name, start, end, path in todo:
+        d = run(start, end)
+        turns = [t for t in tail if not t['failed'] and start <= dt.datetime.fromisoformat(t['start']) < end]
+        snap = {'week': name, 'version': SNAPSHOT_VERSION, 'written': now.isoformat(),
+                **{k: d[k] for k in ('since', 'until', 'priced', 'calls', 'total', 'advisor', 'away', 'subagent_total',
+                                     'unpriced', 'rewrite_causes', 'restarts')},
+                'sessions': len(d['sessions']), 'subagents': len(d['subagents']), 'turns': len(turns),
+                'turns_ttl_gap_first': sum(t['first_call'] == 'ttl-gap' for t in turns)}
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(snap, f, indent=1)
+        try:
+            os.link(tmp, path)   # fails if another run wrote the week first: never overwritten
+        except FileExistsError:
+            pass
+        else:
+            print(f"spend-weeks: wrote {name} ({start:%Y-%m-%d} to {end:%Y-%m-%d} local, {d['calls']:,} calls) in {args.snapshot}")
+        finally:
+            os.unlink(tmp)
+    return 0
 
 
 def main(argv=None):
@@ -564,10 +638,16 @@ def main(argv=None):
     ap.add_argument('--max-rewrites', type=int, metavar='N', help='for any one session or subagent: rewrites after a cold or broken cache '
                     '(ttl-gap or other), not compactions, which still show in the report')
     ap.add_argument('--rewrite-hint', metavar='TEXT', help='what to change, appended to each rewrite ALERT')
+    ap.add_argument('--snapshot', nargs='?', const=os.path.expanduser('~/.claude/state/spend-weeks'), metavar='DIR',
+                    help='write the last two closed weeks that DIR lacks, totals only '
+                         '(default DIR ~/.claude/state/spend-weeks); --since and --until are ignored')
     args = ap.parse_args(argv)
+    now = dt.datetime.now().astimezone()
     try:
-        return report(args, dt.datetime.now().astimezone())
-    except ValueError as e:
+        if args.snapshot:
+            return snapshot(args, now)
+        return report(args, now)[0]
+    except (ValueError, OSError) as e:
         print(f'spend-report: {e}', file=sys.stderr)
         return 2
 
