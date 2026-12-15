@@ -771,7 +771,7 @@ printf '%s\n' '/bin/sleep 4' 'emit_ask "slow, and in time"' > "$TMP/hk/interpret
 N0=$(wc -l < "$CLAUDE_GUARD_TIMING_LOG")
 OUT=$(payload ls toolu_slow | CLAUDE_GUARD_SLOW=2 bash "$TMP/hk/bash-guards.sh" 2>&1)
 S1=$(sed -n 1p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null); S2=$(sed -n 2p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)
-RE1=$'^toolu_slow\tBash\tslow=[23]\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+$'
+RE1=$'^toolu_slow\tBash\tslow=[23]\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+\ts0=[0-9]+$'
 RE2=$'^toolu_slow\tload=[0-9.,]+ [0-9.,]+ [0-9.,]+$'
 [[ "$(dec "$OUT")" == ask && "$S1" =~ $RE1 && "$S2" =~ $RE2 && "$(wc -l < "$CLAUDE_GUARD_SLOW_LOG" | tr -d ' ')" == 2 ]] \
   && pass "a guard still silent at the threshold: one line naming it and those answered, then the load" \
@@ -786,7 +786,7 @@ CLAUDE_GUARD_SLOW=30 bash "$TMP/hk/bash-guards.sh" < "$TMP/stop.json" >/dev/null
   || fail "early stop logged" "$(cat "$CLAUDE_GUARD_SLOW_LOG")"
 CLAUDE_GUARD_SLOW=1 bash "$TMP/hk/bash-guards.sh" < "$TMP/stop.json" >/dev/null 2>&1 & HP=$!
 /bin/sleep 2.5; kill -TERM "$HP" 2>/dev/null; wait "$HP" 2>/dev/null
-RE3=$'^toolu_stop\tBash\tstopped=TERM\tslow=[0-9]+\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+$'
+RE3=$'^toolu_stop\tBash\tstopped=TERM\tslow=[0-9]+\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+\ts0=[0-9]+$'
 [[ "$(grep stopped= "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE3 ]] \
   && pass "TERM past the threshold: a stopped line naming the guard it waited on" \
   || fail "stopped line" "$(cat "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)"
@@ -796,7 +796,7 @@ rm -f "$CLAUDE_GUARD_SLOW_LOG"
 printf '%s\n' 'a=$(emit_ask "a byte, then a stall")' 'printf "%s" "${a:0:1}"' '/bin/sleep 3.2' 'printf "%s\n" "${a:1}"' \
   > "$TMP/hk/interpreter-guard.sh"
 OUT=$(payload ls toolu_stall | CLAUDE_GUARD_SLOW=2 bash "$TMP/hk/bash-guards.sh" 2>&1)
-RE6=$'^toolu_stall\tBash\tslow=[3-6]\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+$'
+RE6=$'^toolu_stall\tBash\tslow=[3-6]\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+\ts0=[0-9]+$'
 [[ "$(dec "$OUT")" == ask && "$(sed -n 1p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE6 \
    && "$(wc -l < "$CLAUDE_GUARD_SLOW_LOG" | tr -d ' ')" == 2 ]] \
   && pass "a guard answered past the threshold after its first byte: logged once it answers, once a call" \
@@ -805,7 +805,7 @@ printf '%s\n' '/bin/sleep 4' 'emit_ask "slow, and in time"' > "$TMP/hk/interpret
 rm -f "$CLAUDE_GUARD_SLOW_LOG"
 # lib.sh puts the system's bin first, so no jq shim slows the start: the payload comes late instead.
 OUT=$({ /bin/sleep 1.3; payload 'git status' toolu_start; } | CLAUDE_GUARD_SLOW=1 bash hooks/bash-guards.sh 2>&1)
-RE4=$'^toolu_start\tBash\tstartup=[12]\tanswered=\tat=[0-9]+$'
+RE4=$'^toolu_start\tBash\tstartup=[12]\tanswered=\tat=[0-9]+\ts0=[0-9]+$'
 # Past the threshold, the start is the call's one line: env-guard's answer was
 # already there, so no slow= line names it (two lines: this and its load).
 [[ "$(sed -n 1p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE4 \
@@ -815,7 +815,7 @@ RE4=$'^toolu_start\tBash\tstartup=[12]\tanswered=\tat=[0-9]+$'
 rm -f "$CLAUDE_GUARD_SLOW_LOG"
 # stdout only: a stopped guard's timer can still write to its closed pipe, and say so on stderr.
 OUT=$(payload ls toolu_late | CLAUDE_GUARD_SLOW=60 CLAUDE_GUARD_DEADLINE=2 bash "$TMP/hk/bash-guards.sh" 2>/dev/null)
-RE5=$'^toolu_late\tBash\tslow=[234]\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+$'
+RE5=$'^toolu_late\tBash\tslow=[234]\twaiting=interpreter-guard\tanswered=env-guard,git-guard\tat=[0-9]+\ts0=[0-9]+$'
 [[ "$(dec "$OUT")" == deny && "$(sed -n 1p "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)" =~ $RE5 ]] \
   && pass "a guard late at a deadline under the threshold: still logged as slow" \
   || fail "late, not yet slow" "out=$OUT log=$(cat "$CLAUDE_GUARD_SLOW_LOG" 2>/dev/null)"

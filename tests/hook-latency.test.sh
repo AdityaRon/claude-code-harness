@@ -280,37 +280,56 @@ D=$(lat --total --days 50 --timing-log "$TL" --json | jq -c '.timing.starts_afte
 
 echo ""
 echo "=== guard-slow.log: a call the Mac slept through is counted apart ==="
+# Rows as bash-guards writes them: at= when it read the payload, s0= the seconds since the hook
+# started (a row from before s0= has none). pmset's oldest line is 6 days back.
 SL="$TMP/slow.log" PM="$TMP/pmset.log"; NOW=$(date +%s)
-{ printf 'r1\tBash\tslow=30\twaiting=git-guard\tanswered=env-guard\tat=%s\n' "$((NOW - 3 * 86400))"
+row() { printf '%s\tBash\t%s\tanswered=\tat=%s%s\n' "$1" "$2" "$3" "${4:+$'\t's0=$4}"; }
+{ row r1 $'slow=30\twaiting=git-guard' "$((NOW - 3 * 86400))" 0                 # no sleep
   printf 'r1\tload=1.20 1.10 1.00\n'
-  printf 'r2\tBash\tslow=40\twaiting=env-guard\tanswered=\tat=%s\n' "$((NOW - 2 * 86400))"
-  printf 'r3\tBash\tslow=35\twaiting=rm-guard\tanswered=\tat=%s\n' "$((NOW - 86400))"
-  printf 'r4\tBash\tstopped=TERM\tslow=50\twaiting=git-guard\tanswered=\tat=%s\n' "$((NOW - 86400 + 500))"
-  printf 'r5\tBash\tstartup=6\tanswered=\tat=%s\n' "$((NOW - 43200))"
-  printf 'r7\tBash\tslow=30\twaiting=git-guard\tanswered=\tat=%s\n' "$((NOW - 40 * 86400))"
-  printf 'r8\tBash\tslow=30\twaiting=kubectl-guard\tanswered=\tat=%s\n' "$((NOW - 5 * 86400))"
+  row r2 $'slow=40\twaiting=env-guard' "$((NOW - 2 * 86400))" 0                 # a sleep at +20
+  row r3 $'slow=35\twaiting=rm-guard' "$((NOW - 86400))" 0                      # Wake Requests, DarkWake; a sleep at +100
+  row r3 $'stopped=TERM\tslow=120\twaiting=rm-guard' "$((NOW - 86400))" 0       # the same call stopped: counts once, at 120 s, which the +100 sleep falls in
+  row r4 $'stopped=TERM\tslow=50\twaiting=git-guard' "$((NOW - 86400 + 500))" 0
+  row r5 'startup=6' "$((NOW - 43200))" 0
+  row r6 $'slow=30\twaiting=kubectl-guard' "$((NOW - 4 * 86400))"               # no s0=: a sleep 20 s before at=
+  row r7 $'slow=30\twaiting=git-guard' "$((NOW - 40 * 86400))" 0                # outside the window
+  row r8 $'slow=30\twaiting=kubectl-guard' "$((NOW - 5 * 86400))" 0             # a sleep at its last second
+  row r9 $'slow=30\twaiting=git-guard' "$((NOW - 216000))" 5                    # began 5 s before at=; a sleep 3 s before at=
+  row r10 $'slow=30\twaiting=git-guard' "$((NOW - 7 * 86400))" 0               # older than pmset's oldest line
 } > "$SL"
 pm() { python3 -c 'import datetime as dt, sys; print(dt.datetime.fromtimestamp(int(sys.argv[1]), dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S +0000"), end="")' "$1"; }
-{ printf '%s Sleep               \tEntering Sleep state due to Idle Sleep\n' "$(pm $((NOW - 2 * 86400 + 20)))"
-  printf '%s Wake Requests       \t[*process=x request=Maintenance]\n' "$(pm $((NOW - 2 * 86400 + 21)))"
-  printf '%s Wake Requests       \t[*process=x request=Maintenance]\n' "$(pm $((NOW - 86400 + 10)))"
-  printf '%s DarkWake            \tDarkWake from Deep Idle\n' "$(pm $((NOW - 86400 + 20)))"
-  printf '%s Sleep               \tEntering Sleep state due to Idle Sleep\n' "$(pm $((NOW - 86400 + 100)))"
-  printf '%s Sleep               \tEntering Sleep state due to Idle Sleep\n' "$(pm $((NOW - 5 * 86400 + 30)))"
-  printf '%s Wake                \tDarkWake to FullWake\n' "$(pm $((NOW - 5 * 86400 + 900)))"
+ev() { printf '%s %-20s\t%s\n' "$(pm "$1")" "$2" "$3"; }
+{ ev "$((NOW - 6 * 86400))" Notification 'Display is turned on'
+  ev "$((NOW - 2 * 86400 + 20))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 2 * 86400 + 21))" 'Wake Requests' '[*process=x request=Maintenance]'
+  ev "$((NOW - 86400 + 10))" 'Wake Requests' '[*process=x request=Maintenance]'
+  ev "$((NOW - 86400 + 20))" DarkWake 'DarkWake from Deep Idle'
+  ev "$((NOW - 86400 + 100))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 86400 + 520))" 'Wake Requests' '[*process=x request=Maintenance]'   # inside r4: no sleep
+  ev "$((NOW - 86400 + 530))" DarkWake 'DarkWake from Deep Idle'
+  ev "$((NOW - 86400 + 540))" Wake 'DarkWake to FullWake'
+  ev "$((NOW - 4 * 86400 - 20))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 5 * 86400 + 30))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 216000 - 3))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 5 * 86400 + 900))" Wake 'DarkWake to FullWake'
 } > "$PM"
 S=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$SL" --json | jq -c '.slow')
-[ "$S" = '{"in_window":6,"spanning_sleep":2,"sleep_source":"'"$PM"'","waiting":{"git-guard":2,"rm-guard":1,"startup":1}}' ] \
-  && pass "6 slow calls in the window; 2 a sleep began during (one at its last second); Wake Requests and DarkWake start none" \
+[ "$S" = '{"in_window":9,"spanning_sleep":5,"not_checked":1,"sleep_source":"'"$PM"'","waiting":{"git-guard":3,"startup":1}}' ] \
+  && pass "9 calls, one per id at its longest row; 5 a sleep began during (from s0=, at the last second, a row before s0=, a stopped row); 1 older than pmset's log; Wake Requests and DarkWake start none" \
   || fail "slow rows" "$S"
 TXT6=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$SL" 2>&1)
-[[ "$TXT6" == *"Slow calls, from guard-slow.log: 6 in the window waited CLAUDE_GUARD_SLOW seconds or more; 2 spanned a sleep ($PM), so their seconds are the sleep, not a guard. The rest waited on: git-guard 2, rm-guard 1, startup 1."* ]] \
-  && pass "the text says how many slept and what the rest waited on" || fail "slow text" "$TXT6"
-S=$(lat --total --slow-log "$SL" --json | jq -c '.slow | [.in_window, .spanning_sleep, .waiting["git-guard"]]')
-[ "$S" = '[6,null,2]' ] && pass "no sleep log to read: not checked, said as such, nothing set apart" || fail "no pmset" "$S"
-[[ "$(lat --total --slow-log "$SL" 2>&1)" == *"a sleep was not checked for (pmset could not be read)"* ]] && pass "and the text says so" || fail "no pmset text" ""
+WANT6="Slow calls, from guard-slow.log: 9 in the window were logged slow (still waiting CLAUDE_GUARD_SLOW seconds in, or 5 s or more starting the guards); 5 spanned a sleep, so their seconds are the sleep, not a guard; 1 not checked for a sleep (older than $PM's oldest line). The rest waited on: git-guard 3, startup 1."
+[[ "$(grep '^Slow calls' <<< "$TXT6")" == "$WANT6" ]] && pass "the text says what the rows are, how many slept and what the rest waited on" || fail "slow text" "$TXT6"
+S=$(lat --total --slow-log "$SL" --json | jq -c '.slow | [.in_window, .spanning_sleep, .not_checked, .waiting["git-guard"]]')
+[ "$S" = '[9,0,9,4]' ] && pass "no sleep log to read: every call not checked, nothing set apart" || fail "no pmset" "$S"
+[[ "$(lat --total --slow-log "$SL" 2>&1)" == *"; 9 not checked for a sleep (pmset could not be read)."* ]] && pass "and the text says so" || fail "no pmset text" ""
+: > "$TMP/empty-pmset.log"
+S=$(CLAUDE_PMSET_LOG="$TMP/empty-pmset.log" lat --total --slow-log "$SL" --json | jq -c '.slow | [.spanning_sleep, .not_checked, .sleep_source]')
+[ "$S" = '[0,9,null]' ] && pass "a pmset log with no dated line: not checked" || fail "empty pmset" "$S"
+S=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$SL" --hook rm-guard --json | jq -c '.slow | [.in_window, .waiting]')
+[ "$S" = '[1,{}]' ] && pass "--hook keeps the calls waiting on its guard" || fail "--hook slow" "$S"
 S=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$TMP/none.log" --json | jq -c '.slow')
-[ "$S" = '{"in_window":0,"spanning_sleep":null,"sleep_source":null,"waiting":{}}' ] && [[ "$(lat --total --slow-log "$TMP/none.log" 2>&1)" != *"Slow calls"* ]] \
+[ "$S" = '{"in_window":0,"spanning_sleep":0,"not_checked":0,"sleep_source":null,"waiting":{}}' ] && [[ "$(lat --total --slow-log "$TMP/none.log" 2>&1)" != *"Slow calls"* ]] \
   && pass "no slow log: nothing said, pmset not read" || fail "no slow log" "$S"
 
 echo ""

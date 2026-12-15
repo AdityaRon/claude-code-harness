@@ -41,11 +41,14 @@ CLAUDE_GUARD_DEADLINE, 45 s) counts as that deadline. Each release gets n, p50, 
 calls over 1 s; a call with no seconds at all (every answer lost) is counted apart. Calls from before
 the first recorded install are one row. --hook keeps the guards whose name holds it.
 
-bash-guards writes a call still waiting CLAUDE_GUARD_SLOW seconds (30) in to guard-slow.log. Its
-seconds are wall time, so a call the Mac slept through reads slow: such a row, one with a sleep
-starting between its call and its logging, is counted apart, from `pmset -g log` (macOS; its
-"Wake Requests" lines, written a second after each sleep starts, are no wake). The command runs only
-when a slow row is in the window; elsewhere the sleep check says it did not run.
+bash-guards logs a call to guard-slow.log once it has waited CLAUDE_GUARD_SLOW seconds (30), when it
+is stopped past that, and when the guards took 5 s or more to start; a call with several rows counts
+once, at its longest. Its seconds are wall time from the hook's start, so a call the Mac slept through
+reads slow: a call a sleep began during is counted apart, from `pmset -g log` (macOS; only its Sleep
+lines start one, never the "Wake Requests" lines written seconds after each). The call began s0=
+seconds before at= (a row from before that column is checked from its seconds before at=, so a sleep
+just before its call can set it apart). A call older than pmset's oldest line, or with no pmset to
+read, is not checked. pmset runs only when a slow row is in the window.
 """
 import argparse
 import bisect
@@ -147,64 +150,82 @@ def installs(path):
 
 
 def read_slow(path, cut):
-    """guard-slow.log rows logged with at= in the window: (at epoch, seconds, what it waited on)."""
-    out = []
+    """guard-slow.log's calls dated by at= in the window, one per tool_use_id at its longest row:
+    (start epoch or None, at epoch, seconds, what it waited on)."""
+    calls = {}
     try:
         f = open(path, errors="replace")
     except OSError:
-        return out
+        return []
     with f:
         for ln in f:
-            kv = dict(c.split("=", 1) for c in ln.rstrip("\n").split("\t")[2:] if "=" in c)
+            cols = ln.rstrip("\n").split("\t")
+            kv = dict(c.split("=", 1) for c in cols[2:] if "=" in c)
             secs = kv.get("slow") or kv.get("startup")
             if not (kv.get("at", "").isdigit() and secs and secs.isdigit()) or int(kv["at"]) < cut.timestamp():
                 continue
-            out.append((int(kv["at"]), int(secs), kv.get("waiting") or ("startup" if "startup" in kv else "-")))
-    return out
+            at, secs = int(kv["at"]), int(secs)
+            s0 = int(kv["s0"]) if kv.get("s0", "").isdigit() else None
+            what = kv.get("waiting") or ("startup" if "startup" in kv else "-")
+            key = cols[0] if cols[0] not in ("", "-") else (at, len(calls))
+            if key not in calls or secs > calls[key][2]:
+                calls[key] = (at - s0 if s0 is not None else None, at, secs, what)
+    return list(calls.values())
 
 
 def sleep_starts():
-    """Epochs a sleep began, from `pmset -g log` (or the file CLAUDE_PMSET_LOG names), and where
-    they came from; None when neither can be read. Only a Sleep line counts: Wake, DarkWake and
-    the "Wake Requests" written a second after each sleep starts are not starts."""
+    """(epochs a sleep began, the oldest epoch the log covers, where it came from), from `pmset -g
+    log` or the file CLAUDE_PMSET_LOG names; None, None, None when it cannot be read or holds no
+    dated line. Only a Sleep line starts one: Wake, DarkWake and the "Wake Requests" written
+    seconds after each sleep starts do not."""
     path = os.environ.get("CLAUDE_PMSET_LOG")
     try:
         if path:
             text, src = open(path, errors="replace").read(), path
         else:
-            text = subprocess.run(["pmset", "-g", "log"], capture_output=True, text=True, timeout=30, errors="replace").stdout
-            src = "pmset -g log"
+            p = subprocess.run(["pmset", "-g", "log"], capture_output=True, text=True, timeout=30, errors="replace")
+            if p.returncode != 0:
+                return None, None, None
+            text, src = p.stdout, "pmset -g log"
     except (OSError, subprocess.SubprocessError):
-        return None, None
-    out = []
+        return None, None, None
+    starts, first = [], None
     for ln in text.splitlines():
         m = PMSET_LINE.match(ln)
-        if m and m[2] == "Sleep":
-            try:
-                out.append(dt.datetime.strptime(m[1], "%Y-%m-%d %H:%M:%S %z").timestamp())
-            except ValueError:
-                continue
-    return sorted(out), src
+        if not m:
+            continue
+        try:
+            t = dt.datetime.strptime(m[1], "%Y-%m-%d %H:%M:%S %z").timestamp()
+        except ValueError:
+            continue
+        first = t if first is None else min(first, t)
+        if m[2] == "Sleep":
+            starts.append(t)
+    if first is None:
+        return None, None, None
+    return sorted(starts), first, src
 
 
-def slow_calls(path, cut):
-    """The slow rows in the window, those a sleep began during, and what the rest waited on."""
-    rows = read_slow(path, cut)
-    r = dict(in_window=len(rows), spanning_sleep=None, sleep_source=None, waiting={})
+def slow_calls(path, cut, hook=""):
+    """The slow calls in the window: those a sleep began during, those not checked, and what the
+    rest waited on."""
+    rows = [r for r in read_slow(path, cut) if not hook or hook in r[3] or hook in "bash-guards"]
+    r = dict(in_window=len(rows), spanning_sleep=0, not_checked=0, sleep_source=None, waiting={})
     if not rows:
         return r
-    starts, src = sleep_starts()
+    starts, first, src = sleep_starts()
     r["sleep_source"] = src
-    slept = 0
     waiting = collections.Counter()
-    for at, secs, what in rows:
-        if starts is not None:
-            i = bisect.bisect_left(starts, at)
-            if i < len(starts) and starts[i] <= at + secs:
-                slept += 1
+    for began, at, secs, what in rows:
+        lo, hi = (began, began + secs) if began is not None else (at - secs, at + secs)
+        if starts is None or lo < first:
+            r["not_checked"] += 1
+        else:
+            i = bisect.bisect_left(starts, lo)
+            if i < len(starts) and starts[i] <= hi:
+                r["spanning_sleep"] += 1
                 continue
         waiting[what] += 1
-    r["spanning_sleep"] = slept if starts is not None else None
     r["waiting"] = dict(waiting.most_common())
     return r
 
@@ -365,7 +386,7 @@ def main():
     log = os.path.expanduser(a.timing_log or os.environ.get("CLAUDE_GUARD_TIMING_LOG") or "~/.claude/logs/guard-timing.log")
     short = bool(timing) and oldest is not None and oldest > cut
     releases = by_release(slowest, installs(a.installs))
-    slow = slow_calls(os.path.expanduser(a.slow_log or os.environ.get("CLAUDE_GUARD_SLOW_LOG") or "~/.claude/logs/guard-slow.log"), cut)
+    slow = slow_calls(os.path.expanduser(a.slow_log or os.environ.get("CLAUDE_GUARD_SLOW_LOG") or "~/.claude/logs/guard-slow.log"), cut, a.hook)
 
     if a.json:
         json.dump(dict(transcripts=len(files), counted=counted, not_counted=dict(skipped),
@@ -402,13 +423,14 @@ def main():
             print("none: no timing log, or no call in the window carries an at= column.")
         print()
     if slow["in_window"]:
-        if slow["spanning_sleep"] is None:
-            sl = "a sleep was not checked for (pmset could not be read), so a call the machine slept through reads slow too"
-        else:
-            sl = f"{slow['spanning_sleep']} spanned a sleep ({slow['sleep_source']}), so their seconds are the sleep, not a guard"
         rest = ", ".join(f"{g} {n}" for g, n in slow["waiting"].items()) or "none"
-        print(f"Slow calls, from guard-slow.log: {slow['in_window']} in the window waited CLAUDE_GUARD_SLOW seconds or more; "
-              f"{sl}. The rest waited on: {rest}.")
+        unchecked = ""
+        if slow["not_checked"]:
+            why = f"older than {slow['sleep_source']}'s oldest line" if slow["sleep_source"] else "pmset could not be read"
+            unchecked = f"; {slow['not_checked']} not checked for a sleep ({why})"
+        print(f"Slow calls, from guard-slow.log: {slow['in_window']} in the window were logged slow (still waiting "
+              f"CLAUDE_GUARD_SLOW seconds in, or 5 s or more starting the guards); {slow['spanning_sleep']} spanned a sleep, "
+              f"so their seconds are the sleep, not a guard{unchecked}. The rest waited on: {rest}.")
         print()
     print(TOGETHER)
     print()
