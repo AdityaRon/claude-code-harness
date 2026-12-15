@@ -295,6 +295,10 @@ HD="$TMP/histdir"; mkdir -p "$HD/.claude/state/install-history"
 OUT5=$(export HOME="$HD" XDG_CONFIG_HOME=""; cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); RC5=$?
 [[ $RC5 -eq 0 && "$OUT5" == *"! state/install-history not written"* && -f "$HD/.claude/harness.version" ]] \
   && pass "a history path that is a folder: named, and the install goes on to the end" || fail "history unwritable (rc=$RC5)" "$(tail -5 <<<"$OUT5")"
+# Written once the hooks are live: its line follows the last hook's, before any tool is placed.
+AFTER=$(grep -A1 '✓ hooks/' <<<"$OUT5" | tail -1)
+[[ "$AFTER" == "  ! state/install-history not written" ]] \
+  && pass "the history is written right after the hooks are installed" || fail "history placement" "$AFTER"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
