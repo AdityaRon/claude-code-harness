@@ -478,11 +478,25 @@ rm "$D/$OLDW.json"; echo '{"week": "kept"}' > "$D/$NEWW.json"; snap
 OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot "$TMP/weeks/out3" --turns nope 2>&1); RC2=$?
 [[ $RC2 -eq 0 && "$OUT2" == "spend-weeks: wrote $OLDW "*"spend-weeks: wrote $NEWW "* ]] && pass "--turns SESSION does not narrow a snapshot" \
   || fail "snapshot with --turns (rc=$RC2)" "$OUT2"
+# A folder it cannot write: exit 2, and load() is never called (it raises here if it is).
 RO="$TMP/weeks/readonly"; mkdir -p "$RO"; chmod 555 "$RO"
+OUT2=$(TZ=UTC python3 - "$SR" "$TMP/weeks/root" "$RO" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('sr', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+def no_read(*a):
+    raise RuntimeError('load was called')
+m.load = no_read
+sys.exit(m.main(['--root', sys.argv[2], '--snapshot', sys.argv[3]]))
+PY
+); RC2=$?
+chmod 755 "$RO"
+[[ $RC2 -eq 2 && "$OUT2" == *"$RO is not writable, so no week was read"* && "$OUT2" != *'load was called'* ]] \
+  && pass "a folder it cannot write: exit 2 before any transcript is read" || fail "read-only folder (rc=$RC2)" "$OUT2"
+# The same folder holding both weeks: nothing to write, so nothing said, exit 0.
+cp "$D/$OLDW.json" "$D/$NEWW.json" "$RO/"; chmod 555 "$RO"
 OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot "$RO" 2>&1); RC2=$?
 chmod 755 "$RO"
-[[ $RC2 -eq 2 && "$OUT2" == *"$RO is not writable, so no week was read"* ]] && pass "a folder it cannot write: exit 2 before any transcript is read" \
-  || fail "read-only folder (rc=$RC2)" "$OUT2"
+[[ $RC2 -eq 0 && -z "$OUT2" ]] && pass "a read-only folder that holds both weeks: exit 0, nothing said" || fail "read-only, both there (rc=$RC2)" "$OUT2"
 OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot /dev/null/x 2>&1); RC2=$?
 [[ $RC2 -eq 2 && "$OUT2" == 'spend-report: '* && "$OUT2" != *Traceback* ]] && pass "a folder it cannot make: exit 2, named, no traceback" \
   || fail "unwritable (rc=$RC2)" "$OUT2"
