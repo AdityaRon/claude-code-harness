@@ -406,12 +406,12 @@ if os.path.exists(h + "/sr.say"):
     print(open(h + "/sr.say").read().strip())
 PY
 srcalls() { wc -l < "$HOME/sr.calls" 2>/dev/null | tr -d ' '; }
-: > "$HOME/sr.calls"; echo 'spend-weeks: wrote 2026-W50 (stand-in)' > "$HOME/sr.say"
+: > "$HOME/sr.calls"; printf 'spend-weeks: wrote 2026-W49 (stand-in)\nspend-weeks: wrote 2026-W50 (stand-in)\n' > "$HOME/sr.say"
 printf 'version=v1.0.6\norigin=%s\n' "$TMP/no-origin.git" > "$HV"
 OUT=$(HARNESS_UPDATE_CLONE="$TMP/no-src" bash "$UPD" --no-cli 2>&1); RC=$?
 [ "$RC" = 1 ] && [ "$(cat "$HOME/sr.calls")" = "--snapshot $HOME/.claude/state/spend-weeks" ] \
-  && [[ "$OUT" =~ [0-9]Z\ spend-weeks:\ wrote\ 2026-W50 ]] \
-  && pass "a run that stops at a failed clone has written the weeks first, and says what it wrote" || fail "snapshot first" "rc=$RC $OUT"
+  && [[ "$OUT" =~ [0-9]Z\ spend-weeks:\ wrote\ 2026-W49 && "$OUT" =~ [0-9]Z\ spend-weeks:\ wrote\ 2026-W50 ]] \
+  && pass "a run that stops at a failed clone has written the weeks first, and says what it wrote, each line stamped" || fail "snapshot first" "rc=$RC $OUT"
 rm -f "$HOME/sr.say"; old_record; echo "origin=$TMP/origin.git" >> "$HV"
 OUT=$(bash "$UPD" --no-cli --check 2>&1); RC=$?
 [ "$RC" = 0 ] && [ "$(srcalls)" = 2 ] && [[ "$OUT" != *spend* && "$(grep -c 'Z $' <<< "$OUT")" = 0 ]] \

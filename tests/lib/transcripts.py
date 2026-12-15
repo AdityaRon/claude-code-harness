@@ -96,13 +96,10 @@ def hook(t, uid, command, ms, event='PreToolUse', tool='Bash', decision=None, re
     return {'type': 'attachment', 'timestamp': stamp(t), 'attachment': at}
 
 
-def boundary(t, trigger='auto', uuid=None, **meta):
-    """A compact_boundary; meta (preTokens, precomputed, durationMs) goes into its compactMetadata."""
-    d = {'type': 'system', 'subtype': 'compact_boundary', 'timestamp': stamp(t), 'level': 'info',
-         'content': 'Conversation compacted', 'compactMetadata': {'trigger': trigger, **meta}}
-    if uuid:
-        d['uuid'] = uuid
-    return d
+def boundary(t, trigger='auto', **meta):
+    """A compact_boundary; meta (preTokens, precomputed) goes into its compactMetadata."""
+    return {'type': 'system', 'subtype': 'compact_boundary', 'timestamp': stamp(t), 'level': 'info',
+            'content': 'Conversation compacted', 'compactMetadata': {'trigger': trigger, **meta}}
 
 
 def write(path, rows):
