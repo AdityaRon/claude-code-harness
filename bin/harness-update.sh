@@ -168,7 +168,9 @@ disk_stamp() {
 spend_weeks() {
   local tool="$HOME/.claude/spend-report.py" out
   [[ -f "$tool" ]] || return 0
-  if out=$(python3 "$tool" --snapshot "$HOME/.claude/state/spend-weeks" 2>&1); then [[ -z "$out" ]] || say "$out"
+  local l
+  if out=$(python3 "$tool" --snapshot "$HOME/.claude/state/spend-weeks" 2>&1); then
+    [[ -z "$out" ]] || while IFS= read -r l; do say "$l"; done <<< "$out"
   else say "spend-report: ${out:-no week written}"; fi
   return 0
 }

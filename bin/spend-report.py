@@ -50,8 +50,10 @@ each of the last two closed local weeks (Monday 00:00 to Monday 00:00) that DIR 
 DIR/<ISO year>-W<week>.json, and never rewrites one. A file holds the --json totals
 (total, advisor, away, subagent_total, unpriced, rewrite_causes, restarts, calls,
 priced), counts of sessions, subagents, turns and turns whose first call was a ttl-gap
-rewrite: no session id, project or prompt. harness-update.sh runs it on each scheduled
-run; with both weeks there it reads no transcript.
+rewrite: no session id, project or prompt. The weeks it writes are read from the
+transcripts once; a turn counts in the week it was typed in, even when its first call came
+after that week's end. harness-update.sh runs it on every run, --check included; with both
+weeks there it reads no transcript.
 
 --max-rewrites counts only the rewrites a compact window does not explain (ttl-gap
 and other: the cache went cold or broke); compactions still show in each row's split.
@@ -61,7 +63,7 @@ its split by cause.
 Exit status: 0; 1 when a --max-* limit is passed (each printed as ALERT); 2 on a
 bad argument.
 """
-import argparse, bisect, collections, datetime as dt, glob, json, os, re, sys
+import argparse, bisect, collections, copy, datetime as dt, glob, json, os, re, sys
 
 PRICED = '2026-11-03'
 # model: input, output, cache read, in USD per million tokens. A cache write costs
@@ -84,6 +86,9 @@ TTL_1H, TTL_5M = dt.timedelta(hours=1), dt.timedelta(minutes=5)
 # Idle-gap buckets of a ttl-gap rewrite: name, top (inclusive); the last has none.
 GAPS = (('to 1 h', TTL_1H), ('1-3 h', dt.timedelta(hours=3)), ('3-10 h', dt.timedelta(hours=10)), ('10 h+', None))
 BURST = dt.timedelta(minutes=20)
+# Raised when a snapshot count changes its definition: harness-checkup names a pair of weeks
+# written by different versions.
+SNAPSHOT_VERSION = 1
 
 
 def when(s, now):
@@ -358,10 +363,12 @@ def first_cause(turn):
     return turn['first'] and turn['first']['cause'] or 'none'
 
 
-def report(args, now, emit=True):
+def report(args, now, emit=True, data=None):
+    """data: load()'s result, when the caller read the transcripts once for several windows;
+    report() writes into its calls, so each window gets its own copy."""
     since, until = when(args.since, now), when(args.until, now) if args.until else now
     away = dt.timedelta(minutes=args.away)
-    calls, synth, prompts, agents, bounds, compacts = load(args.root, since - away)
+    calls, synth, prompts, agents, bounds, compacts = data if data is not None else load(args.root, since - away)
     prices = dict(PRICES)
     if args.prices:
         prices.update({k: tuple(v) for k, v in json.load(open(args.prices)).items()})
@@ -576,16 +583,24 @@ def snapshot(args, now):
     file each of totals only; never rewrite one. Prints a line per week written, nothing when
     both are there (then no transcript is read). Exit 0, whatever a --max-* limit says."""
     os.makedirs(args.snapshot, exist_ok=True)
-    for name, start, end in closed_weeks(now):
-        path = os.path.join(args.snapshot, name + '.json')
-        if os.path.exists(path):
-            continue
-        week = argparse.Namespace(**{**vars(args), 'since': start.isoformat(), 'until': end.isoformat(),
-                                     'tick_prompt': None})
-        _, d = report(week, now, emit=False)
-        # A turn counts in the week it started; one still running past Sunday is not counted twice.
-        turns = [t for t in d['turns'] if not t['failed'] and start <= dt.datetime.fromisoformat(t['start']) < end]
-        snap = {'week': name, 'written': now.isoformat(),
+    todo = [(name, start, end, os.path.join(args.snapshot, name + '.json')) for name, start, end in closed_weeks(now)]
+    todo = [w for w in todo if not os.path.exists(w[3])]
+    if not todo:
+        return 0
+    # One read of the transcripts for every week written, from the first one's start less --away.
+    data = load(args.root, todo[0][1] - dt.timedelta(minutes=args.away))
+
+    def run(since, until):
+        window = argparse.Namespace(**{**vars(args), 'since': since.isoformat(), 'until': until.isoformat(),
+                                       'tick_prompt': None})
+        return report(window, now, emit=False, data=copy.deepcopy(data))[1]
+    # Turns from one window reaching a day past the last week's end: a turn typed before a
+    # Monday 00:00 whose first call came after counts in the week it was typed in, once.
+    tail = run(todo[0][1], min(now, todo[-1][2] + dt.timedelta(days=1)))['turns']
+    for name, start, end, path in todo:
+        d = run(start, end)
+        turns = [t for t in tail if not t['failed'] and start <= dt.datetime.fromisoformat(t['start']) < end]
+        snap = {'week': name, 'version': SNAPSHOT_VERSION, 'written': now.isoformat(),
                 **{k: d[k] for k in ('since', 'until', 'priced', 'calls', 'total', 'advisor', 'away', 'subagent_total',
                                      'unpriced', 'rewrite_causes', 'restarts')},
                 'sessions': len(d['sessions']), 'subagents': len(d['subagents']), 'turns': len(turns),

@@ -304,19 +304,65 @@ snap() { OUT=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot "$D" "$@
 snap --max-away 0
 [[ $RC -eq 0 && "$OUT" == "spend-weeks: wrote $OLDW ("*"1 calls) in $D"$'\n'"spend-weeks: wrote $NEWW ("*"2 calls) in $D" ]] \
   && pass "both closed weeks written, older first, exit 0 whatever --max-away says" || fail "first snapshot (rc=$RC)" "$OUT"
-wk() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["week"], d["calls"], "%.2f" % sum(d["total"].values()), d["sessions"], d["turns"])' "$D/$1.json" 2>&1; }
-[[ "$(wk "$OLDW")" == "$OLDW 1 20.00 1 1" && "$(wk "$NEWW")" == "$NEWW 2 15.00 1 0" ]] \
-  && pass "a week holds Monday 00:00 and not the next Monday 00:00" || fail "week bounds" "$(wk "$OLDW") / $(wk "$NEWW")"
+wk() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["week"], d["calls"], "%.2f" % sum(d["total"].values()), d["sessions"], d["turns"], d["version"], "%.2f" % sum(d["subagent_total"].values()))' "$D/$1.json" 2>&1; }
+[[ "$(wk "$OLDW")" == "$OLDW 1 20.00 1 1 1 0.00" && "$(wk "$NEWW")" == "$NEWW 2 15.00 1 0 1 0.00" ]] \
+  && pass "a week holds Monday 00:00 and not the next Monday 00:00, and its snapshot version" || fail "week bounds" "$(wk "$OLDW") / $(wk "$NEWW")"
 ! grep -rqE 'secret|CANARY|fix the build' "$D" && pass "a snapshot names no session, project or prompt" || fail "names in a snapshot" "$(cat "$D"/*)"
 SUM=$(cat "$D"/* | cksum)
 snap
 [[ $RC -eq 0 && -z "$OUT" && "$(cat "$D"/* | cksum)" == "$SUM" ]] && pass "both there: nothing printed, nothing rewritten" || fail "second run (rc=$RC)" "$OUT"
+snap --prices "$TMP/weeks/no-such-prices.json"
+[[ $RC -eq 0 && -z "$OUT" ]] && pass "both there: no report runs (a --prices file that is not there goes unread)" || fail "no read (rc=$RC)" "$OUT"
+# A second writer that got there between the check and the write: its week is kept.
+OUT=$(TZ=UTC python3 - "$SR" "$TMP/weeks/root" "$D" <<'PY' 2>&1
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('sr', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+real = os.path.exists
+os.path.exists = lambda p: False if str(p).endswith('.json') else real(p)   # each week looks missing
+before = {n: open(os.path.join(sys.argv[3], n)).read() for n in os.listdir(sys.argv[3])}
+rc = m.main(['--root', sys.argv[2], '--snapshot', sys.argv[3]])
+after = {n: open(os.path.join(sys.argv[3], n)).read() for n in os.listdir(sys.argv[3])}
+print(rc, before == after, sorted(after) == sorted(before))
+PY
+)
+[[ "$OUT" == "0 True True" ]] && pass "a week another run wrote first is never replaced" || fail "link race" "$OUT"
 rm "$D/$OLDW.json"; echo '{"week": "kept"}' > "$D/$NEWW.json"; snap
 [[ "$OUT" == "spend-weeks: wrote $OLDW "* && "$OUT" != *"$NEWW"* && "$(cat "$D/$NEWW.json")" == '{"week": "kept"}' ]] \
   && pass "only the missing week is written; a written one is never replaced" || fail "backfill one" "$OUT"
 OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot /dev/null/x 2>&1); RC2=$?
 [[ $RC2 -eq 2 && "$OUT2" == 'spend-report: '* && "$OUT2" != *Traceback* ]] && pass "a folder it cannot make: exit 2, named, no traceback" \
   || fail "unwritable (rc=$RC2)" "$OUT2"
+# Turns around the Monday bounds, and which cause a turn's first call had (TZ=UTC).
+EXP=$(python3 - "$TMP/weeks/root2" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import datetime as dt, os, sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+utc = dt.timezone.utc
+today = dt.datetime.now(utc).date()
+mon = dt.datetime.combine(today - dt.timedelta(days=today.weekday()), dt.time(), utc)
+d, s, day = dt.timedelta(days=1), dt.timedelta(seconds=1), dt.timedelta(days=1)
+T.write(os.path.join(sys.argv[1], 'proj', 'sess-b.jsonl'), [
+    T.asst(mon - 13 * day, 'p0', w1=100_000),
+    T.user(mon - 12 * day, 'one', 'human'), T.asst(mon - 12 * day + s, 'p1', w1=100_000),          # 2 weeks back: ttl-gap first
+    T.user(mon - 7 * day - 10 * s, 'two', 'human'), T.asst(mon - 7 * day + 5 * s, 'p2', out=1000),  # typed in it, answered in the next
+    T.user(mon - 5 * day, 'three', 'human'), T.asst(mon - 5 * day + s, 'p3', w1=100_000),           # last week: ttl-gap first
+    T.asst(mon - 4 * day, 'p4', w1=100_000),
+    T.boundary(mon - 4 * day + 60 * s, preTokens=100_000),
+    T.user(mon - 4 * day + 120 * s, 'four', 'human'), T.asst(mon - 4 * day + 121 * s, 'p5', w1=100_000),  # compaction first
+    T.user(mon - 3 * day, 'five', 'human'), T.asst(mon - 3 * day + s, 'p6', w1=100_000),            # ttl-gap first
+    T.user(mon - 10 * s, 'six', 'human'), T.asst(mon + 5 * s, 'p7', out=1000)])                      # typed Sunday, answered Monday
+name = lambda m: '%d-W%02d' % m.isocalendar()[:2]
+print(name(mon - 14 * day), name(mon - 7 * day))
+PY
+)
+read -r OLDW NEWW <<< "$EXP"
+D2="$TMP/weeks/out2"
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root2" --snapshot "$D2" 2>&1)
+tw() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["turns"], d["turns_ttl_gap_first"])' "$D2/$1.json" 2>&1; }
+[[ "$(tw "$OLDW")" == "2 1" && "$(tw "$NEWW")" == "4 2" ]] \
+  && pass "a turn typed before Monday 00:00 and answered after counts in the week it was typed; ttl-gap first, not compaction" \
+  || fail "turn bounds" "$(tw "$OLDW") / $(tw "$NEWW") $OUT"
+
 # The week bounds themselves: a DST change inside a week, and an ISO year with 53 weeks.
 OUT=$(TZ=America/Los_Angeles python3 - "$SR" <<'PY' 2>&1
 import datetime as dt, importlib.util, sys

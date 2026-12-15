@@ -174,27 +174,52 @@ def pct(part, whole):
     return 100.0 * part / whole if whole else None
 
 
-def week_lines(d):
-    """(key, label, value, unit) for one snapshot: shares of its spend and counts, never dollars."""
-    spend = sum(d['total'].values())
-    rc = d['rewrite_causes']
-    written = sum(g['written'] for g in rc.values())
-    return [
-        ('write', 'cache writes', pct(d['total']['write'], spend), '% of spend'),
-        ('ttl-gap', 'ttl-gap rewrites', pct(sum(g['ttl-gap']['tokens'] for g in rc.values()), written), '% of cache-write tokens'),
-        ('away', 'spent away', pct(sum(d['away'].values()), spend), '% of spend'),
-        ('advisor', 'advisor', pct(sum(d['advisor'].values()), spend), '% of spend'),
-        ('subagents', 'subagents', pct(sum(d['subagent_total'].values()), spend), '% of spend'),
-        ('cold-turns', 'turns whose first call was a ttl-gap rewrite', d['turns_ttl_gap_first'], ''),
-        ('bursts', 'restart bursts', d['restarts']['bursts']['count'], ''),
-    ]
+MISSING = object()   # a line whose fields a snapshot does not hold, as one written by an older version
+WEEK_LINES = (   # key, label, unit, value from a snapshot and its spend
+    ('write', 'cache writes', '% of spend', lambda d, spend: pct(d['total']['write'], spend)),
+    ('ttl-gap', 'ttl-gap rewrites', '% of cache-write tokens',
+     lambda d, spend: pct(sum(g['ttl-gap']['tokens'] for g in d['rewrite_causes'].values()),
+                          sum(g['written'] for g in d['rewrite_causes'].values()))),
+    ('away', 'spent away', '% of spend', lambda d, spend: pct(sum(d['away'].values()), spend)),
+    ('advisor', 'advisor', '% of spend', lambda d, spend: pct(sum(d['advisor'].values()), spend)),
+    ('subagents', 'subagents', '% of spend', lambda d, spend: pct(sum(d['subagent_total'].values()), spend)),
+    ('cold-turns', 'turns whose first call was a ttl-gap rewrite', '', lambda d, spend: int(d['turns_ttl_gap_first'])),
+    ('bursts', 'restart bursts', '', lambda d, spend: int(d['restarts']['bursts']['count'])),
+)
+
+
+def week_value(f, d, spend):
+    try:
+        return f(d, spend)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return MISSING
+
+
+def iso_week(name):
+    """Whether NAME ('2026-W50') is a real ISO week: 2026-W54 matches the pattern and is not."""
+    try:
+        y, w = map(int, name.split('-W'))
+        dt.date.fromisocalendar(y, w, 1)
+        return True
+    except ValueError:
+        return False
+
+
+def weeks_or_note(folder, sched):
+    """weeks(), or, for a snapshot of a shape no line foresaw, a note: the checkup goes on."""
+    try:
+        return weeks(folder, sched)
+    except Exception as e:
+        return {'latest': None, 'earlier': None, 'lines': [],
+                'notes': [f'the weekly snapshots could not be read ({type(e).__name__})']}
 
 
 def weeks(folder, sched):
     """The newest weekly snapshot against the one whose Monday is seven days before its own:
     never the two newest files, which skip a missing week."""
     try:
-        names = sorted(n[:-len('.json')] for n in os.listdir(folder) if re.fullmatch(r'\d{4}-W\d{2}\.json', n))
+        names = sorted(n[:-len('.json')] for n in os.listdir(folder)
+                       if re.fullmatch(r'\d{4}-W\d{2}\.json', n) and iso_week(n[:-len('.json')]))
     except OSError:
         names = []
     r = {'latest': names[-1] if names else None, 'earlier': None, 'lines': [], 'notes': []}
@@ -217,21 +242,32 @@ def weeks(folder, sched):
         return r
     try:
         spend_new, spend_old = sum(new['total'].values()), sum(old['total'].values())
-        lines = [{'key': 'spend', 'label': 'spend', 'value': None, 'unit': '',
-                  'change': pct(spend_new - spend_old, spend_old), 'change_unit': '%'}]
-        for (k, label, v, unit), (_, _, v0, _) in zip(week_lines(new), week_lines(old)):
-            lines.append({'key': k, 'label': label, 'value': v, 'unit': unit,
-                          'change': None if v is None or v0 is None else v - v0,
-                          'change_unit': ' points' if unit.startswith('%') else ''})
     except (AttributeError, KeyError, TypeError, ValueError) as e:
         r['notes'].append(f"{r['latest']} or {r['earlier']} is not the shape this reads ({type(e).__name__})")
         return r
-    r['lines'] = lines
+    r['lines'].append({'key': 'spend', 'label': 'spend', 'value': None, 'unit': '',
+                       'change': pct(spend_new - spend_old, spend_old), 'change_unit': '%'})
+    for k, label, unit, f in WEEK_LINES:
+        v, v0 = week_value(f, new, spend_new), week_value(f, old, spend_old)
+        line = {'key': k, 'label': label, 'value': None if v is MISSING else v, 'unit': unit,
+                'change': None if MISSING in (v, v0) or v is None or v0 is None else v - v0,
+                'change_unit': ' points' if unit.startswith('%') else ''}
+        if MISSING in (v, v0):   # a field an older snapshot does not hold: this line alone is n/a
+            line['missing'] = ' and '.join(n for n, x in ((r['earlier'], v0), (r['latest'], v)) if x is MISSING)
+        r['lines'].append(line)
+    if new.get('version', 1) != old.get('version', 1):
+        r['notes'].append(f"the two weeks were written by different spend-report versions ({old.get('version', 1)} and "
+                          f"{new.get('version', 1)}), so a count whose definition changed between them compares two definitions")
     if new.get('priced') != old.get('priced'):
         r['notes'].append(f"the two weeks were priced at different tables ({old.get('priced')} and {new.get('priced')}), "
                           'so the spend change mixes them')
     for name, d in ((r['earlier'], old), (r['latest'], new)):
-        n = sum((d.get('unpriced') or {}).values())
+        try:
+            n = sum((d.get('unpriced') or {}).values())
+            f'{n:,}'
+        except (AttributeError, TypeError, ValueError):
+            r['notes'].append(f'{name} has an unpriced field this cannot read')
+            continue
         if n:
             r['notes'].append(f'{name} has {n:,} unpriced calls, left out of its totals')
     return r
@@ -312,7 +348,7 @@ def gather(days):
     costs.sort(key=lambda c: -c['x'])
     sched = scheduled()
     return {'generated': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'days': days, 'costs': costs,
-            'weeks': weeks(WEEKS, sched), 'findings': findings(now, errors, sched), 'errors': errors, 'steps': timings}
+            'weeks': weeks_or_note(WEEKS, sched), 'findings': findings(now, errors, sched), 'errors': errors, 'steps': timings}
 
 
 def number(v, unit):
@@ -325,11 +361,14 @@ def week_line(x):
     """'24% of spend (+3.1 points)', '8 (+2)', '+12.0% on the week before', or n/a where a week had none."""
     if x['key'] == 'spend':
         return 'n/a: no spend the week before' if x['change'] is None else f"{x['change']:+.1f}% on the week before"
+    if x.get('missing'):
+        return f"n/a: the {x['missing']} snapshot holds no value for it"
+    base = x['unit'][len('% of '):] if x['unit'].startswith('% of ') else 'value'   # what a share is of
     if x['value'] is None:
-        return 'n/a: no spend this week'
+        return f'n/a: no {base} this week'
     now = f"{x['value']:.0f}{x['unit']}" if x['unit'] else f"{x['value']:,}"
     if x['change'] is None:
-        return f'{now} (n/a: no spend the week before)'
+        return f'{now} (n/a: no {base} the week before)'
     return f"{now} ({x['change']:+.1f}{x['change_unit']})" if x['change_unit'] else f"{now} ({x['change']:+,})"
 
 

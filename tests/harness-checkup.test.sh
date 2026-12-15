@@ -187,6 +187,12 @@ F = {
     'oldprices': snap((10.0, 20.0, 30.0, 40.0), 10.0, 20.0, 30.0, (200, 300), 5, 2, priced='2026-10-01', unpriced={'claude-x': 3}),
 }
 F['old-shape'] = {k: v for k, v in F['w49'].items() if k != 'subagent_total'}
+F['no-total'] = {k: v for k, v in F['w49'].items() if k != 'total'}
+F['v2'] = {**F['w49'], 'version': 2}
+F['nowrites'] = snap((10.0, 20.0, 30.0, 50.0), 22.0, 33.0, 44.0, (0, 0), 8, 1, written=0)
+F['nullcount'] = {**F['w50'], 'turns_ttl_gap_first': None}
+F['badunpriced'] = {**F['w49'], 'unpriced': ['claude-x']}
+F['strunpriced'] = {**F['w49'], 'unpriced': {'claude-x': 'three'}}
 for arg in sys.argv[2:]:
     name, fx = arg.split('=')
     json.dump({'week': name, **F[fx]}, open(os.path.join(d, name + '.json'), 'w'))
@@ -235,8 +241,41 @@ put_weeks 2026-W49=oldprices 2026-W50=w50; wow
    && "$OUT" == *'Week over week: 2026-W49 has 3 unpriced calls, left out of its totals.'* ]] \
   && pass "a price-table change and unpriced calls are named" || fail "priced notes" "$OUT"
 put_weeks 2026-W49=old-shape 2026-W50=w50; wow
+[[ "$OUT" == *'   subagents: n/a: the 2026-W49 snapshot holds no value for it'* && "$OUT" == *'   advisor: 20% of spend (+10.0 points)'* ]] \
+  && pass "a field an older snapshot lacks: that line alone is n/a, the rest compare" || fail "old shape" "$OUT"
+put_weeks 2026-W49=no-total 2026-W50=w50; wow
 [[ "$OUT" == 'Week over week: 2026-W50 or 2026-W49 is not the shape this reads (KeyError).' ]] \
-  && pass "a snapshot of another shape is named, and the checkup goes on" || fail "old shape" "$OUT"
+  && pass "a snapshot with no totals is named, and the checkup goes on" || fail "no totals" "$OUT"
+put_weeks 2026-W49=w49 2026-W50=nowrites; wow
+[[ "$OUT" == *'   ttl-gap rewrites: n/a: no cache-write tokens this week'* && "$OUT" == *'   spend: +10.0% on the week before'* ]] \
+  && pass "a week with spend and no cache writes: its reason is the cache writes" || fail "no writes" "$OUT"
+put_weeks 2026-W49=w49 2026-W50=nullcount; wow
+[[ "$OUT" == *'   turns whose first call was a ttl-gap rewrite: n/a: the 2026-W50 snapshot holds no value for it'* ]] \
+  && pass "a null count: the snapshot holds no value, not no spend" || fail "null count" "$OUT"
+put_weeks 2026-W49=w49 2026-W50=w50; echo '{}' > "$W/2026-W54.json"; wow
+[[ "$OUT" == "$WANT" ]] && pass "a file named for no real ISO week (2026-W54) is left out" || fail "W54" "$(diff <(echo "$WANT") <(echo "$OUT"))"
+check "$H/.claude/harness-checkup.py"
+[[ $RC -eq 0 && "$OUT" == *'   subagents: 40% of spend (+10.0 points)'* ]] && pass "and the checkup runs to its end" || fail "W54 entry (rc=$RC)" "$OUT"
+for fx in badunpriced strunpriced; do
+  put_weeks 2026-W49=$fx 2026-W50=w50; check "$H/.claude/harness-checkup.py"
+  [[ $RC -eq 0 && "$OUT" == *'Week over week: 2026-W49 has an unpriced field this cannot read.'* && "$OUT" == *'   subagents: 40% of spend (+10.0 points)'* ]] \
+    && pass "an unpriced field of another shape ($fx) is named, and the lines still print" || fail "unpriced $fx (rc=$RC)" "$OUT"
+done
+OUT=$(HOME="$H" python3 - "$REPO/bin/harness-checkup.py" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('hc', sys.argv[1]); m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+def boom(folder, sched): return 1 / 0
+m.weeks = boom
+r = {'generated': 'x', 'costs': [], 'findings': [], 'errors': [], 'weeks': m.weeks_or_note(m.WEEKS, 0)}
+print('\n'.join(l for l in m.text(r).splitlines() if l.startswith('Week')))
+PY
+)
+[[ "$OUT" == 'Week over week: the weekly snapshots could not be read (ZeroDivisionError).' ]] \
+  && pass "any other failure reading the weeks is a note, and the checkup goes on" || fail "weeks catch-all" "$OUT"
+put_weeks 2026-W49=v2 2026-W50=w50; wow
+[[ "$OUT" == *'Week over week: the two weeks were written by different spend-report versions (2 and 1), so a count whose definition changed between them compares two definitions.'* ]] \
+  && pass "two versions are named" || fail "versions" "$OUT"
 echo 'not json' > "$W/2026-W49.json"; check "$H/.claude/harness-checkup.py"
 [[ $RC -eq 0 && "$OUT" == *'Week over week: no earlier week (2 snapshots in ~/.claude/state/spend-weeks, 2026-W50 or 2026-W49 could not be read (JSONDecodeError);'* && "$OUT" != *Traceback* ]] \
   && pass "an unreadable snapshot is named, as no earlier week; exit 0" || fail "unreadable snapshot (rc=$RC)" "$OUT"
@@ -244,6 +283,14 @@ echo 'not json' > "$W/2026-W49.json"; check "$H/.claude/harness-checkup.py"
 put_weeks 2026-W49=w49 2026-W50=w50; check "$H/.claude/harness-checkup.py"
 has '   subagents: 40% of spend (+10.0 points)' "the checkup prints them"
 [[ "$OUT$JSON" != *'$'* && "$OUT$JSON" != *USD* ]] && pass "and no dollar amount, text or --json" || fail "a dollar amount" "$OUT"
+python3 -c 'import json,sys
+def nums(x):
+    if isinstance(x, dict): return [n for v in x.values() for n in nums(v)]
+    if isinstance(x, list): return [n for v in x for n in nums(v)]
+    return [x] if isinstance(x, (int, float)) and not isinstance(x, bool) else []
+spends = {100.0, 110.0, 10.0 + 20.0 + 30.0 + 40.0}
+assert not spends & {round(float(n), 6) for n in nums(json.loads(sys.argv[1])["weeks"])}, nums(json.loads(sys.argv[1])["weeks"])' "$JSON" 2>&1 \
+  && pass "--json weeks hold no spend figure as a bare number" || fail "a spend number in --json" "$JSON"
 python3 -c 'import json,sys; w=json.loads(sys.argv[1])["weeks"]
 assert (w["latest"], w["earlier"]) == ("2026-W50", "2026-W49") and [round(x["change"], 1) for x in w["lines"]][:2] == [10.0, 5.5], w' "$JSON" 2>&1 \
   && pass "--json carries the weeks and each change" || fail "--json weeks" "$JSON"
