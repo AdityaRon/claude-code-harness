@@ -11,6 +11,8 @@ command -v python3 >/dev/null || { echo "  SKIP: no python3"; echo "--- Results:
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 REPO=$PWD
 P="$TMP/projects"
+# Never this machine's own slow-call log, nor its pmset log.
+export CLAUDE_GUARD_SLOW_LOG="$TMP/no-slow.log" CLAUDE_PMSET_LOG="$TMP/no-pmset.log"
 # doctor.sh run from a copy whose tests/ is empty: if a flag were not handled it
 # would run every suite, this one included, and never return.
 DOC="$TMP/doc"; mkdir -p "$DOC/tests"; cp doctor.sh "$DOC/"; ln -s "$REPO/tools" "$DOC/tools"; ln -s "$REPO/bin" "$DOC/bin"; ln -s "$REPO/hooks" "$DOC/hooks"
@@ -256,6 +258,41 @@ TXT5=$(lat --total --days 30 --timing-log "$TL4" 2>&1)
 [[ "$TXT5" == *"session-start moved the log to .1 past 10 MB, replacing the one before, which held the older calls."* ]] \
   && pass "with a rotated .1 there, it says the rotation dropped the older calls" || fail "cut, .1" "$TXT5"
 rm -f "$TL4.1"
+
+echo ""
+echo "=== guard-slow.log: a call the Mac slept through is counted apart ==="
+SL="$TMP/slow.log" PM="$TMP/pmset.log"; NOW=$(date +%s)
+{ printf 'r1\tBash\tslow=30\twaiting=git-guard\tanswered=env-guard\tat=%s\n' "$((NOW - 3 * 86400))"
+  printf 'r1\tload=1.20 1.10 1.00\n'
+  printf 'r2\tBash\tslow=40\twaiting=env-guard\tanswered=\tat=%s\n' "$((NOW - 2 * 86400))"
+  printf 'r3\tBash\tslow=35\twaiting=rm-guard\tanswered=\tat=%s\n' "$((NOW - 86400))"
+  printf 'r4\tBash\tstopped=TERM\tslow=50\twaiting=git-guard\tanswered=\tat=%s\n' "$((NOW - 86400 + 500))"
+  printf 'r5\tBash\tstartup=6\tanswered=\tat=%s\n' "$((NOW - 43200))"
+  printf 'r7\tBash\tslow=30\twaiting=git-guard\tanswered=\tat=%s\n' "$((NOW - 40 * 86400))"
+  printf 'r8\tBash\tslow=30\twaiting=kubectl-guard\tanswered=\tat=%s\n' "$((NOW - 5 * 86400))"
+} > "$SL"
+pm() { python3 -c 'import datetime as dt, sys; print(dt.datetime.fromtimestamp(int(sys.argv[1]), dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S +0000"), end="")' "$1"; }
+{ printf '%s Sleep               \tEntering Sleep state due to Idle Sleep\n' "$(pm $((NOW - 2 * 86400 + 20)))"
+  printf '%s Wake Requests       \t[*process=x request=Maintenance]\n' "$(pm $((NOW - 2 * 86400 + 21)))"
+  printf '%s Wake Requests       \t[*process=x request=Maintenance]\n' "$(pm $((NOW - 86400 + 10)))"
+  printf '%s DarkWake            \tDarkWake from Deep Idle\n' "$(pm $((NOW - 86400 + 20)))"
+  printf '%s Sleep               \tEntering Sleep state due to Idle Sleep\n' "$(pm $((NOW - 86400 + 100)))"
+  printf '%s Sleep               \tEntering Sleep state due to Idle Sleep\n' "$(pm $((NOW - 5 * 86400 + 30)))"
+  printf '%s Wake                \tDarkWake to FullWake\n' "$(pm $((NOW - 5 * 86400 + 900)))"
+} > "$PM"
+S=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$SL" --json | jq -c '.slow')
+[ "$S" = '{"in_window":6,"spanning_sleep":2,"sleep_source":"'"$PM"'","waiting":{"git-guard":2,"rm-guard":1,"startup":1}}' ] \
+  && pass "6 slow calls in the window; 2 a sleep began during (one at its last second); Wake Requests and DarkWake start none" \
+  || fail "slow rows" "$S"
+TXT6=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$SL" 2>&1)
+[[ "$TXT6" == *"Slow calls, from guard-slow.log: 6 in the window waited CLAUDE_GUARD_SLOW seconds or more; 2 spanned a sleep ($PM), so their seconds are the sleep, not a guard. The rest waited on: git-guard 2, rm-guard 1, startup 1."* ]] \
+  && pass "the text says how many slept and what the rest waited on" || fail "slow text" "$TXT6"
+S=$(lat --total --slow-log "$SL" --json | jq -c '.slow | [.in_window, .spanning_sleep, .waiting["git-guard"]]')
+[ "$S" = '[6,null,2]' ] && pass "no sleep log to read: not checked, said as such, nothing set apart" || fail "no pmset" "$S"
+[[ "$(lat --total --slow-log "$SL" 2>&1)" == *"a sleep was not checked for (pmset could not be read)"* ]] && pass "and the text says so" || fail "no pmset text" ""
+S=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$TMP/none.log" --json | jq -c '.slow')
+[ "$S" = '{"in_window":0,"spanning_sleep":null,"sleep_source":null,"waiting":{}}' ] && [[ "$(lat --total --slow-log "$TMP/none.log" 2>&1)" != *"Slow calls"* ]] \
+  && pass "no slow log: nothing said, pmset not read" || fail "no slow log" "$S"
 
 echo ""
 echo "=== a week whose hook records fall under a tenth of the weeks before is flagged ==="
