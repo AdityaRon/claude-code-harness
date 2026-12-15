@@ -255,19 +255,23 @@ R=$(lat --total --timing-log "$TL5" --installs "$HIST2" --json | jq -c '.by_rele
   && pass "a repeated install is one release; a late guard counts as the deadline; a call with no time is counted apart" || fail "late, repeat" "$R"
 R=$(lat --total --timing-log "$TL4" --installs "$HIST" --hook rm-guard --json | jq -c '.by_release | map([.release, .n, (.p50|round?)])')
 [ "$R" = '[["v1.0.1",2,50]]' ] && pass "--hook keeps only its guards' times" || fail "--hook by release" "$R"
-[[ "$(lat --total --by-release 2>&1)" == *"By release"*"none: no timing log."* ]] \
-  && pass "--by-release with no timing log says so" || fail "by release, no log" "$(lat --total --by-release 2>&1)"
-TXT7=$(lat --total --timing-log "$TL4" --installs "$HIST" --hook Bash --by-release 2>&1)
-[[ "$TXT7" == *"none: no guard in the timing log matches --hook Bash."* ]] \
-  && pass "a --hook that keeps no guard is named, not the log" || fail "--hook none" "$TXT7"
-# A guard in the log with no dated call in the window: named as such, not as no match.
+# No row: one sentence that claims no cause, whatever the reason (no log, an empty log, a --hook
+# matching nothing, a guard with no dated call in the window, lines with no guard column).
+NONE='none: no call dated by at= in the window has a guard.'
 TL8="$TMP/timing8.log"; printf 'o1\tBash\tzz-guard=0.100:0:allow\tat=%s\n' "$((NOW - 10 * 86400))" > "$TL8"
-TXT8=$(lat --total --days 1 --timing-log "$TL8" --installs "$HIST" --hook zz-guard --by-release 2>&1)
-[[ "$TXT8" == *"none: no call in the window dated by at= has a guard matching --hook zz-guard."* ]] \
-  && pass "--hook matching a guard with no dated call in the window says that" || fail "--hook out of window" "$TXT8"
 : > "$TMP/empty-timing.log"
-[[ "$(lat --total --timing-log "$TMP/empty-timing.log" --by-release 2>&1)" == *"none: the timing log holds no call."* ]] \
-  && pass "an empty timing log is named apart from a missing one" || fail "empty log" "$(lat --total --timing-log "$TMP/empty-timing.log" --by-release 2>&1)"
+TL9="$TMP/timing9.log"; printf 's1\tBash\tat=%s\n' "$((NOW - 3600))" > "$TL9"   # bash-guards.skip listing every guard
+NL=""
+for c in "no log:$TMP/no-timing.log:" "empty log:$TMP/empty-timing.log:" "no guard column:$TL9:"; do
+  IFS=: read -r label tl hk <<< "$c"
+  got=$(lat --total --days 1 --timing-log "$tl" --installs "$HIST" --by-release 2>&1 | grep '^none:')
+  [[ "$got" == "$NONE" ]] || NL="$NL [$label: $got]"
+done
+for hk in Bash zz-guard; do
+  got=$(lat --total --days 1 --timing-log "$TL8" --installs "$HIST" --hook "$hk" --by-release 2>&1 | grep '^none:')
+  [[ "$got" == "none: no call dated by at= in the window has a guard matching --hook $hk." ]] || NL="$NL [--hook $hk: $got]"
+done
+[[ -z "$NL" ]] && pass "no row: one sentence, no cause claimed, the --hook named when given" || fail "none line" "$NL"
 # Deadlines as bash-guards reads them: 30 is 30 s; 0, -5, nan, 2.5 and inf are its 45 s default.
 DLS=""
 for v in 30 0 -5 nan 2.5 inf; do
@@ -280,13 +284,13 @@ BGL=$(sed -n '/^BG_DEADLINE=\${CLAUDE_GUARD_DEADLINE/,/^BG_DEADLINE=\$((10#/p' "
 LONG=$(printf '7%.0s' $(seq 1 5000))
 DLX=""
 for b in $(which -a bash | sort -u); do
-  for v in 08 007 9223372036854775807 9223372036854775808 18446744073709551616 99999999999999999999 "$LONG"; do
+  for v in 08 007 ² ٣ 9223372036854775807 9223372036854775808 18446744073709551616 99999999999999999999 "$LONG"; do
     want=$(CLAUDE_GUARD_DEADLINE=$v "$b" -c "$BGL"$'\n''echo $BG_DEADLINE')
     got=$(CLAUDE_GUARD_DEADLINE=$v lat --total --timing-log "$TL5" --installs "$HIST2" --json | jq -r '.timing.deadline_s')
     [[ "$want" == "$got" ]] || DLX="$DLX [$b ${v:0:24}: bash $want, report $got]"
   done
 done
-[[ -n "$BGL" && -z "$DLX" ]] && pass "past 64 bits and at 5,000 digits, the deadline is the one bash-guards' lines give" || fail "deadline wrap" "${BGL:-no lines} $DLX"
+[[ -n "$BGL" && -n "$(which -a bash)" && -z "$DLX" ]] && pass "non-ASCII digits, past 64 bits and at 5,000 digits, the deadline is the one bash-guards' lines give" || fail "deadline wrap" "${BGL:-no lines} $DLX"
 DL=$(sed -n 's/^BG_DEADLINE=\${CLAUDE_GUARD_DEADLINE:-\([0-9][0-9]*\)}$/\1/p' "$REPO/hooks/bash-guards.sh")
 [[ -n "$DL" && "$(grep -c "^DEADLINE_S = $DL " "$REPO/bin/hook-latency.py")" == 1 \
    && "$(grep -o 'BG_DEADLINE=[0-9][0-9]*' "$REPO/hooks/bash-guards.sh" | sort -u)" == "BG_DEADLINE=$DL" ]] \

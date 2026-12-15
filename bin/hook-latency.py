@@ -274,8 +274,6 @@ def main():
     slowest = []       # (at= epoch, the call's slowest guard in ms or None), for --by-release
     deadline = bash_deadline(os.environ.get("CLAUDE_GUARD_DEADLINE") or "")
     keeps = lambda g: not a.hook or a.hook in g or a.hook in "bash-guards"
-    # Whether --hook keeps a guard anywhere in the log, dated or not, for --by-release's "none" line.
-    hook_matched = any(keeps(g) for guards in timing.values() for g, *_ in guards)
     for uid, guards in timing.items():
         t = dt.datetime.fromtimestamp(stamps[uid], dt.timezone.utc) if uid in stamps else called.get(uid)
         if t is not None:
@@ -344,10 +342,9 @@ def main():
                 print(f"{r['release'] or 'before the first':<18}  {r['installed'] or 'recorded install':<16}  {r['n']:>6}  "
                       f"{fmt(r['p50']):>7}  {fmt(r['p95']):>7}  {'-' if r['over_1s'] is None else format(r['over_1s'], '.1%'):>8}  {r['untimed']:>7}")
         else:
-            print(("none: no timing log." if not os.path.exists(log) else "none: the timing log holds no call.") if not timing else
-                  f"none: no guard in the timing log matches --hook {a.hook}." if not hook_matched else
-                  f"none: no call in the window dated by at= has a guard matching --hook {a.hook}." if a.hook else
-                  "none: no call in the window carries an at= column.")
+            # Says what the table lacks and claims no cause: a missing, empty or unreadable log, a
+            # --hook that matches nothing, and calls with no at= or no guard all read the same.
+            print("none: no call dated by at= in the window has a guard" + (f" matching --hook {a.hook}" if a.hook else "") + ".")
         print()
     print(TOGETHER)
     print()
