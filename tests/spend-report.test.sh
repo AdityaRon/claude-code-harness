@@ -277,6 +277,64 @@ OUT=$(sr_root edge --max-rewrites 0); RC=$?
 OUT=$(python3 "$SR" --help 2>&1)
 has 'or other), not compactions' "--help says --max-rewrites leaves compactions out"
 
+echo "=== restarts: idle gaps, bursts, compactions after the TTL ==="
+# Main sessions write 1 h (100k each, Opus 5.5: a rewrite's write $0.80, warm read $0.02,
+# so $0.78 over warm), except E, which writes 5 min ($0.50 - $0.02 = $0.48).
+python3 - "$TMP/restarts/proj" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import os, sys, datetime as dt
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+d = sys.argv[1]
+base = dt.datetime(2026, 10, 20, 0, 0, tzinfo=dt.timezone.utc)
+at = lambda h, m=0, s=0: base + dt.timedelta(hours=h, minutes=m, seconds=s)
+n = iter(range(1000))
+call = lambda t, **kw: T.asst(t, f'm{next(n)}', **({'w1': 100_000} if not kw else kw))
+put = lambda name, rows: T.write(os.path.join(d, name + '.jsonl'), rows)
+put('A', [call(at(0)), call(at(10))])                  # exactly 10 h: 3-10 h
+put('B', [call(at(0, 30)), call(at(10, 15))])          # 9 h 45: 3-10 h, 15 min after A
+put('C', [call(at(7, 30)), call(at(10, 30))])          # exactly 3 h: 1-3 h, 30 min after A, 15 after B
+put('D', [call(at(8)), call(at(11, 0, 1))])            # 3 h and 1 s: 3-10 h, 30 min after C: alone
+put('E', [call(at(12), w5=100_000), call(at(12, 10), w5=100_000), call(at(12, 20), w5=100_000)])  # one session twice
+put('F', [call(at(1)), call(at(14))])                  # 13 h: 10 h+
+# A subagent (5 min writes) of session G: 6 min idle, then 64 min; then a compaction after its TTL.
+T.write(os.path.join(d, 'G', 'subagents', 'agent-x.jsonl'), [
+    call(at(9, 55), w5=100_000), call(at(10, 1), w5=100_000), call(at(11, 5), w5=100_000),
+    T.boundary(at(11, 20), preTokens=900_000)])
+# H: compactions. 2 h idle (counted; the call before is Opus 5.5, the one after Sonnet 5.5),
+# 29 min (inside the TTL), 3 h precomputed, exactly 60 min (not past the TTL).
+put('H', [call(at(0)), T.boundary(at(2), 'manual', preTokens=400_000), call(at(2, 1), model='claude-sonnet-5-5', w1=30_000),
+          T.boundary(at(2, 30), preTokens=500_000), call(at(2, 31), w1=30_000),
+          T.boundary(at(5, 31), 'manual', preTokens=300_000, precomputed=True), call(at(5, 32), w1=30_000),
+          T.boundary(at(6, 32), preTokens=200_000), call(at(6, 33), w1=30_000)])
+PY
+restarts() {  # [since] -> the restarts JSON, money rounded to cents
+  TZ=UTC python3 "$SR" --root "$TMP/restarts" --since "${1:-2026-10-20T00:00:00+00:00}" --until 2026-10-21T00:00:00+00:00 --json \
+    | python3 -c 'import json,sys; r=json.load(sys.stdin)["restarts"]
+g=lambda x: {b: [v["calls"], v["tokens"], round(v["excess"], 2)] for b, v in x.items() if v["calls"]}
+print(json.dumps({"main": g(r["gaps"]["main"]), "sub": g(r["gaps"]["subagents"]),
+  "bursts": [r["bursts"]["count"], r["bursts"]["sessions"], round(r["bursts"]["excess"], 2)],
+  "compactions": [r["idle_compactions"][k] if k != "estimate" else round(r["idle_compactions"][k], 2)
+                  for k in ("count", "tokens", "estimate", "precomputed")]}, sort_keys=True))'
+}
+want_restarts() {  # KEY WANT WHY [since]
+  local got; got=$(restarts "${4:-}" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)[sys.argv[1]]))' "$1" 2>&1)
+  [[ "$got" == "$2" ]] && pass "$3" || fail "$3" "wanted: $2"$'\n'"    got:    $got"
+}
+want_restarts main '{"1-3 h": [1, 100000, 0.78], "10 h+": [1, 100000, 0.78], "3-10 h": [3, 300000, 2.34], "to 1 h": [2, 200000, 0.96]}' \
+  "main ttl-gap rewrites by idle gap, each top inclusive (3 h is 1-3 h, 10 h is 3-10 h), priced over a warm read"
+want_restarts sub '{"1-3 h": [1, 100000, 0.48], "to 1 h": [1, 100000, 0.48]}' "a subagent's rewrites get buckets of their own"
+want_restarts bursts '[1, [3], 2.34]' \
+  "one burst: A, B, C each within 20 min of the one before; D alone; E is one session; the subagent's are not main"
+want_restarts compactions '[1, 400000, 1.6, 1]' \
+  "one compaction after the TTL, priced at the call before it; inside or at the TTL not; precomputed apart; a subagent's not"
+want_restarts compactions '[0, 0, 0.0, 1]' "a compaction before --since is not counted" 2026-10-20T03:00:00+00:00
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/restarts" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 2>&1)
+has '  main sessions: to 1 h 2 calls 200k $0.96, 1-3 h 1 calls 100k $0.78, 3-10 h 3 calls 300k $2.34, 10 h+ 1 calls 100k $0.78' \
+  "the text gives each bucket's calls, tokens and cost over warm"
+has 'from 2 sessions or more): 1, up to 3 sessions, $2.34 over warm' "and the bursts"
+has 'compactions in main sessions after the TTL lapsed: 1, 400k tokens of history read uncached, est. $1.60 at input prices, in no transcript call; 1 more precomputed' \
+  "and the compactions, as an estimate"
+
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit "$FAIL"
