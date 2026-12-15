@@ -8,6 +8,62 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.50 (2026-12-15)
+
+Merged since v1.4.49: 7 PRs.
+
+### Speed
+- hook-latency: slow guard calls the Mac slept through, counted apart (#411)
+- hook-latency: guard time by release, and a timing log cut short (#410)
+
+### Other
+- harness-checkup: read the job folders' cost from a fresh disk stamp (#414)
+- Checkup lines for the advisor's and subagents' shares of spend (#413)
+- spend-report: cost by turn origin, and --turns SESSION (#412)
+- Weekly spend snapshots and the checkup's week-over-week lines (#409)
+- spend-report: what a cold cache cost when work resumed (#408)
+
+### Benchmark vs v1.4.49
+
+Gate script and corpus from `237c115` (v1.4.49): 515 payloads, 0 of them new in this change.
+
+
+
+2026-12-15T08:52:18Z, Linux 7.0.0-1020-azure x86_64, INTEL(R) XEON(R) PLATINUM 8573C, python 3.14.4. Corpus ../../_temp/bench-gate.6upYLJ/corpus.jsonl: 515 payloads (395 Bash, 36 Write, 31 Read, 23 Edit, 11 WebFetch, 10 Grep, 5 Monitor, 2 MultiEdit, 2 NotebookEdit), each run through both sides, alternating which side goes first. Hooks: the PreToolUse command hooks each side registers in config/settings.json, launched together as Claude Code does. Wait is from the first launch to the last exit, so hooks that share the cores pay for it; CPU is the sum of each hook's own. The per-hook table runs each hook alone. Process start here: `true` 0.5 ms, `bash -c :` 1.1 ms, `jq -n 1` 1.9 ms (p50 of 20), so only same-run comparisons are meaningful. A machine whose process start is slower pays it again for each process a hook starts: the last column is a hook's p50 past one `bash -c :`.
+
+| Tool class | calls | wait p50 | wait mean | wait p95 | CPU mean |
+|---|---:|---|---|---|---|
+| Bash | 395 | 48.2 → 47.9 ms (-1%) | 50.5 → 50.5 ms (-0%) | 104.5 → 103.1 ms (-1%) | 85.8 → 85.9 ms (+0%) |
+| WebFetch | 11 | 4.0 → 4.0 ms (+1%) | 4.0 → 4.0 ms (+1%) | 4.1 → 4.1 ms (+1%) | 3.8 → 3.8 ms (+1%) |
+| Read/Grep | 41 | 40.3 → 40.3 ms (+0%) | 44.4 → 44.5 ms (+0%) | 64.4 → 62.7 ms (-3%) | 53.4 → 53.5 ms (+0%) |
+| Write/Edit | 63 | 47.6 → 47.9 ms (+1%) | 50.4 → 50.4 ms (+0%) | 73.9 → 71.4 ms (-3%) | 114.2 → 113.9 ms (-0%) |
+| Monitor | 5 | 29.1 → 29.1 ms (+0%) | 40.4 → 41.1 ms (+2%) | 82.1 → 85.8 ms (+5%) | 71.0 → 71.9 ms (+1%) |
+| All | 515 | 47.1 → 47.0 ms (-0%) | 48.9 → 49.0 ms (+0%) | 101.7 → 100.9 ms (-1%) | 84.8 → 84.9 ms (+0%) |
+
+| Hook | runs | wall p50 | wall p95 | CPU mean | p50 past bash start |
+|---|---:|---|---|---|---|
+| bash-guards.sh | 400 | 47.8 → 47.8 ms (+0%) | 103.4 → 102.9 ms (-0%) | 81.7 → 81.5 ms (-0%) | 46.7 → 46.8 ms |
+| config-guard.sh | 63 | 14.1 → 14.1 ms (-0%) | 34.3 → 34.5 ms (+1%) | 20.7 → 20.8 ms (+0%) | 13.0 → 13.0 ms |
+| mod-gate.sh | 63 | 1.5 → 1.5 ms (+0%) | 9.9 → 9.9 ms (+0%) | 1.8 → 1.8 ms (+0%) | 0.4 → 0.4 ms |
+| secret-scanner.sh | 63 | 19.7 → 19.7 ms (+0%) | 63.3 → 62.9 ms (-1%) | 24.7 → 24.7 ms (-0%) | 18.6 → 18.6 ms |
+| sensitive-file-guard.sh | 104 | 39.7 → 39.8 ms (+0%) | 56.2 → 58.1 ms (+3%) | 44.8 → 45.0 ms (+0%) | 38.7 → 38.8 ms |
+| subagent-cache-guard.sh | 515 | 4.1 → 4.1 ms (+0%) | 4.2 → 4.3 ms (+1%) | 3.8 → 3.8 ms (+0%) | 3.0 → 3.0 ms |
+
+Processes started: each hook run alone once per payload under `strace -f`. Execs are execve calls past the hook's own bash; forks are new processes (clone, clone3, fork or vfork without CLONE_THREAD), a `$( )` among them. A machine that pays for each process start pays for both.
+
+| Hook | payloads | execs per payload | forks per payload | in all | payloads with more / fewer | not counted |
+|---|---:|---|---|---|---|---:|
+| bash-guards.sh | 400 | 17.92 → 17.92 | 55.11 → 55.11 | 29213 → 29213 | 0 / 0 | 0 |
+| config-guard.sh | 63 | 4.10 → 4.10 | 14.24 → 14.24 | 1155 → 1155 | 0 / 0 | 0 |
+| mod-gate.sh | 63 | 0.13 → 0.13 | 0.38 → 0.38 | 32 → 32 | 0 / 0 | 0 |
+| secret-scanner.sh | 63 | 6.65 → 6.65 | 18.95 → 18.95 | 1613 → 1613 | 0 / 0 | 0 |
+| sensitive-file-guard.sh | 104 | 12.10 → 12.10 | 29.25 → 29.25 | 4300 → 4300 | 0 / 0 | 0 |
+| subagent-cache-guard.sh | 515 | 0.00 → 0.00 | 0.00 → 0.00 | 0 → 0 | 0 / 0 | 0 |
+
+Decisions: 515 of 515 payloads got the same answer on both sides.
+
+Gate: passed (p50 and p95 wait may not grow more than 20% and 5 ms, per class with at least 20 calls; every decision change must be intended; no payload's hooks may start more processes unless intended).
+
 ## v1.4.49 (2026-12-11)
 
 Merged since v1.4.48: 1 PR.
