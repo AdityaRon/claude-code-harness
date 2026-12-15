@@ -388,6 +388,32 @@ S=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$SL" --hook rm-guard --json |
 S=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$TMP/none.log" --json | jq -c '.slow')
 [ "$S" = '{"in_window":0,"spanning_sleep":0,"not_checked":0,"sleep_source":null,"waiting":{}}' ] && [[ "$(lat --total --slow-log "$TMP/none.log" 2>&1)" != *"Slow calls"* ]] \
   && pass "no slow log: nothing said, pmset not read" || fail "no slow log" "$S"
+# Each case tells one reading apart. s1: its longer row first, a sleep 60 s in (kept at 90 s, not
+# 31). s2 to s4 began 20 s before at= and ran 30 s: a sleep 25 s before at= and one 20 s after
+# fall outside the call, one 15 s before at= inside it.
+SL2="$TMP/slow2.log" PM2="$TMP/pmset2.log"
+{ row s1 $'slow=90\twaiting=env-guard' "$((NOW - 3 * 86400))" 0
+  row s1 $'slow=31\twaiting=git-guard' "$((NOW - 3 * 86400))" 0
+  row s2 $'slow=30\twaiting=kubectl-guard' "$((NOW - 2 * 86400))" 20
+  row s3 $'slow=30\twaiting=rm-guard' "$((NOW - 86400))" 20
+  row s4 $'slow=30\twaiting=git-guard' "$((NOW - 43200))" 20
+} > "$SL2"
+{ ev "$((NOW - 5 * 86400))" Notification 'Display is turned on'
+  ev "$((NOW - 3 * 86400 + 60))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 2 * 86400 - 25))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 86400 + 20))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 43200 - 15))" Sleep 'Entering Sleep state due to Idle Sleep'
+} > "$PM2"
+S=$(CLAUDE_PMSET_LOG="$PM2" lat --total --slow-log "$SL2" --json | jq -c '.slow | [.in_window, .spanning_sleep, .not_checked, .waiting]')
+[ "$S" = '[4,2,0,{"kubectl-guard":1,"rm-guard":1}]' ] \
+  && pass "a call's longest row kept when it comes first; a call checked from s0= to its end, not around at=" || fail "longest first, s0 window" "$S"
+# pmset itself: read when it exits 0, not when it fails, whatever it printed.
+FB="$TMP/fakebin"; mkdir -p "$FB"
+printf '#!/bin/sh\ncat "%s"\nexit "${FAKE_PMSET_RC:-0}"\n' "$PM2" > "$FB/pmset"; chmod +x "$FB/pmset"
+S0=$(PATH="$FB:$PATH" CLAUDE_PMSET_LOG= lat --total --slow-log "$SL2" --json | jq -c '.slow | [.spanning_sleep, .not_checked, .sleep_source]')
+S1=$(FAKE_PMSET_RC=1 PATH="$FB:$PATH" CLAUDE_PMSET_LOG= lat --total --slow-log "$SL2" --json | jq -c '.slow | [.spanning_sleep, .not_checked, .sleep_source]')
+[[ "$S0" == '[2,0,"pmset -g log"]' && "$S1" == '[0,4,null]' ]] \
+  && pass "pmset's log read when it exits 0; when it fails, nothing checked though it printed Sleep lines" || fail "pmset exit" "$S0 $S1"
 
 echo ""
 echo "=== a week whose hook records fall under a tenth of the weeks before is flagged ==="
