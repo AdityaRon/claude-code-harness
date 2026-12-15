@@ -10,7 +10,9 @@ Runs, from beside this file (installed: ~/.claude; in the clone: bin/):
   hook-latency.py --total --json     the slowest Bash guard's p95 (bash-guards' timing log)
   disk-space.py report --json        what the job folders hold
   harness-update.sh --scheduled      whether the daily update is installed (local files, no network)
-and reads each memory index itself against its load limit, and the disk stamp's measured= epoch. memory-verify.sh is left to its own
+and reads each memory index itself against its load limit, the disk stamp's measured= epoch, and the weekly
+snapshots spend-report.py --snapshot writes (~/.claude/state/spend-weeks) for the week-over-week lines: the newest
+week against the one seven days before it. memory-verify.sh is left to its own
 command: it took 214 of a 240 s checkup on a machine with many stores (work machine, 2026-11-23).
 
 Each cost is measured against a line: the one session-start already warns at where there is one,
@@ -18,7 +20,8 @@ else one set in LINES below. They are ranked by measured / line, and that multip
 with the value, its n and its window.
 
 It reads numbers from each tool's JSON and prints only those and fixed words: never prompt or chat
-text, never a dollar amount (spend shows as a share), never a tool's own output. It clones
+text, never a dollar amount (spend shows as a share, or as a percent change on the week before), never
+a tool's own output. It clones
 nothing, installs nothing and uses no network: disk-space is pointed at `false` for
 `claude agents`, so job liveness reads unknown (sizes do not need it).
 
@@ -43,6 +46,7 @@ LINES = {
 TIMEOUT = 600
 STALE_STAMP_DAYS = 2   # session-start's notices say nothing past this age
 SCHEDULE_CMD = '~/.claude/harness-update.sh --schedule'
+WEEKS = os.path.join(HOME, '.claude', 'state', 'spend-weeks')
 
 
 def run(name, argv, env=None):
@@ -157,14 +161,85 @@ def memory(projects):
                 'its findings: bash ~/.claude/memory-verify.sh --offline')
 
 
-def findings(now, errors):
+def scheduled():
+    """harness-update.sh --scheduled's exit: 0 scheduled, 1 not, 2 unknown."""
+    try:
+        return subprocess.run(['bash', tool('harness-update.sh'), '--scheduled'], capture_output=True,
+                              timeout=30, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1')).returncode
+    except (OSError, subprocess.SubprocessError):
+        return 2
+
+
+def pct(part, whole):
+    return 100.0 * part / whole if whole else None
+
+
+def week_lines(d):
+    """(key, label, value, unit) for one snapshot: shares of its spend and counts, never dollars."""
+    spend = sum(d['total'].values())
+    rc = d['rewrite_causes']
+    written = sum(g['written'] for g in rc.values())
+    return [
+        ('write', 'cache writes', pct(d['total']['write'], spend), '% of spend'),
+        ('ttl-gap', 'ttl-gap rewrites', pct(sum(g['ttl-gap']['tokens'] for g in rc.values()), written), '% of cache-write tokens'),
+        ('away', 'spent away', pct(sum(d['away'].values()), spend), '% of spend'),
+        ('advisor', 'advisor', pct(sum(d['advisor'].values()), spend), '% of spend'),
+        ('subagents', 'subagents', pct(sum(d['subagent_total'].values()), spend), '% of spend'),
+        ('cold-turns', 'turns whose first call was a ttl-gap rewrite', d['turns_ttl_gap_first'], ''),
+        ('bursts', 'restart bursts', d['restarts']['bursts']['count'], ''),
+    ]
+
+
+def weeks(folder, sched):
+    """The newest weekly snapshot against the one whose Monday is seven days before its own:
+    never the two newest files, which skip a missing week."""
+    try:
+        names = sorted(n[:-len('.json')] for n in os.listdir(folder) if re.fullmatch(r'\d{4}-W\d{2}\.json', n))
+    except OSError:
+        names = []
+    r = {'latest': names[-1] if names else None, 'earlier': None, 'lines': [], 'notes': []}
+    if names:
+        y, w = map(int, names[-1].split('-W'))
+        ey, ew, _ = (dt.date.fromisocalendar(y, w, 1) - dt.timedelta(days=7)).isocalendar()
+        r['earlier'] = f'{ey}-W{ew:02d}'
+    try:
+        new = json.load(open(os.path.join(folder, r['latest'] + '.json')))
+        old = json.load(open(os.path.join(folder, r['earlier'] + '.json')))
+    except (TypeError, OSError, ValueError) as e:
+        gone = r['earlier'] and not os.path.exists(os.path.join(folder, r['earlier'] + '.json'))
+        why = (f"{len(names)} snapshot{'' if len(names) == 1 else 's'} in ~/.claude/state/spend-weeks"
+               + (f", none for {r['earlier']}" if gone else
+                  f", {r['latest']} or {r['earlier']} could not be read ({type(e).__name__})" if r['earlier'] else '')
+               + ('; no daily update is scheduled, so none are written' if sched == 1
+                  else '; harness-update.sh writes the last two closed weeks on its scheduled runs'))
+        r['earlier'] = None
+        r['notes'].append(f'no earlier week ({why})')
+        return r
+    try:
+        spend_new, spend_old = sum(new['total'].values()), sum(old['total'].values())
+        lines = [{'key': 'spend', 'label': 'spend', 'value': None, 'unit': '',
+                  'change': pct(spend_new - spend_old, spend_old), 'change_unit': '%'}]
+        for (k, label, v, unit), (_, _, v0, _) in zip(week_lines(new), week_lines(old)):
+            lines.append({'key': k, 'label': label, 'value': v, 'unit': unit,
+                          'change': None if v is None or v0 is None else v - v0,
+                          'change_unit': ' points' if unit.startswith('%') else ''})
+    except (AttributeError, KeyError, TypeError, ValueError) as e:
+        r['notes'].append(f"{r['latest']} or {r['earlier']} is not the shape this reads ({type(e).__name__})")
+        return r
+    r['lines'] = lines
+    if new.get('priced') != old.get('priced'):
+        r['notes'].append(f"the two weeks were priced at different tables ({old.get('priced')} and {new.get('priced')}), "
+                          'so the spend change mixes them')
+    for name, d in ((r['earlier'], old), (r['latest'], new)):
+        n = sum((d.get('unpriced') or {}).values())
+        if n:
+            r['notes'].append(f'{name} has {n:,} unpriced calls, left out of its totals')
+    return r
+
+
+def findings(now, errors, rc):
     """Why session-start's disk notices could be silent: no daily update, or a stamp over two days old."""
     out = []
-    try:
-        rc = subprocess.run(['bash', tool('harness-update.sh'), '--scheduled'], capture_output=True,
-                            timeout=30, env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1')).returncode
-    except (OSError, subprocess.SubprocessError):
-        rc = 2
     if rc == 1:
         out.append(f'no daily update is scheduled, so the disk stamp is written only when harness-update.sh '
                    f'is run by hand: {SCHEDULE_CMD} schedules it')
@@ -235,14 +310,27 @@ def gather(days):
         else:
             errors.append('memory: no memory index to measure')
     costs.sort(key=lambda c: -c['x'])
+    sched = scheduled()
     return {'generated': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'days': days, 'costs': costs,
-            'findings': findings(now, errors), 'errors': errors, 'steps': timings}
+            'weeks': weeks(WEEKS, sched), 'findings': findings(now, errors, sched), 'errors': errors, 'steps': timings}
 
 
 def number(v, unit):
     if unit.startswith('%'):
         return f'{v:.0f}{unit}'
     return f'{v:,.0f} {unit}' if unit == 'ms' else f'{v:.1f} {unit}'
+
+
+def week_line(x):
+    """'24% of spend (+3.1 points)', '8 (+2)', '+12.0% on the week before', or n/a where a week had none."""
+    if x['key'] == 'spend':
+        return 'n/a: no spend the week before' if x['change'] is None else f"{x['change']:+.1f}% on the week before"
+    if x['value'] is None:
+        return 'n/a: no spend this week'
+    now = f"{x['value']:.0f}{x['unit']}" if x['unit'] else f"{x['value']:,}"
+    if x['change'] is None:
+        return f'{now} (n/a: no spend the week before)'
+    return f"{now} ({x['change']:+.1f}{x['change_unit']})" if x['change_unit'] else f"{now} ({x['change']:+,})"
 
 
 def text(r):
@@ -257,6 +345,13 @@ def text(r):
         out.append(f'Only {len(top)} of 5 costs could be measured.')
     if rest:
         out.append('Below these: ' + '; '.join(f"{c['name']} {c['x']:.2f}x" for c in rest) + '.')
+    w = r['weeks']
+    if w['lines']:
+        out.append(f"Week over week, from spend-report's weekly snapshots: {w['latest']} against {w['earlier']}.")
+        for x in w['lines']:
+            out.append(f"   {x['label']}: {week_line(x)}")
+    for note in w['notes']:
+        out.append(f'Week over week: {note}.')
     for f in r['findings']:
         out.append(f'Finding: {f}.')
     for e in r['errors']:
