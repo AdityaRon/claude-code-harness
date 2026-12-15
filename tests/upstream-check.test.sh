@@ -248,6 +248,13 @@ OUT2=$(CLAUDE_CLI_BIN="$TMP/nolimits" run "$ALL_EVENTS" "$ALL_MODES"); ST2=$?
 [[ $ST -eq 0 && "$(sec5 "$OUT")" == *"not compared (2 lines mention MEMORY.md, fewer than the $N7 recorded)"* \
    && $ST2 -eq 0 && "$(sec5 "$OUT2")" == *"not compared (no changelog given"* ]] \
   && pass "fewer MEMORY.md lines, or no changelog: not compared, no warning" || fail "fewer or none ($ST, $ST2)" "$(sec5 "$OUT") | $(sec5 "$OUT2")"
+NJ=""
+for v in '"7 "' '"abc"' '7.5' 'null'; do
+  jq ".memory_index_limits.changelog_memory_mentions = $v" config/upstream-contract.json > "$TMP/c-junk.json"
+  OUT=$(CLAUDE_UPSTREAM_CONTRACT="$TMP/c-junk.json" CLAUDE_UPSTREAM_CHANGELOG="$CL" CLAUDE_CLI_BIN="$TMP/nolimits" run "$ALL_EVENTS" "$ALL_MODES"); ST=$?
+  [[ $ST -eq 2 && "$(sec5 "$OUT")" == *"changelog_memory_mentions is not a whole number"*"not compared (no count recorded)"* ]] || NJ="$NJ [$v: exit $ST]"
+done
+[[ -z "$NJ" ]] && pass "a recorded count that is no whole number, or none: exit 2, the tripwire said off" || fail "junk count" "$NJ"
 OUT=$(CLAUDE_UPSTREAM_CHANGELOG="$CL" CLAUDE_CLI_BIN="$TMP/movedcli" run "$ALL_EVENTS" "$ALL_MODES"); ST=$?
 [ "$ST" -eq 1 ] && pass "an expression that reads 150 still fails with the record set" || fail "record must not short-circuit a read (exit $ST)" "$(sec5 "$OUT")"
 

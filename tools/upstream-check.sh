@@ -256,6 +256,10 @@ else
     RV=$(jq -r '.memory_index_limits.read_from_code.version // "an unrecorded version"' "$CONTRACT")
     say "      read from code: not possible in this build (expression absent since $UNREADABLE). Last read from code: ${WANT_LINES:-?} lines, ${WANT_BYTES:-?} bytes, $RV."
     WANT_N=$(jq -r '.memory_index_limits.changelog_memory_mentions // empty' "$CONTRACT")
+    case "$WANT_N" in
+      ''|*[!0-9]*) WANT_N=""
+                   warn "the contract's changelog_memory_mentions is not a whole number, so the changelog tripwire is off: record the count." ;;
+    esac
     if [ -n "$CHANGELOG" ] && [ -f "$CHANGELOG" ] && [ -n "$WANT_N" ]; then
       GOT_N=$(grep -ciF 'MEMORY.md' "$CHANGELOG")
       if [ "$GOT_N" -gt "$WANT_N" ]; then
@@ -266,7 +270,7 @@ else
         say "      inferred from the changelog: not compared ($GOT_N lines mention MEMORY.md, fewer than the $WANT_N recorded)."
       fi
     else
-      say "      inferred from the changelog: not compared (no changelog given, or no count recorded)."
+      say "      inferred from the changelog: not compared (${WANT_N:+no changelog given}${WANT_N:-no count recorded})."
     fi
   else
     LV=$(printf '%s' "$FRAG" | sed -n 's/.*lineCount:\([A-Za-z_$][A-Za-z0-9_$]*\),.*/\1/p')
