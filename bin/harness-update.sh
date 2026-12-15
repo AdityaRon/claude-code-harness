@@ -171,7 +171,11 @@ spend_weeks() {
   local l
   if out=$(python3 "$tool" --snapshot "$HOME/.claude/state/spend-weeks" 2>&1); then
     [[ -z "$out" ]] || while IFS= read -r l; do say "$l"; done <<< "$out"
-  else say "spend-report: ${out:-no week written}"; fi
+  else
+    while IFS= read -r l; do
+      if [[ "$l" == spend-report:* ]]; then say "$l"; else say "spend-report: $l"; fi
+    done <<< "${out:-no week written}"
+  fi
   return 0
 }
 
