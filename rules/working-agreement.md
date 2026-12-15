@@ -29,12 +29,13 @@
 - An advisor call forwards the whole transcript, so its cost grows with the
   session (about 145k fresh tokens a call over 7 days, the checkup's advisor
   line). Call it before committing to an approach and when stuck. For the
-  done-check, when the diff, the claim and how to check it fit a short brief,
-  brief a fresh subagent instead: this rule wins over the advisor's own advice.
+  done-check, brief a fresh subagent with the diff, the claim and how to check
+  it, when those fit a short brief. Otherwise, or in a subagent, which never
+  delegates, call the advisor. This rule wins over the advisor's own advice.
 - Each background finish wakes a turn that reads the whole context. Run a
-  command expected to finish in under 2 minutes in the foreground. Wait on
-  several background jobs with one background loop that exits when all are
-  done, not a notification each.
+  command expected to finish in under 2 minutes in the foreground; a longer one
+  gets a longer timeout or the background. Wait on several background jobs with
+  one background command that loops until all are done, not a notification each.
 
 ## Finish the loop
 
