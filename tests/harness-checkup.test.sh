@@ -160,9 +160,9 @@ stamp $(( $(date +%s) - 86400 )); check "$H/.claude/harness-checkup.py"
 [[ "$OUT" != *'Finding:'* ]] && pass "a stamp 1 day old is not reported" || fail "a 1-day stamp" "$OUT"
 
 echo "=== a fresh disk stamp, measured whole, stands in for disk-space ==="
-full() {  # full PARTIAL MEASURED [omit KEY] [JOBS_DIR]
+full() {  # full PARTIAL MEASURED [omit KEY] [JOBS_DIR] [PROJECTS_DIR]
   printf 'jobs_bytes=2500000000\njobs_count=3\ntranscripts_big=2\ntranscript_mb=25\npartial=%s\nmeasured=%s\njobs_dir=%s\nprojects_dir=%s\n' \
-    "$1" "$2" "${4:-$H/.claude/jobs}" "$H/.claude/projects" | grep -v "^${3:-none}=" > "$H/.claude/state/disk-usage"
+    "$1" "$2" "${4:-$H/.claude/jobs}" "${5:-$H/.claude/projects}" | grep -v "^${3:-none}=" > "$H/.claude/state/disk-usage"
 }
 jobs_from() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); c=[x for x in d["costs"] if x["key"]=="jobs"][0]; s=[x for x in d["steps"] if x["name"]=="disk-space"][0]
 print(json.dumps([round(c["value"], 2), c["n"], c["window"], c["source"], c["detail"], s["seconds"], s.get("from")]))' "$JSON" 2>&1; }
@@ -173,7 +173,7 @@ full 0 $(( $(date +%s) - 7200 )); check "$H/.claude/harness-checkup.py"
 T0=$(date +%s)
 for c in "partial=1:1 $((T0 - 7200))" "3 days old:0 $((T0 - 3 * 86400))" "an hour ahead:0 $((T0 + 3600))" \
          "no partial line:0 $((T0 - 7200)) partial" "another jobs folder:0 $((T0 - 7200)) none $TMP/other-jobs" \
-         "no projects_dir:0 $((T0 - 7200)) projects_dir"; do
+         "no projects_dir:0 $((T0 - 7200)) projects_dir" "another projects folder:0 $((T0 - 7200)) none $H/.claude/jobs $TMP/other-projects"; do
   # shellcheck disable=SC2086
   full ${c#*:}; check "$H/.claude/harness-checkup.py"
   [[ "$(jobs_from)" == *'"disk-space.py report"'* && "$(jobs_from)" != *'the disk stamp'* ]] \
