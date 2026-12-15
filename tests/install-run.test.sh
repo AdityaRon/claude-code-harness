@@ -69,6 +69,8 @@ for i in 00 01 02 03 04 05 06 07 08 09 10 11; do printf '{}' > "$HOME/.claude/se
 
 # The contract pin an older install wrote, which nothing reads now.
 printf '2.1.325\n' > "$HOME/.claude/harness-contract.version"
+# An earlier install's history line, which this install keeps.
+mkdir -p "$HOME/.claude/state"; printf '1700000000\tv0.9.0\tabc\n' > "$HOME/.claude/state/install-history"
 
 OUT=$(cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); RC=$?
 [ ! -e "$HOME/.claude/harness-contract.version" ] \
@@ -96,8 +98,9 @@ grep -qE '^version=.+' "$V" && grep -qE '^commit=[0-9a-f]{40}$' "$V" \
   && pass "version= and commit= written" || fail "version/commit" "$(cat "$V" 2>/dev/null)"
 [ -x "$HOME/.claude/harness-update.sh" ] && pass "harness-update.sh installed executable" || fail "harness-update.sh" "missing"
 IH="$HOME/.claude/state/install-history"
-[[ "$(tail -1 "$IH" 2>/dev/null)" =~ ^[0-9]{10}$'\t'.+$'\t'[0-9a-f]{40}$ && "$(tail -1 "$IH" | cut -f2)" == "$(sed -n 's/^version=//p' "$V")" ]] \
-  && pass "install-history gains the install: epoch, version, commit" || fail "install-history" "$(cat "$IH" 2>/dev/null)"
+[[ "$(head -1 "$IH" 2>/dev/null)" == $'1700000000\tv0.9.0\tabc' && "$(wc -l < "$IH" | tr -d ' ')" == 2 \
+   && "$(tail -1 "$IH" 2>/dev/null)" =~ ^[0-9]{10}$'\t'.+$'\t'[0-9a-f]{40}$ && "$(tail -1 "$IH" | cut -f2)" == "$(sed -n 's/^version=//p' "$V")" ]] \
+  && pass "install-history keeps the earlier line and gains this install: epoch, version, commit" || fail "install-history" "$(cat "$IH" 2>/dev/null)"
 
 echo ""
 echo "=== bin/ installs flat into ~/.claude, every file of it; tools/ never does ==="
@@ -285,6 +288,13 @@ mkdir -p "${PL%/*}"; : > "$PL"
 OUT4=$(cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); RC4=$?
 ! grep -qF "$LINE" <<<"$OUT4" && [ "$RC4" -eq 0 ] \
   && pass "a schedule installed: the line is absent, and the install exits 0" || fail "schedule line absent" "rc=$RC4 $(tail -4 <<<"$OUT4")"
+
+echo ""
+echo "=== install-history that cannot be written fails no install ==="
+HD="$TMP/histdir"; mkdir -p "$HD/.claude/state/install-history"
+OUT5=$(export HOME="$HD" XDG_CONFIG_HOME=""; cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); RC5=$?
+[[ $RC5 -eq 0 && "$OUT5" == *"! state/install-history not written"* && -f "$HD/.claude/harness.version" ]] \
+  && pass "a history path that is a folder: named, and the install goes on to the end" || fail "history unwritable (rc=$RC5)" "$(tail -5 <<<"$OUT5")"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

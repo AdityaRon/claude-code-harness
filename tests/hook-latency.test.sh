@@ -58,7 +58,7 @@ rec "$T" 40 PreToolUse:Bash "~/.claude/hooks/rm-guard.sh" 63
 rec "$T" 1 PostToolUse:Bash "~/.claude/hooks/tcc-check.sh" "" hook_blocking_error
 rec "$P/proj/sess1/subagents/agent-a.jsonl" 1 PreToolUse:Bash "~/.claude/hooks/network-guard.sh" 250
 
-lat() { python3 "$REPO/bin/hook-latency.py" --projects "$P" --settings "$TMP/settings.json" --timing-log "$TMP/no-timing.log" "$@"; }
+lat() { python3 "$REPO/bin/hook-latency.py" --projects "$P" --settings "$TMP/settings.json" --timing-log "$TMP/no-timing.log" --installs "$TMP/no-installs" "$@"; }
 lat --json > "$TMP/day.json" 2>"$TMP/err"; RC=$?
 row() { jq -c --arg e "$1" --arg h "$2" '[.rows[] | select(.event == $e and .hook == $h)] | map([.n, .p50, .p95, .max])' "$3"; }
 
@@ -242,6 +242,20 @@ TXT4=$(lat --total --timing-log "$TL4" --installs "$HIST" --by-release 2>&1)
 [[ "$(lat --total --timing-log "$TL4" --installs "$HIST" 2>&1)" != *"By release"* ]] && pass "and only with --by-release" || fail "by release unasked" ""
 R=$(lat --total --timing-log "$TL4" --installs "$TMP/none" --json | jq -c '.by_release | map([.release, .n])')
 [ "$R" = '[[null,6]]' ] && pass "no install history: one row" || fail "no history" "$R"
+# v1.0.2 installed twice (install.sh run again): one release. A late guard waited the 45 s
+# deadline at least; a call whose every answer was lost has no time.
+HIST2="$TMP/install-history2"; cp "$HIST" "$HIST2"; printf '%s\tv1.0.2\tdef\n' "$((NOW - 86400 - 3600))" >> "$HIST2"
+TL5="$TMP/timing5.log"; cp "$TL4" "$TL5"
+printf 'r9\tBash\tgit-guard=0.100:0:allow\trm-guard=-:late:deny\tat=%s\n' "$((NOW - 3600))" >> "$TL5"
+printf 'r10\tBash\tgit-guard=-:lost:deny\tat=%s\n' "$((NOW - 3500))" >> "$TL5"
+printf 'r11\tBash\tgit-guard=0.200:0:allow\tat=%s\n' "$((NOW - 129600))" >> "$TL5"   # between the two v1.0.2 lines
+R=$(lat --total --timing-log "$TL5" --installs "$HIST2" --json | jq -c '.by_release | map([.release, .n, (.p95|round?), .untimed])')
+[ "$R" = '[[null,1,1500,0],["v1.0.1",2,1200,0],["v1.0.2",5,45000,1]]' ] \
+  && pass "a repeated install is one release; a late guard counts as the deadline; a call with no time is counted apart" || fail "late, repeat" "$R"
+R=$(lat --total --timing-log "$TL4" --installs "$HIST" --hook rm-guard --json | jq -c '.by_release | map([.release, .n, (.p50|round?)])')
+[ "$R" = '[["v1.0.1",2,50]]' ] && pass "--hook keeps only its guards' times" || fail "--hook by release" "$R"
+[[ "$(lat --total --by-release 2>&1)" == *"By release"*"none: no timing log, or no call in the window carries an at= column."* ]] \
+  && pass "--by-release with no timing log says so" || fail "by release, no log" "$(lat --total --by-release 2>&1)"
 
 echo ""
 echo "=== a timing log that starts after the window's start says so ==="
@@ -252,10 +266,15 @@ TXT5=$(lat --total --days 30 --timing-log "$TL4" 2>&1)
 [[ "$C" == '[true,false]' && "$TXT5" == *"The timing log's oldest dated call is "*"after the window's start"*"so this table covers only from then."* ]] \
   && pass "its oldest call inside the window: the table says it covers only from then" || fail "cut, no .1" "$C $TXT5"
 : > "$TL4.1"
+C=$(lat --total --days 30 --timing-log "$TL4" --json | jq -c '.timing | [.starts_after_window, .rotated]')
 TXT5=$(lat --total --days 30 --timing-log "$TL4" 2>&1)
-[[ "$TXT5" == *"session-start moved the log to .1 past 10 MB, replacing the one before, which held the older calls."* ]] \
-  && pass "with a rotated .1 there, it says the rotation dropped the older calls" || fail "cut, .1" "$TXT5"
+[[ "$C" == '[true,true]' && "$TXT5" != *".1"* ]] \
+  && pass "a .1 there is reported in --json, and the text claims no cause for the cut" || fail "cut, .1" "$C $TXT5"
 rm -f "$TL4.1"
+C=$(lat --total --days 30 --timing-log "$TL" --json | jq -c '.timing.starts_after_window')
+D=$(lat --total --days 50 --timing-log "$TL" --json | jq -c '.timing.starts_after_window')
+[[ "$C" == false && "$D" == true ]] \
+  && pass "a call dated by its transcript (40 days back) sets how far the log reaches" || fail "transcript-dated oldest" "$C $D"
 
 echo ""
 echo "=== a week whose hook records fall under a tenth of the weeks before is flagged ==="
