@@ -165,6 +165,13 @@ T.write(os.path.join(d, 'sess-a2.jsonl'), [
     T.user(day('16:00:00'), 'agent done', 'task_notification'),
     T.asst(day('16:00:05'), 'b5', out=10, content=[T.tool_use('u-s', 'mcp__slack__slack_schedule_message', {}),
                                                     T.tool_use('u-k', 'slack_react', {})])])
+# A third session: an Agent tool use with no id in both streamed records of one call (once),
+# and a Task whose id is no string (read, counted once).
+T.write(os.path.join(d, 'sess-b3.jsonl'), [
+    T.user(day('17:00:00'), 'spawn', None, turnOrigin='sdk'),   # other: the user median stays over two turns
+    T.asst(day('17:00:05'), 'c1', out=10, content=[{'type': 'tool_use', 'name': 'Agent', 'input': {}}]),
+    T.asst(day('17:00:06'), 'c1', out=20, content=[{'type': 'tool_use', 'name': 'Agent', 'input': {}},
+                                                    {'type': 'tool_use', 'id': {'x': 1}, 'name': 'Task', 'input': {}}])])
 # A fork subagent copying the user turn's call: its Agent call counts once.
 T.write(os.path.join(d, 'sess-a1', 'subagents', 'agent-f.jsonl'),
         [{**T.asst(day('09:00:05'), 'a1', out=10, read=100_000, inp=20_000, content=tool('Agent')), 'isSidechain': True}])
@@ -186,7 +193,7 @@ has 'acts from: ' "and the tools its acts were matched from"
 orun --turns sess-a; [[ $RC -eq 2 && "$OUT" == *'--turns sess-a: 2 sessions with a turn in the window start with that'* ]] \
   && pass "--turns with a prefix two sessions share: exit 2, said" || fail "ambiguous session (rc=$RC)" "$OUT"
 orun --turns nope; [[ $RC -eq 2 && "$OUT" == *'--turns nope: no session'* ]] && pass "--turns with no such session: exit 2" || fail "no session (rc=$RC)" "$OUT"
-orun --turns; [[ "$(grep -c '^  2026-10-20' <<< "$OUT")" == 8 && "$OUT" == *'  user: 2, '* ]] \
+orun --turns; [[ "$(grep -c '^  2026-10-20' <<< "$OUT")" == 9 && "$OUT" == *'  user: 2, '* ]] \
   && pass "plain --turns lists every session's turns and their origins" || fail "plain --turns" "$OUT"
 orun --turns --json
 M=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["origins"]["user"]["median_ctx"])' "$OUT" 2>&1)
@@ -202,6 +209,14 @@ orun --turns sess-a1
   && pass "an origin's whole line: turns, cost, calls, read, per call, median context, acts, no act" || fail "user line" "$(grep '^  user: ' <<< "$OUT")"
 [[ "$OUT" != *post_message* ]] && pass "the acts line names this session's tools only" || fail "acts narrowed" "$OUT"
 orun --turns ''; [[ $RC -eq 2 && "$OUT" == *'--turns: give a session id'* ]] && pass "--turns with an empty id: exit 2" || fail "empty --turns (rc=$RC)" "$OUT"
+orun --tick-prompt ''; [[ $RC -eq 2 && "$OUT" == *'--tick-prompt: give words'* ]] && pass "--tick-prompt with no words: exit 2" || fail "empty --tick-prompt (rc=$RC)" "$OUT"
+orun --turns sess-b3 --json
+B=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["origins"]["other"]["acts"]["spawn"], json.dumps(d["act_tools"], sort_keys=True))' "$OUT" 2>&1)
+[[ "$B" == '2 {"Agent": 1, "Task": 1}' ]] && pass "a tool use with no id, in two streamed records, counts once; an id that is no string is read" \
+  || fail "no-id tool uses" "$B"
+orun --tick-prompt 'loop tick' --turns
+[[ "$(grep 'acts from:' <<< "$OUT")" == *'mcp__hub__SendMessage 1'* && "$(grep 'acts from:' <<< "$OUT")" != *Agent* ]] \
+  && pass "--tick-prompt narrows the acts line to the ticks' tools" || fail "tick acts" "$(grep 'acts from:' <<< "$OUT")"
 orun --tick-prompt 'loop tick'; [[ "$OUT" == *"ticks whose prompt contains 'loop tick': 1,"* ]] \
   && pass "a peer's message quoting the tick text is no tick" || fail "peer tick" "$(grep ticks <<< "$OUT")"
 
