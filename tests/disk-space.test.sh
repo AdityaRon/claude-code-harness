@@ -165,6 +165,8 @@ NOW=$(date +%s)
 between "$(sv measured)" $((NOW - 60)) $((NOW + 1)) && [ "$(sv date)" = "$(date +%Y-%m-%d)" ] \
   && pass "measured now, dated today" || fail "stamp time" "$(sv measured) $(sv date)"
 [ ! -s "$TMP/claude.calls" ] && pass "stamp runs no claude (the updater's PATH may lack it)" || fail "stamp ran claude" "$(cat "$TMP/claude.calls")"
+JN=$(ds report --json | jq '.jobs | length')
+[[ "$JN" -gt 0 && "$(sv jobs_count)" == "$JN" ]] && pass "jobs_count is the job folders report counts ($JN)" || fail "jobs_count" "$(sv jobs_count) vs $JN"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/bin/du"; chmod +x "$TMP/bin/du"
 OUT=$(ds stamp --out "$TMP/state/second" 2>&1); RC=$?
 [ "$RC" != 0 ] && [ ! -e "$TMP/state/second" ] && [[ "$OUT" == *"not stamped"* ]] \
@@ -192,6 +194,15 @@ transcript=zzzz-7777 $SZ 0
 transcript=aaaa-1111 $SA 3" ] \
   && pass "stamp lists transcripts past the size, largest first, with compactions; not a subfolder's, a link or a small one" \
   || fail "stamp transcripts" "$RC $(grep '^transcript=' "$TMP/state/tx")"
+[[ "$(grep '^transcripts_big=' "$TMP/state/tx")" == "transcripts_big=$(ds report --projects "$PR" --transcript-mb 1 --json | jq '.transcripts | length')" \
+   && "$(grep '^transcripts_big=' "$TMP/state/tx")" == "transcripts_big=4" ]] \
+  && pass "transcripts_big counts every transcript report lists (4)" || fail "transcripts_big" "$(grep '^transcripts_big=' "$TMP/state/tx")"
+[[ "$(sed -n 's/^projects_dir=//p' "$TMP/state/tx")" == "$PR" ]] && pass "the stamp names the projects root it counted" || fail "projects_dir" "$(grep '^projects_dir=' "$TMP/state/tx")"
+P11="$TMP/projects11"; mkdir -p "$P11/-p"
+for i in $(seq 10 20); do head -c 20000 /dev/zero | tr '\0' q > "$P11/-p/big$i-0000.jsonl"; done
+ds stamp --out "$TMP/state/tx11" --projects "$P11" --transcript-mb 0.01 >/dev/null 2>&1
+[[ "$(grep -c '^transcript=' "$TMP/state/tx11")" == 10 && "$(grep '^transcripts_big=' "$TMP/state/tx11")" == "transcripts_big=11" ]] \
+  && pass "eleven past the size: ten transcript= lines, transcripts_big=11" || fail "transcripts_big past ten" "$(grep -c '^transcript=' "$TMP/state/tx11") $(grep '^transcripts_big=' "$TMP/state/tx11")"
 [ "$(ds report --projects "$PR" --transcript-mb 1 --json | jq -c '[.transcripts[] | [.session, .compactions]]')" = '[["bbbb-2222",1],["mmmm-6666",2],["zzzz-7777",0],["aaaa-1111",3]]' ] \
   && pass "report --json carries the same list" || fail "report transcripts" "$(ds report --projects "$PR" --transcript-mb 1 --json | jq -c .transcripts)"
 [[ "$(ds report --projects "$PR" --transcript-mb 1)" == *"3 compactions"*"aaaa-1111.jsonl"* ]] \

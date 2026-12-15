@@ -30,15 +30,43 @@ that file; its cost is still counted once.
 Away spend is what ran when no prompt had been typed in any session for --away
 minutes, such as a loop's ticks overnight or a subagent still running after you left.
 
+Restarts: what a cold cache cost when work resumed. Each ttl-gap rewrite is put in a
+bucket by its idle gap (to 1 h, 1-3 h, 3-10 h, 10 h+; each up to and including its top)
+and priced over reading the same tokens warm: its cache write less a cache read of them.
+A burst is a run of main-session ttl-gap rewrites each within 20 min of the one before,
+from two sessions or more, as when several sessions are resumed together. A compaction
+in a main session after its TTL lapsed re-reads the history uncached in a call no
+transcript records: counted from compactMetadata.preTokens and estimated at the input
+price and speed of the call before it. It is timed from its boundary's timestamp, which
+does not say whether that is when the compaction began or ended. A boundary is counted in
+its own transcript file, on that file's TTL: one copied into a forked or resumed
+transcript counts once per copy, and a copy can count where its original did not. Ones with precomputed: true, and ones with no
+preTokens or an unpriced model, are counted apart. The cost over warm is an upper bound:
+tokens new to a turn are written even with a warm cache. In --json, `restarts` holds the
+same: `gaps` by main/subagents and bucket (calls, tokens, excess), `bursts` (count,
+sessions in each, excess) and `idle_compactions` (count, tokens, estimate, precomputed,
+unsized).
+
+--snapshot keeps a week's totals for harness-checkup's week-over-week lines: it writes
+each of the last two closed local weeks (Monday 00:00 to Monday 00:00) that DIR lacks as
+DIR/<ISO year>-W<week>.json, and never rewrites one. A file holds the --json totals
+(total, advisor, away, subagent_total, unpriced, rewrite_causes, restarts, calls,
+priced), counts of sessions, subagents, turns and turns whose first call was a ttl-gap
+rewrite: no session id, project or prompt. The weeks it writes are read from the
+transcripts once; a turn counts in the week it was typed in, even when its first call came
+after that week's end. harness-update.sh runs it on every run, --check included; with both
+weeks there it reads no transcript.
+
 --max-rewrites counts only the rewrites a compact window does not explain (ttl-gap
 and other: the cache went cold or broke); compactions still show in each row's split.
 In --json a session's or subagent's `rewrites` is every rewrite, `rewrite_causes`
 its split by cause.
 
 Exit status: 0; 1 when a --max-* limit is passed (each printed as ALERT); 2 on a
-bad argument.
+bad argument or a file it cannot read or write, named on stderr. --snapshot exits 0
+whatever a --max-* limit says.
 """
-import argparse, bisect, collections, datetime as dt, glob, json, os, re, sys
+import argparse, bisect, collections, copy, datetime as dt, glob, json, os, re, sys
 
 PRICED = '2026-11-03'
 # model: input, output, cache read, in USD per million tokens. A cache write costs
@@ -58,6 +86,13 @@ BUCKETS = ('input', 'output', 'read', 'write')
 REWRITE_MIN = 20_000
 CAUSES = ('ttl-gap', 'compaction', 'other')
 TTL_1H, TTL_5M = dt.timedelta(hours=1), dt.timedelta(minutes=5)
+# Idle-gap buckets of a ttl-gap rewrite: name, top (inclusive); the last has none.
+GAPS = (('to 1 h', TTL_1H), ('1-3 h', dt.timedelta(hours=3)), ('3-10 h', dt.timedelta(hours=10)), ('10 h+', None))
+BURST = dt.timedelta(minutes=20)
+# Raised when a snapshot count changes its definition: harness-checkup names a pair of weeks
+# written by different versions. 2: turns count peer messages and other non-human prompts
+# (a peer's or a task notification's turn), not only typed and scheduled ones.
+SNAPSHOT_VERSION = 2
 
 
 def when(s, now):
@@ -125,26 +160,60 @@ def human(d):
     return (d.get('origin') or {}).get('kind') == 'human' or d.get('turnOrigin') == 'human'
 
 
+def origin_kind(d):
+    """The kind a turn was started by, as recorded; a cron or /loop fire is 'scheduled' first."""
+    if d.get('scheduledFireId'):
+        return 'scheduled'
+    return (d.get('origin') or {}).get('kind') or d.get('turnOrigin') or 'unknown'
+
+
+# The brief's four origins; any other kind (sdk, unknown, system) is 'other', its kinds named.
+ORIGINS = {'scheduled': 'tick', 'peer': 'peer', 'human': 'user',
+           'task-notification': 'task notification', 'task_notification': 'task notification'}
+ORIGIN_ORDER = ('tick', 'peer', 'user', 'task notification', 'other')
+ACTS = ('send', 'route', 'spawn', 'react')
+
+
+def act_of(tool):
+    """What a tool call does for a turn's outcome, by the name after its last '__': route
+    (SendMessage, to a peer session or to resume a subagent alike), spawn (Agent, Task), send
+    (a tool sending, scheduling or posting a message) or react (one adding a reaction); else None."""
+    n = tool.rsplit('__', 1)[-1]
+    if n == 'SendMessage':
+        return 'route'
+    if n in ('Agent', 'Task'):
+        return 'spawn'
+    if n.endswith(('send_message', 'schedule_message', 'post_message')):
+        return 'send'
+    if n == 'slack_react' or n.endswith('add_reaction'):
+        return 'react'
+    return None
+
+
 def prompt_of(d):
     """(kind, text) of a user record that starts a turn, or None for a tool result.
     A /loop or cron fire is recorded isMeta with a scheduledFireId: dropping every
-    isMeta prompt counted 0 ticks and $0.00 on every run, so the tick alert never fired."""
+    isMeta prompt counted 0 ticks and $0.00 on every run, so the tick alert never fired.
+    A message from a peer session is recorded isMeta too, with origin kind peer: dropping
+    it charged each peer-started turn to the turn before."""
     c = (d.get('message') or {}).get('content')
     if isinstance(c, list):
         if not c or not isinstance(c[0], dict) or c[0].get('type') == 'tool_result':
             return None
         c = ' '.join(b.get('text', '') for b in c if isinstance(b, dict) and b.get('type') == 'text')
-    if not isinstance(c, str) or (d.get('isMeta') and not d.get('scheduledFireId')) or d.get('isCompactSummary'):
+    # Of the other isMeta records only a peer's message starts a turn (by origin kind or turnOrigin):
+    # reminders and skill bodies carry neither, and arrive inside a turn.
+    by = (d.get('origin') or {}).get('kind') or d.get('turnOrigin')
+    if not isinstance(c, str) or (d.get('isMeta') and not d.get('scheduledFireId') and by != 'peer') \
+            or d.get('isCompactSummary'):
         return None
-    kind = ((d.get('origin') or {}).get('kind') or d.get('turnOrigin')
-            or ('scheduled' if d.get('scheduledFireId') else 'unknown'))
-    return kind, ' '.join(c.split())
+    return origin_kind(d), ' '.join(c.split())
 
 
 def load(root, oldest):
-    """Every transcript written since `oldest`: calls, prompts, agent types, and the
-    times of each file's compact_boundary records."""
-    chain, synth = {}, {}
+    """Every transcript written since `oldest`: calls, prompts, agent types, the times of
+    each file's compact_boundary records, and those records' time, file and metadata."""
+    chain, synth, compacts, tools = {}, {}, [], collections.defaultdict(dict)
     prompts, agents, bounds = collections.defaultdict(list), {}, collections.defaultdict(list)
     for path in sorted(glob.glob(os.path.join(root, '**', '*.jsonl'), recursive=True)):
         try:
@@ -170,6 +239,11 @@ def load(root, oldest):
                     continue
                 if d.get('type') == 'system' and d.get('subtype') == 'compact_boundary':
                     bounds[path].append(t)
+                    cm = d.get('compactMetadata') if isinstance(d.get('compactMetadata'), dict) else {}
+                    pre = cm.get('preTokens')
+                    compacts.append({'t': t, 'path': path, 'aid': aid,
+                                     'pre': pre if type(pre) is int and pre > 0 else 0,
+                                     'precomputed': cm.get('precomputed') is True})
                     continue
                 if d.get('type') == 'user' and not aid:
                     p = prompt_of(d)
@@ -180,6 +254,14 @@ def load(root, oldest):
                 if not isinstance(m, dict) or not m.get('id') or not isinstance(m.get('usage'), dict):
                     continue
                 key = (m['id'], d.get('requestId'))
+                content = m.get('content')
+                for b in content if isinstance(content, list) else []:
+                    if isinstance(b, dict) and b.get('type') == 'tool_use' and isinstance(b.get('name'), str):
+                        # By its id: a call's streamed records, and a fork's copy, repeat a tool use;
+                        # three Agent calls in one message are three. One with no string id counts
+                        # once per name in its call.
+                        tid = b.get('id')
+                        tools[key][tid if isinstance(tid, str) and tid else ('no id', b['name'])] = b['name']
                 if m.get('model') == '<synthetic>':
                     if not aid:
                         synth[key] = (t, sid)
@@ -203,11 +285,12 @@ def load(root, oldest):
     for (key, _), c in chain.items():
         if key not in best or rank(c) >= rank(best[key]):
             best[key] = c
-    for c in chain.values():
+    for (key, _), c in chain.items():
         c['counted'] = False
+        c['tools'] = list(tools.get(key, {}).values())
     for c in best.values():
         c['counted'] = True
-    return list(chain.values()), list(synth.values()), prompts, agents, bounds
+    return list(chain.values()), list(synth.values()), prompts, agents, bounds, compacts
 
 
 def written(u):
@@ -232,6 +315,60 @@ def cause(prev_t, t, ttl, bounds):
     if i < len(bounds) and bounds[i] <= t:
         return 'compaction'
     return 'ttl-gap' if t - prev_t > ttl else 'other'
+
+
+def gap_bucket(gap):
+    for name, top in GAPS:
+        if top is None or gap <= top:
+            return name
+
+
+def over_warm(c, prices):
+    """A rewrite's cache write less a warm read of the same tokens, at its model's prices and
+    the tier of its whole context. An upper bound: tokens new to the turn are written warm too."""
+    warm = price(c['model'], {'cache_read_input_tokens': c['ctx'], 'speed': c['usage'].get('speed')}, prices)
+    return c['own']['write'] - warm['read'] * c['written'] / c['ctx'] if warm else 0.0
+
+
+def bursts(rewrites):
+    """Runs of (time, session, cost) each within BURST of the one before, from two sessions or more."""
+    runs, run = [], []
+    for r in sorted(rewrites, key=lambda r: r[0]):
+        if run and r[0] - run[-1][0] > BURST:
+            runs.append(run)
+            run = []
+        run.append(r)
+    runs.append(run)
+    return [r for r in runs if len({s for _, s, _ in r}) >= 2]
+
+
+def idle_compactions(compacts, calls, ttls, since, until, prices):
+    """Compactions in main sessions after the file's TTL lapsed: count, history tokens and
+    their estimated uncached cost; those precomputed, and those with no preTokens or no price
+    for the call before, apart. Each file's boundaries are its own, judged on its TTL: one
+    copied into a fork counts once per copy."""
+    by_path = collections.defaultdict(list)
+    for c in calls:
+        by_path[c['path']].append(c)
+    out = {'count': 0, 'tokens': 0, 'estimate': 0.0, 'precomputed': 0, 'unsized': 0}
+    for b in compacts:
+        if b['aid'] or not since <= b['t'] < until:
+            continue
+        chain = by_path.get(b['path'], [])
+        i = bisect.bisect_left([c['t'] for c in chain], b['t'])
+        if i == 0 or b['t'] - chain[i - 1]['t'] <= ttls[b['path']]:
+            continue
+        prev = chain[i - 1]
+        p = price(prev['model'], {'input_tokens': b['pre'], 'speed': prev['usage'].get('speed')}, prices)
+        if b['precomputed']:
+            out['precomputed'] += 1
+        elif not b['pre'] or p is None:
+            out['unsized'] += 1
+        else:
+            out['count'] += 1
+            out['tokens'] += b['pre']
+            out['estimate'] += p['input']
+    return out
 
 
 def toks(n):
@@ -269,10 +406,12 @@ def first_cause(turn):
     return turn['first'] and turn['first']['cause'] or 'none'
 
 
-def report(args, now):
+def report(args, now, emit=True, data=None):
+    """data: load()'s result, when the caller read the transcripts once for several windows;
+    report() writes into its calls, so each window gets its own copy."""
     since, until = when(args.since, now), when(args.until, now) if args.until else now
     away = dt.timedelta(minutes=args.away)
-    calls, synth, prompts, agents, bounds = load(args.root, since - away)
+    calls, synth, prompts, agents, bounds, compacts = data if data is not None else load(args.root, since - away)
     prices = dict(PRICES)
     if args.prices:
         prices.update({k: tuple(v) for k, v in json.load(open(args.prices)).items()})
@@ -306,15 +445,25 @@ def report(args, now):
     tot, adv, away_acc = acc(), acc(), acc()
     sessions = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'project': ''})
     subs = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'first': None})
-    turns = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'ctx': 0, 'first': None, 'synthetic': 0})
+    turns = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'ctx': 0, 'first': None, 'synthetic': 0,
+                                             'read': 0, 'acts': collections.Counter(), 'act_tools': collections.Counter()})
     # Cache-write tokens, and each cause's rewrite calls and tokens, main sessions and subagents apart.
     causes = {g: {'written': 0, **{k: {'calls': 0, 'tokens': 0} for k in CAUSES}} for g in ('main', 'subagents')}
+    gaps = {g: {b: {'calls': 0, 'tokens': 0, 'excess': 0.0} for b, _ in GAPS} for g in ('main', 'subagents')}
+    cold_main = []
     for c in rows:
         g = causes['subagents' if c['aid'] else 'main']
         g['written'] += c['written']
         if c['cause']:
             g[c['cause']]['calls'] += 1
             g[c['cause']]['tokens'] += c['written']
+        if c['cause'] == 'ttl-gap':
+            b = gaps['subagents' if c['aid'] else 'main'][gap_bucket(c['gap'])]
+            b['calls'] += 1
+            b['tokens'] += c['written']
+            b['excess'] += over_warm(c, prices)
+            if not c['aid']:
+                cold_main.append((c['t'], c['sid'], over_warm(c, prices)))
         both = {k: c['own'][k] + c['adv'][k] for k in BUCKETS}
         add(tot, c['own'])
         add(adv, c['adv'])
@@ -339,6 +488,12 @@ def report(args, now):
             add(tr['cost'], both)
             tr['calls'] += 1
             tr['ctx'] = max(tr['ctx'], c['ctx'])
+            tr['read'] += c['usage'].get('cache_read_input_tokens') or 0
+            for name in c['tools']:
+                a_ = act_of(name)
+                if a_:
+                    tr['acts'][a_] += 1
+                    tr['act_tools'][name] += 1
             if tr['first'] is None or c['t'] < tr['first']['t']:
                 tr['first'] = c
 
@@ -366,6 +521,23 @@ def report(args, now):
         out.append(f"  {name + ':':14s} {toks(g['written'])} written; " + ', '.join(
             f"{k} {g[k]['calls']} calls {toks(g[k]['tokens'])} "
             f"({100 * g[k]['tokens'] / g['written'] if g['written'] else 0:.0f}%)" for k in CAUSES))
+    runs = bursts(cold_main)
+    restarts = {'gaps': gaps,
+                'bursts': {'count': len(runs), 'sessions': sorted(len({s for _, s, _ in r}) for r in runs),
+                           'excess': sum(x for r in runs for _, _, x in r)},
+                'idle_compactions': idle_compactions(compacts, calls, ttls, since, until, prices)}
+    out.append('restarts: ttl-gap rewrites by idle gap: calls, cache-write tokens, cost over reading them warm')
+    for name, g in (('main sessions', gaps['main']), ('subagents', gaps['subagents'])):
+        out.append(f"  {name + ':':14s} " + ', '.join(
+            f"{b} {g[b]['calls']} calls {toks(g[b]['tokens'])} ${g[b]['excess']:.2f}" for b, _ in GAPS))
+    rb = restarts['bursts']
+    out.append(f"  bursts (main-session ttl-gap rewrites each within {BURST.seconds // 60} min of the one before, "
+               f"from 2 sessions or more): {rb['count']}"
+               + (f", up to {max(rb['sessions'])} sessions, ${rb['excess']:.2f} over warm" if rb['count'] else ''))
+    ic = restarts['idle_compactions']
+    out.append(f"  compactions in main sessions after the TTL lapsed: {ic['count']}, {toks(ic['tokens'])} tokens of "
+               f"history read uncached, est. ${ic['estimate']:.2f} at input prices, in no transcript call; "
+               f"{ic['precomputed']} more precomputed, {ic['unsized']} more with no preTokens or an unpriced model")
 
     out.append('\nsessions: cost, calls, write share, rewrites, spent away, session, project')
     for sid, s in sorted(sessions.items(), key=lambda kv: -total(kv[1]['cost']))[:args.top]:
@@ -391,12 +563,39 @@ def report(args, now):
                           + (f"; {args.rewrite_hint}" if args.rewrite_hint else ''))
 
     listed = []
+    only = None
+    if isinstance(args.turns, str):
+        found = sorted({sid for sid, _ in turns if sid.startswith(args.turns)})
+        if len(found) != 1:
+            raise ValueError(f"--turns {args.turns}: {'no session' if not found else f'{len(found)} sessions'} "
+                             'with a turn in the window start with that')
+        only = found[0]
     for (sid, j), tr in turns.items():
         t, kind, text, _ = prompts[sid][j]
-        if args.tick_prompt and args.tick_prompt not in text:
+        if args.tick_prompt and (args.tick_prompt not in text or kind == 'peer') or only and sid != only:
             continue
         listed.append((t, sid, kind, text, tr))
     listed.sort(key=lambda x: x[0])
+    act_tools = collections.Counter()
+    for x in listed:
+        act_tools.update(x[4]['act_tools'])
+    origins = {o: {'turns': 0, 'calls': 0, 'read': 0, 'cost': acc(), 'ctx': [], 'acts': dict.fromkeys(ACTS, 0),
+                   'no_act': 0, 'kinds': collections.Counter()} for o in ORIGIN_ORDER}
+    for _, _, kind, _, tr in listed:
+        o = origins[ORIGINS.get(kind, 'other')]
+        o['turns'] += 1
+        o['calls'] += tr['calls']
+        o['read'] += tr['read']
+        add(o['cost'], tr['cost'])
+        o['ctx'].append(tr['ctx'])
+        o['kinds'][kind] += 1
+        for k_ in ACTS:
+            o['acts'][k_] += tr['acts'][k_]
+        o['no_act'] += not tr['acts']
+    for o in origins.values():
+        xs = sorted(o.pop('ctx'))
+        o['median_ctx'] = xs[(len(xs) - 1) // 2] if xs else 0
+        o['per_call_read'] = o['read'] / o['calls'] if o['calls'] else 0
     if args.tick_prompt:
         cost = sum(total(x[4]['cost']) for x in listed)
         n = len(listed)
@@ -422,22 +621,93 @@ def report(args, now):
         for t, sid, kind, text, tr in listed:
             out.append(f"  {loc(t)} ${total(tr['cost']):7.2f} {tr['calls']:4d} {share(tr['cost']):3d}% "
                        f"{tr['ctx'] // 1000:4d}k  {sid[:8]}  {kind}  {text[:40]}")
+        out.append(f"\nturns by origin{' in ' + only[:8] if only else ''} (main sessions; a subagent's calls are in no turn): "
+                   'turns, cost, calls, cache read, per call, median of each turn\'s largest context, '
+                   'acts send/route/spawn/react, turns with no act')
+        for name in ORIGIN_ORDER:
+            o = origins[name]
+            if not o['turns']:
+                continue
+            label = name if name != 'other' else 'other (' + ', '.join(f'{k} {n}' for k, n in o['kinds'].most_common()) + ')'
+            out.append(f"  {label}: {o['turns']}, ${total(o['cost']):.2f}, {o['calls']} calls, {toks(o['read'])} read, "
+                       f"{toks(round(o['per_call_read']))} a call, {toks(o['median_ctx'])}, "
+                       + '/'.join(str(o['acts'][k_]) for k_ in ACTS) + f", {o['no_act']} with no act")
+        out.append('  acts from: ' + (', '.join(f'{k} {n}' for k, n in act_tools.most_common()) or 'no tool call that acts'))
     out.extend(f'ALERT: {a}' for a in alerts)
-    if args.json:
-        print(json.dumps({'since': since.isoformat(), 'until': until.isoformat(), 'priced': PRICED,
-                          'calls': len(rows), 'total': grand, 'advisor': adv, 'away': away_acc,
-                          'unpriced': dict(unpriced), 'alerts': alerts, 'rewrite_causes': causes,
-                          'sessions': sessions,
-                          'subagents': {'/'.join(k): {**v, 'first': v['first'] and v['first'].isoformat()}
-                                        for k, v in subs.items()},
-                          'turns': [{'start': t.isoformat(), 'session': sid, 'kind': kind, 'calls': tr['calls'],
-                                     'ctx': tr['ctx'], 'cost': tr['cost'], 'first_call': first_cause(tr),
-                                     'failed': tr['first'] is None}
-                                    for t, sid, kind, _, tr in listed]},
-                         indent=1))
-    else:
-        print('\n'.join(out))
-    return 1 if alerts else 0
+    sub_total = acc()
+    for s in subs.values():
+        add(sub_total, s['cost'])
+    payload = {'since': since.isoformat(), 'until': until.isoformat(), 'priced': PRICED,
+               'calls': len(rows), 'total': grand, 'advisor': adv, 'away': away_acc, 'subagent_total': sub_total,
+               'unpriced': dict(unpriced), 'alerts': alerts, 'rewrite_causes': causes,
+               'restarts': restarts, 'origins': origins, 'act_tools': dict(act_tools),
+               'sessions': sessions,
+               'subagents': {'/'.join(k): {**v, 'first': v['first'] and v['first'].isoformat()}
+                             for k, v in subs.items()},
+               'turns': [{'start': t.isoformat(), 'session': sid, 'kind': kind, 'calls': tr['calls'],
+                          'ctx': tr['ctx'], 'cost': tr['cost'], 'first_call': first_cause(tr),
+                          'failed': tr['first'] is None}
+                         for t, sid, kind, _, tr in listed]}
+    if emit:
+        print(json.dumps(payload, indent=1) if args.json else '\n'.join(out))
+    return (1 if alerts else 0), payload
+
+
+def closed_weeks(now):
+    """The last two closed local weeks, older first: (name, Monday 00:00, next Monday 00:00).
+    Each bound is a local midnight of its own date, so a week across a DST change is still
+    Monday to Monday."""
+    monday = now.date() - dt.timedelta(days=now.weekday())
+    bound = lambda d: dt.datetime.combine(d, dt.time()).astimezone()
+    out = []
+    for back in (14, 7):
+        start = monday - dt.timedelta(days=back)
+        y, w, _ = start.isocalendar()
+        out.append((f'{y}-W{w:02d}', bound(start), bound(start + dt.timedelta(days=7))))
+    return out
+
+
+def snapshot(args, now):
+    """Write whichever of the last two closed weeks is missing from args.snapshot, as one JSON
+    file each of totals only; never rewrite one. Prints a line per week written, nothing when
+    both are there (then no transcript is read). Exit 0, whatever a --max-* limit says."""
+    os.makedirs(args.snapshot, exist_ok=True)
+    todo = [(name, start, end, os.path.join(args.snapshot, name + '.json')) for name, start, end in closed_weeks(now)]
+    todo = [w for w in todo if not os.path.exists(w[3])]
+    if not todo:
+        return 0
+    if not os.access(args.snapshot, os.W_OK | os.X_OK):
+        raise OSError(f'{args.snapshot} is not writable, so no week was read')
+    # One read of the transcripts for every week written, from the first one's start less --away.
+    data = load(args.root, todo[0][1] - dt.timedelta(minutes=args.away))
+
+    def run(since, until):
+        window = argparse.Namespace(**{**vars(args), 'since': since.isoformat(), 'until': until.isoformat(),
+                                       'tick_prompt': None, 'turns': False})
+        return report(window, now, emit=False, data=copy.deepcopy(data))[1]
+    # Turns from one window reaching a day past the last week's end: a turn typed before a
+    # Monday 00:00 whose first call came after counts in the week it was typed in, once.
+    tail = run(todo[0][1], min(now, todo[-1][2] + dt.timedelta(days=1)))['turns']
+    for name, start, end, path in todo:
+        d = run(start, end)
+        turns = [t for t in tail if not t['failed'] and start <= dt.datetime.fromisoformat(t['start']) < end]
+        snap = {'week': name, 'version': SNAPSHOT_VERSION, 'written': now.isoformat(),
+                **{k: d[k] for k in ('since', 'until', 'priced', 'calls', 'total', 'advisor', 'away', 'subagent_total',
+                                     'unpriced', 'rewrite_causes', 'restarts')},
+                'sessions': len(d['sessions']), 'subagents': len(d['subagents']), 'turns': len(turns),
+                'turns_ttl_gap_first': sum(t['first_call'] == 'ttl-gap' for t in turns)}
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(snap, f, indent=1)
+        try:
+            os.link(tmp, path)   # fails if another run wrote the week first: never overwritten
+        except FileExistsError:
+            pass
+        else:
+            print(f"spend-weeks: wrote {name} ({start:%Y-%m-%d} to {end:%Y-%m-%d} local, {d['calls']:,} calls) in {args.snapshot}")
+        finally:
+            os.unlink(tmp)
+    return 0
 
 
 def main(argv=None):
@@ -448,7 +718,9 @@ def main(argv=None):
     ap.add_argument('--away', type=int, default=60, metavar='MIN',
                     help='minutes after the last typed prompt that spend counts as away (default 60)')
     ap.add_argument('--tick-prompt', metavar='TEXT', help='count the turns whose prompt contains TEXT as ticks')
-    ap.add_argument('--turns', action='store_true', help='list each turn (only the ticks, with --tick-prompt)')
+    ap.add_argument('--turns', nargs='?', const=True, metavar='SESSION',
+                    help='list each turn and the turns by origin (only the ticks, with --tick-prompt); '
+                         'SESSION, an id or its start, keeps one session\'s')
     ap.add_argument('--top', type=int, default=10, help='rows per table (default 10)')
     ap.add_argument('--prices', metavar='FILE', help='JSON {model: [input, output, cache read]} over the table')
     ap.add_argument('--json', action='store_true')
@@ -458,10 +730,21 @@ def main(argv=None):
     ap.add_argument('--max-rewrites', type=int, metavar='N', help='for any one session or subagent: rewrites after a cold or broken cache '
                     '(ttl-gap or other), not compactions, which still show in the report')
     ap.add_argument('--rewrite-hint', metavar='TEXT', help='what to change, appended to each rewrite ALERT')
+    ap.add_argument('--snapshot', nargs='?', const=os.path.expanduser('~/.claude/state/spend-weeks'), metavar='DIR',
+                    help='write the last two closed weeks that DIR lacks, totals only '
+                         '(default DIR ~/.claude/state/spend-weeks); --since and --until are ignored')
     args = ap.parse_args(argv)
+    # Before any transcript is read.
+    if args.turns == '':
+        ap.error('--turns: give a session id or its start, or no value for every session')
+    if args.tick_prompt == '':
+        ap.error('--tick-prompt: give words from the tick prompt')
+    now = dt.datetime.now().astimezone()
     try:
-        return report(args, dt.datetime.now().astimezone())
-    except ValueError as e:
+        if args.snapshot:
+            return snapshot(args, now)
+        return report(args, now)[0]
+    except (ValueError, OSError) as e:
         print(f'spend-report: {e}', file=sys.stderr)
         return 2
 

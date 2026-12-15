@@ -79,6 +79,127 @@ run --tick-prompt 'comms-hub tick' --turns
 has "ticks whose prompt contains 'comms-hub tick': 1, \$6.00" "the tick is the turn its prompt started, subagents aside"
 has 'scheduled  comms-hub tick' "a cron fire is a scheduled turn"
 [[ "$OUT" != *'fix the build'* ]] && pass "--tick-prompt lists only the ticks" || fail "a non-tick turn was listed" "$OUT"
+# A message from a peer session is recorded isMeta with origin kind peer, and starts a turn;
+# any other isMeta record (a caveat, a reminder) does not.
+python3 - "$TMP/peer/proj/s.jsonl" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+day = lambda t: f'2026-10-20T{t}Z'
+T.write(sys.argv[1], [
+    T.user(day('09:00:00'), 'fix the build', 'human'),
+    T.asst(day('09:00:05'), 'p1', out=100_000),                                   # $2.00
+    T.user(day('09:30:00'), 'a caveat', None, isMeta=True),
+    T.user(day('10:00:00'), '3 items: review on #12', 'peer', isMeta=True, turnOrigin='peer'),
+    T.asst(day('10:00:05'), 'p2', out=50_000)])                                   # $1.00
+PY
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/peer" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 --turns 2>&1)
+[[ "$(grep -c '^  2026-10-20' <<< "$OUT")" == 2 && "$OUT" == *'$   1.00    1   0%    0k  s  peer  3 items'* \
+   && "$OUT" == *'$   2.00    1   0%    0k  s  human  fix the build'* ]] \
+  && pass "a peer message starts a turn of its own, charged its own calls; a caveat starts none" || fail "peer turn" "$OUT"
+
+echo "=== turns by origin, and --turns SESSION ==="
+python3 - "$TMP/origins/proj" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+d = sys.argv[1]
+day = lambda t: f'2026-10-20T{t}Z'
+tool = lambda name: [T.tool_use('u-' + name, name, {})]
+T.write(os.path.join(d, 'sess-a1.jsonl'), [
+    # user: one call, streamed, its Agent call in the first record only; 100k read, 120k context.
+    T.user(day('09:00:00'), 'look into it', 'human'),
+    T.asst(day('09:00:05'), 'a1', out=10, read=100_000, inp=20_000, content=tool('Agent')),
+    T.asst(day('09:00:06'), 'a1', out=500, read=100_000, inp=20_000, content=[{'type': 'text', 'text': 'ok'}]),
+    # An isMeta record with origin human starts no turn.
+    T.user(day('09:10:00'), 'a reminder', 'human', isMeta=True),
+    T.asst(day('09:10:05'), 'a1b', out=10, read=20_000),   # still the user's turn
+    # peer: two calls, SendMessage in the second; 30k and 50k read.
+    T.user(day('10:00:00'), '2 items', 'peer', isMeta=True, turnOrigin='peer'),
+    T.asst(day('10:00:05'), 'a2', out=10, read=30_000),
+    T.asst(day('10:00:10'), 'a3', out=10, read=50_000, content=tool('SendMessage')),
+    # task notification: no act.
+    T.user(day('11:00:00'), 'agent done', 'task-notification'),
+    T.asst(day('11:00:05'), 'a4', out=10, read=40_000),
+    # tick, a fire that also names an origin: the fire decides. It sends and reacts.
+    T.scheduled(day('12:00:00'), 'loop tick', origin={'kind': 'peer'}),
+    T.asst(day('12:00:05'), 'a5', out=10, read=60_000,
+           content=tool('mcp__slack__slack_send_message') + tool('mcp__slack__add_reaction') + tool('mcp__hub__SendMessage') + tool('Bash')),
+    # other: an SDK turn.
+    T.user(day('13:00:00'), 'from the sdk', None, turnOrigin='sdk'),
+    T.asst(day('13:00:05'), 'a6', out=10, read=10_000)])
+# A second session whose id starts the same way. Its user turn makes three Agent/Task calls in one
+# message (three spawns), posts once, and only reads reactions; a record whose content is no list
+# is read, not a crash.
+T.write(os.path.join(d, 'sess-a2.jsonl'), [
+    T.user(day('14:00:00'), 'hi', 'human'),
+    T.asst(day('14:00:05'), 'b1', out=10, content=[T.tool_use('u-g1', 'Agent', {}), T.tool_use('u-g2', 'Agent', {}),
+                                                    T.tool_use('u-g3', 'Task', {}), T.tool_use('u-p', 'mcp__x__post_message', {}),
+                                                    T.tool_use('u-r', 'mcp__slack__slack_get_reactions', {})]),
+    T.asst(day('14:00:10'), 'b2', out=10, content=5),
+    # A peer by turnOrigin alone, quoting the tick text; then a system isMeta record, inside its turn.
+    T.user(day('15:00:00'), 'loop tick, quoted by a peer', None, isMeta=True, turnOrigin='peer'),
+    T.asst(day('15:00:05'), 'b3', out=10),
+    T.user(day('15:30:00'), 'a system note', None, isMeta=True, turnOrigin='system'),
+    T.asst(day('15:30:05'), 'b4', out=10),
+    # The other spelling of a task notification: it schedules a message and reacts.
+    T.user(day('16:00:00'), 'agent done', 'task_notification'),
+    T.asst(day('16:00:05'), 'b5', out=10, content=[T.tool_use('u-s', 'mcp__slack__slack_schedule_message', {}),
+                                                    T.tool_use('u-k', 'slack_react', {})])])
+# A third session: an Agent tool use with no id in both streamed records of one call (once),
+# and a Task whose id is no string (read, counted once).
+T.write(os.path.join(d, 'sess-b3.jsonl'), [
+    T.user(day('17:00:00'), 'spawn', None, turnOrigin='sdk'),   # other: the user median stays over two turns
+    T.asst(day('17:00:05'), 'c1', out=10, content=[{'type': 'tool_use', 'name': 'Agent', 'input': {}}]),
+    T.asst(day('17:00:06'), 'c1', out=20, content=[{'type': 'tool_use', 'name': 'Agent', 'input': {}},
+                                                    {'type': 'tool_use', 'id': {'x': 1}, 'name': 'Task', 'input': {}}])])
+# A fork subagent copying the user turn's call: its Agent call counts once.
+T.write(os.path.join(d, 'sess-a1', 'subagents', 'agent-f.jsonl'),
+        [{**T.asst(day('09:00:05'), 'a1', out=10, read=100_000, inp=20_000, content=tool('Agent')), 'isSidechain': True}])
+PY
+orun() { OUT=$(TZ=UTC python3 "$SR" --root "$TMP/origins" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 "$@" 2>&1); RC=$?; }
+orun --turns sess-a1 --json
+O=$(python3 -c 'import json,sys; o=json.loads(sys.argv[1])["origins"]
+print(json.dumps({k: [v["turns"], v["calls"], v["read"], v["per_call_read"], v["median_ctx"], [v["acts"][a] for a in ("send","route","spawn","react")], v["no_act"], dict(v["kinds"])]
+                  for k, v in o.items() if v["turns"]}, sort_keys=True))' "$OUT" 2>&1)
+WANT='{"other": [1, 1, 10000, 10000.0, 10000, [0, 0, 0, 0], 1, {"sdk": 1}], "peer": [1, 2, 80000, 40000.0, 50000, [0, 1, 0, 0], 0, {"peer": 1}], "task notification": [1, 1, 40000, 40000.0, 40000, [0, 0, 0, 0], 1, {"task-notification": 1}], "tick": [1, 1, 60000, 60000.0, 60000, [1, 1, 0, 1], 0, {"scheduled": 1}], "user": [1, 2, 120000, 60000.0, 120000, [0, 0, 1, 0], 0, {"human": 1}]}'
+[[ "$O" == "$WANT" ]] && pass "each origin's turns, calls, cache read, median context, acts and turns with no act" \
+  || fail "origins" "wanted: $WANT"$'\n'"    got:    $O"
+orun --turns sess-a1
+has '  user: 1, ' "the text has a line per origin"
+has '  other (sdk 1): 1, ' "other names its kinds"
+has 'acts from: ' "and the tools its acts were matched from"
+[[ "$OUT" == *'Agent 1'* && "$OUT" == *', SendMessage 1'* && "$OUT" == *'mcp__hub__SendMessage 1'* && "$OUT" == *'mcp__slack__slack_send_message 1'* && "$OUT" == *'mcp__slack__add_reaction 1'* && "$OUT" != *'Bash'* ]] \
+  && pass "a fork's copy of a call adds no act; Bash is no act" || fail "act tools" "$OUT"
+orun --turns sess-a; [[ $RC -eq 2 && "$OUT" == *'--turns sess-a: 2 sessions with a turn in the window start with that'* ]] \
+  && pass "--turns with a prefix two sessions share: exit 2, said" || fail "ambiguous session (rc=$RC)" "$OUT"
+orun --turns nope; [[ $RC -eq 2 && "$OUT" == *'--turns nope: no session'* ]] && pass "--turns with no such session: exit 2" || fail "no session (rc=$RC)" "$OUT"
+orun --turns; [[ "$(grep -c '^  2026-10-20' <<< "$OUT")" == 9 && "$OUT" == *'  user: 2, '* ]] \
+  && pass "plain --turns lists every session's turns and their origins" || fail "plain --turns" "$OUT"
+orun --turns --json
+M=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["origins"]["user"]["median_ctx"])' "$OUT" 2>&1)
+[[ "$M" == 0 ]] && pass "the median of two turns' contexts (0 and 120k) is the lower" || fail "median" "$M"
+orun --turns sess-a2 --json
+O=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); o=d["origins"]
+print(json.dumps([{k: [v["turns"], v["calls"], [v["acts"][a] for a in ("send","route","spawn","react")]] for k, v in o.items() if v["turns"]}, d["act_tools"]], sort_keys=True))' "$OUT" 2>&1)
+WANT2='[{"peer": [1, 2, [0, 0, 0, 0]], "task notification": [1, 1, [1, 0, 0, 1]], "user": [1, 2, [1, 0, 3, 0]]}, {"Agent": 2, "Task": 1, "mcp__slack__slack_schedule_message": 1, "mcp__x__post_message": 1, "slack_react": 1}]'
+[[ "$O" == "$WANT2" ]] && pass "one session: three spawns in one message, a peer by turnOrigin, a system note inside its turn, task_notification; acts from this session only" \
+  || fail "second session" "wanted: $WANT2"$'\n'"    got:    $O"
+orun --turns sess-a1
+[[ "$(grep '^  user: ' <<< "$OUT")" == '  user: 1, $0.11, 2 calls, 120k read, 60k a call, 120k, 0/0/1/0, 0 with no act' ]] \
+  && pass "an origin's whole line: turns, cost, calls, read, per call, median context, acts, no act" || fail "user line" "$(grep '^  user: ' <<< "$OUT")"
+[[ "$OUT" != *post_message* ]] && pass "the acts line names this session's tools only" || fail "acts narrowed" "$OUT"
+orun --turns ''; [[ $RC -eq 2 && "$OUT" == *'--turns: give a session id'* ]] && pass "--turns with an empty id: exit 2" || fail "empty --turns (rc=$RC)" "$OUT"
+orun --tick-prompt ''; [[ $RC -eq 2 && "$OUT" == *'--tick-prompt: give words'* ]] && pass "--tick-prompt with no words: exit 2" || fail "empty --tick-prompt (rc=$RC)" "$OUT"
+orun --turns sess-b3 --json
+B=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["origins"]["other"]["acts"]["spawn"], json.dumps(d["act_tools"], sort_keys=True))' "$OUT" 2>&1)
+[[ "$B" == '2 {"Agent": 1, "Task": 1}' ]] && pass "a tool use with no id, in two streamed records, counts once; an id that is no string is read" \
+  || fail "no-id tool uses" "$B"
+orun --tick-prompt 'loop tick' --turns
+[[ "$(grep 'acts from:' <<< "$OUT")" == *'mcp__hub__SendMessage 1'* && "$(grep 'acts from:' <<< "$OUT")" != *Agent* ]] \
+  && pass "--tick-prompt narrows the acts line to the ticks' tools" || fail "tick acts" "$(grep 'acts from:' <<< "$OUT")"
+orun --tick-prompt 'loop tick'; [[ "$OUT" == *"ticks whose prompt contains 'loop tick': 1,"* ]] \
+  && pass "a peer's message quoting the tick text is no tick" || fail "peer tick" "$(grep ticks <<< "$OUT")"
 
 echo "=== alerts ==="
 run --max-away 5
@@ -276,6 +397,220 @@ OUT=$(sr_root edge --max-rewrites 0); RC=$?
   && pass "an other rewrite is counted and named on the alert line" || fail "other on the alert (rc=$RC)" "$OUT"
 OUT=$(python3 "$SR" --help 2>&1)
 has 'or other), not compactions' "--help says --max-rewrites leaves compactions out"
+
+echo "=== --snapshot: the last two closed weeks, totals only, never rewritten ==="
+# Calls around this week's Monday 00:00 UTC (TZ=UTC below): the bounds hold [Monday, next Monday).
+EXP=$(python3 - "$TMP/weeks/root" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import datetime as dt, os, sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+utc = dt.timezone.utc
+today = dt.datetime.now(utc).date()
+mon = dt.datetime.combine(today - dt.timedelta(days=today.weekday()), dt.time(), utc)
+s = dt.timedelta(seconds=1)
+d = os.path.join(sys.argv[1], 'proj-secret')
+T.write(os.path.join(d, 'sess-secret.jsonl'), [
+    T.user(mon - dt.timedelta(days=10), 'CANARY-7f3a91c2 fix the build', 'human'),
+    T.asst(mon - dt.timedelta(days=10) + s, 'a', out=1_000_000),            # the week before: $20
+    T.asst(mon - dt.timedelta(days=7), 'b', out=500_000),                   # last week's first second: $10
+    T.asst(mon - s, 'c', out=250_000),                                      # its last second: $5
+    T.asst(mon, 'd', out=100_000)])                                         # this week: in neither
+name = lambda m: '%d-W%02d' % m.isocalendar()[:2]
+print(name(mon - dt.timedelta(days=14)), name(mon - dt.timedelta(days=7)))
+PY
+)
+read -r OLDW NEWW <<< "$EXP"
+D="$TMP/weeks/out"
+snap() { OUT=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot "$D" "$@" 2>&1); RC=$?; }
+snap --max-away 0
+[[ $RC -eq 0 && "$OUT" == "spend-weeks: wrote $OLDW ("*"1 calls) in $D"$'\n'"spend-weeks: wrote $NEWW ("*"2 calls) in $D" ]] \
+  && pass "both closed weeks written, older first, exit 0 whatever --max-away says" || fail "first snapshot (rc=$RC)" "$OUT"
+wk() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["week"], d["calls"], "%.2f" % sum(d["total"].values()), d["sessions"], d["turns"], d["version"], "%.2f" % sum(d["subagent_total"].values()))' "$D/$1.json" 2>&1; }
+[[ "$(wk "$OLDW")" == "$OLDW 1 20.00 1 1 2 0.00" && "$(wk "$NEWW")" == "$NEWW 2 15.00 1 0 2 0.00" ]] \
+  && pass "a week holds Monday 00:00 and not the next Monday 00:00, and its snapshot version" || fail "week bounds" "$(wk "$OLDW") / $(wk "$NEWW")"
+! grep -rqE 'secret|CANARY|fix the build' "$D" && pass "a snapshot names no session, project or prompt" || fail "names in a snapshot" "$(cat "$D"/*)"
+K=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))
+need = ["total", "advisor", "away", "subagent_total", "rewrite_causes", "restarts", "turns_ttl_gap_first", "priced", "unpriced", "version"]
+print([k for k in need if k not in d] or sorted(d["total"]), d["restarts"]["bursts"]["count"], sorted(d["rewrite_causes"]))' "$D/$NEWW.json" 2>&1)
+[[ "$K" == "['input', 'output', 'read', 'write'] 0 ['main', 'subagents']" ]] && pass "a snapshot holds every field the checkup reads" || fail "snapshot fields" "$K"
+SUM=$(cat "$D"/* | cksum)
+snap
+[[ $RC -eq 0 && -z "$OUT" && "$(cat "$D"/* | cksum)" == "$SUM" ]] && pass "both there: nothing printed, nothing rewritten" || fail "second run (rc=$RC)" "$OUT"
+snap --prices "$TMP/weeks/no-such-prices.json"
+[[ $RC -eq 0 && -z "$OUT" ]] && pass "both there: no report runs (a --prices file that is not there goes unread)" || fail "no read (rc=$RC)" "$OUT"
+# A second writer that got there between the check and the write: its week is kept.
+OUT=$(TZ=UTC python3 - "$SR" "$TMP/weeks/root" "$D" <<'PY' 2>&1
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('sr', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+real = os.path.exists
+os.path.exists = lambda p: False if str(p).endswith('.json') else real(p)   # each week looks missing
+before = {n: open(os.path.join(sys.argv[3], n)).read() for n in os.listdir(sys.argv[3])}
+rc = m.main(['--root', sys.argv[2], '--snapshot', sys.argv[3]])
+after = {n: open(os.path.join(sys.argv[3], n)).read() for n in os.listdir(sys.argv[3])}
+print(rc, before == after, sorted(after) == sorted(before))
+PY
+)
+[[ "$OUT" == "0 True True" ]] && pass "a week another run wrote first is never replaced" || fail "link race" "$OUT"
+rm "$D/$OLDW.json"; echo '{"week": "kept"}' > "$D/$NEWW.json"; snap
+[[ "$OUT" == "spend-weeks: wrote $OLDW "* && "$OUT" != *"$NEWW"* && "$(cat "$D/$NEWW.json")" == '{"week": "kept"}' ]] \
+  && pass "only the missing week is written; a written one is never replaced" || fail "backfill one" "$OUT"
+OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot "$TMP/weeks/out3" --turns nope 2>&1); RC2=$?
+[[ $RC2 -eq 0 && "$OUT2" == "spend-weeks: wrote $OLDW "*"spend-weeks: wrote $NEWW "* ]] && pass "--turns SESSION does not narrow a snapshot" \
+  || fail "snapshot with --turns (rc=$RC2)" "$OUT2"
+# A folder it cannot write: exit 2, and load() is never called (it raises here if it is).
+RO="$TMP/weeks/readonly"; mkdir -p "$RO"; chmod 555 "$RO"
+OUT2=$(TZ=UTC python3 - "$SR" "$TMP/weeks/root" "$RO" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('sr', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+def no_read(*a):
+    raise RuntimeError('load was called')
+m.load = no_read
+sys.exit(m.main(['--root', sys.argv[2], '--snapshot', sys.argv[3]]))
+PY
+); RC2=$?
+chmod 755 "$RO"
+[[ $RC2 -eq 2 && "$OUT2" == *"$RO is not writable, so no week was read"* && "$OUT2" != *'load was called'* ]] \
+  && pass "a folder it cannot write: exit 2 before any transcript is read" || fail "read-only folder (rc=$RC2)" "$OUT2"
+# The same folder holding both weeks: nothing to write, so nothing said, exit 0.
+cp "$D/$OLDW.json" "$D/$NEWW.json" "$RO/"; chmod 555 "$RO"
+OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot "$RO" 2>&1); RC2=$?
+chmod 755 "$RO"
+[[ $RC2 -eq 0 && -z "$OUT2" ]] && pass "a read-only folder that holds both weeks: exit 0, nothing said" || fail "read-only, both there (rc=$RC2)" "$OUT2"
+OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot /dev/null/x 2>&1); RC2=$?
+[[ $RC2 -eq 2 && "$OUT2" == 'spend-report: '* && "$OUT2" != *Traceback* ]] && pass "a folder it cannot make: exit 2, named, no traceback" \
+  || fail "unwritable (rc=$RC2)" "$OUT2"
+# Turns around the Monday bounds, and which cause a turn's first call had (TZ=UTC).
+EXP=$(python3 - "$TMP/weeks/root2" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import datetime as dt, os, sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+utc = dt.timezone.utc
+today = dt.datetime.now(utc).date()
+mon = dt.datetime.combine(today - dt.timedelta(days=today.weekday()), dt.time(), utc)
+d, s, day = dt.timedelta(days=1), dt.timedelta(seconds=1), dt.timedelta(days=1)
+T.write(os.path.join(sys.argv[1], 'proj', 'sess-b.jsonl'), [
+    T.asst(mon - 13 * day, 'p0', w1=100_000),
+    T.user(mon - 12 * day, 'one', 'human'), T.asst(mon - 12 * day + s, 'p1', w1=100_000),          # 2 weeks back: ttl-gap first
+    T.user(mon - 7 * day - 10 * s, 'two', 'human'), T.asst(mon - 7 * day + 5 * s, 'p2', out=1000),  # typed in it, answered in the next
+    T.user(mon - 5 * day, 'three', 'human'), T.asst(mon - 5 * day + s, 'p3', w1=100_000),           # last week: ttl-gap first
+    T.asst(mon - 4 * day, 'p4', w1=100_000),
+    T.boundary(mon - 4 * day + 60 * s, preTokens=100_000),
+    T.user(mon - 4 * day + 120 * s, 'four', 'human'), T.asst(mon - 4 * day + 121 * s, 'p5', w1=100_000),  # compaction first
+    T.user(mon - 3 * day, 'five', 'human'), T.asst(mon - 3 * day + s, 'p6', w1=100_000),            # ttl-gap first
+    T.user(mon - 2 * day, 'failed', 'human'), T.asst(mon - 2 * day + s, 'p8', model='<synthetic>'),  # an API error: no turn
+    T.user(mon - 10 * s, 'six', 'human'), T.asst(mon + 5 * s, 'p7', out=1000)])                      # typed Sunday, answered Monday
+name = lambda m: '%d-W%02d' % m.isocalendar()[:2]
+print(name(mon - 14 * day), name(mon - 7 * day))
+PY
+)
+read -r OLDW NEWW <<< "$EXP"
+D2="$TMP/weeks/out2"
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root2" --snapshot "$D2" 2>&1)
+tw() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["turns"], d["turns_ttl_gap_first"])' "$D2/$1.json" 2>&1; }
+[[ "$(tw "$OLDW")" == "2 1" && "$(tw "$NEWW")" == "4 2" ]] \
+  && pass "a turn typed before Monday 00:00 and answered after counts in the week it was typed; ttl-gap first, not compaction" \
+  || fail "turn bounds" "$(tw "$OLDW") / $(tw "$NEWW") $OUT"
+
+# The week bounds themselves: a DST change inside a week, and an ISO year with 53 weeks.
+OUT=$(TZ=America/Los_Angeles python3 - "$SR" <<'PY' 2>&1
+import datetime as dt, importlib.util, sys
+spec = importlib.util.spec_from_file_location('sr', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+for now in (dt.datetime(2026, 11, 9, 12).astimezone(), dt.datetime(2027, 1, 6, 12).astimezone()):
+    print('; '.join(f'{n} {a.isoformat()} {b.isoformat()}' for n, a, b in m.closed_weeks(now)))
+PY
+)
+[[ "$OUT" == *'2026-W44 2026-10-26T00:00:00-07:00 2026-11-02T00:00:00-08:00; 2026-W45 2026-11-02T00:00:00-08:00 2026-11-09T00:00:00-08:00'* ]] \
+  && pass "a week across the DST change runs local Monday 00:00 to Monday 00:00" || fail "DST week" "$OUT"
+[[ "$OUT" == *'2026-W52 2026-12-21T00:00:00-08:00 2026-12-28T00:00:00-08:00; 2026-W53 2026-12-28T00:00:00-08:00 2027-01-04T00:00:00-08:00'* ]] \
+  && pass "the week of 2026-12-28 is 2026-W53" || fail "ISO week 53" "$OUT"
+
+echo "=== restarts: idle gaps, bursts, compactions after the TTL ==="
+# Main sessions write 1 h (100k each, Opus 5.5: a rewrite's write $0.80, warm read $0.02,
+# so $0.78 over warm), except E, which writes 5 min ($0.50 - $0.02 = $0.48).
+python3 - "$TMP/restarts/proj" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import os, sys, datetime as dt
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+d = sys.argv[1]
+base = dt.datetime(2026, 10, 20, 0, 0, tzinfo=dt.timezone.utc)
+at = lambda h, m=0, s=0: base + dt.timedelta(hours=h, minutes=m, seconds=s)
+n = iter(range(1000))
+call = lambda t, **kw: T.asst(t, f'm{next(n)}', **({'w1': 100_000} if not kw else kw))
+put = lambda name, rows: T.write(os.path.join(d, name + '.jsonl'), rows)
+put('A', [call(at(0)), call(at(10))])                  # exactly 10 h: 3-10 h
+put('B', [call(at(0, 30)), call(at(10, 15))])          # 9 h 45: 3-10 h, 15 min after A
+put('C', [call(at(7, 35)), call(at(10, 35))])          # exactly 3 h: 1-3 h, exactly 20 min after B, 35 after A
+put('D', [call(at(8)), call(at(11, 0, 1))])            # 3 h and 1 s: 3-10 h, 25 min after C: alone
+put('E2', [call(at(9, 58), w5=100_000), call(at(10, 5), w5=100_000), call(at(10, 12), w5=100_000)])  # twice in the burst
+put('E', [call(at(12), w5=100_000), call(at(12, 10), w5=100_000), call(at(12, 20), w5=100_000)])  # one session twice
+put('F', [call(at(1)), call(at(14))])                  # 13 h: 10 h+
+# A subagent (5 min writes) of session G: 6 min idle, then 64 min; then a compaction after its TTL.
+T.write(os.path.join(d, 'G', 'subagents', 'agent-x.jsonl'), [
+    call(at(9, 55), w5=100_000), call(at(10, 1), w5=100_000), call(at(11, 5), w5=100_000),
+    T.boundary(at(11, 20), preTokens=900_000)])
+# H: compactions. 2 h idle (counted; the call before is Opus 5.5, the one after Sonnet 5.5),
+# 29 min (inside the TTL), 3 h precomputed, exactly 60 min (not past the TTL).
+h2 = T.boundary(at(2), 'manual', preTokens=400_000)
+put('H', [T.asst(at(0), 'm-h0', w1=100_000), h2, call(at(2, 1), model='claude-sonnet-5-5', w1=30_000),
+          T.boundary(at(2, 30), preTokens=500_000), call(at(2, 31), w1=30_000),
+          T.boundary(at(5, 31), 'manual', preTokens=300_000, precomputed=True), call(at(5, 32), w1=30_000),
+          T.boundary(at(6, 32), preTokens=200_000), call(at(6, 33), w1=30_000)])
+# H's first call and its 2 h compaction copied into a fork: each file counts its own copy.
+put('Hfork', [T.asst(at(0), 'm-h0', w1=100_000), h2])
+# After the TTL, but no preTokens (I), or the call before on a model with no price (J): counted apart.
+put('I', [call(at(15)), T.boundary(at(17))])
+put('J', [call(at(15), model='claude-newmodel-9', w1=100_000), T.boundary(at(17), preTokens=100_000)])
+# K: 30 min after a 1 h-write call: inside its TTL. Its fork copy, whose later writes are 5 min,
+# is judged on the fork's own TTL and counts there (100k at $4).
+kb = T.boundary(at(16, 30), preTokens=100_000)
+put('K', [T.asst(at(16), 'm-k0', w1=100_000), kb])
+put('Kfork', [T.asst(at(16), 'm-k0', w1=100_000), kb, call(at(16, 40), w5=150_000), call(at(16, 44), w5=150_000)])
+# M: 90 min after its call, 150k at $4.
+put('M', [call(at(21)), T.boundary(at(22, 30), preTokens=150_000)])
+# The call before in fast mode: 100k at $8 (2 x $4).
+put('L', [call(at(18), speed='fast', w1=100_000), T.boundary(at(20), preTokens=100_000)])
+PY
+restarts() {  # [since] -> the restarts JSON, money rounded to cents
+  TZ=UTC python3 "$SR" --root "$TMP/restarts" --since "${1:-2026-10-20T00:00:00+00:00}" --until 2026-10-21T00:00:00+00:00 --json \
+    | python3 -c 'import json,sys; r=json.load(sys.stdin)["restarts"]
+g=lambda x: {b: [v["calls"], v["tokens"], round(v["excess"], 2)] for b, v in x.items() if v["calls"]}
+print(json.dumps({"main": g(r["gaps"]["main"]), "sub": g(r["gaps"]["subagents"]),
+  "bursts": [r["bursts"]["count"], r["bursts"]["sessions"], round(r["bursts"]["excess"], 2)],
+  "compactions": [r["idle_compactions"][k] if k != "estimate" else round(r["idle_compactions"][k], 2)
+                  for k in ("count", "tokens", "estimate", "precomputed", "unsized")]}, sort_keys=True))'
+}
+want_restarts() {  # KEY WANT WHY [since]
+  local got; got=$(restarts "${4:-}" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)[sys.argv[1]]))' "$1" 2>&1)
+  [[ "$got" == "$2" ]] && pass "$3" || fail "$3" "wanted: $2"$'\n'"    got:    $got"
+}
+want_restarts main '{"1-3 h": [1, 100000, 0.78], "10 h+": [1, 100000, 0.78], "3-10 h": [3, 300000, 2.34], "to 1 h": [4, 400000, 1.92]}' \
+  "main ttl-gap rewrites by idle gap, each top inclusive (3 h is 1-3 h, 10 h is 3-10 h), priced over a warm read"
+want_restarts sub '{"1-3 h": [1, 100000, 0.48], "to 1 h": [1, 100000, 0.48]}' "a subagent's rewrites get buckets of their own"
+want_restarts bursts '[1, [4], 3.3]' \
+  "one burst of 4 sessions (5 rewrites): A, E2 twice, B, C each within 20 min of the one before; D alone; E is one session; the subagent's are not main"
+want_restarts compactions '[5, 1150000, 5.0, 1, 2]' \
+  "after the TTL, in each file on its own TTL (a fork's copy too), at the call before's price and speed; inside or at the TTL not; precomputed and unsized apart; a subagent's not"
+want_restarts compactions '[3, 350000, 1.8, 1, 2]' "a compaction before --since is not counted" 2026-10-20T03:00:00+00:00
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/restarts" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 2>&1)
+has '  main sessions: to 1 h 4 calls 400k $1.92, 1-3 h 1 calls 100k $0.78, 3-10 h 3 calls 300k $2.34, 10 h+ 1 calls 100k $0.78' \
+  "the text gives each bucket's calls, tokens and cost over warm"
+has '  subagents:     to 1 h 1 calls 100k $0.48, 1-3 h 1 calls 100k $0.48, 3-10 h 0 calls 0 $0.00, 10 h+ 0 calls 0 $0.00' "for subagents too"
+has 'from 2 sessions or more): 1, up to 4 sessions, $3.30 over warm' "and the bursts"
+has 'compactions in main sessions after the TTL lapsed: 5, 1.1M tokens of history read uncached, est. $5.00 at input prices, in no transcript call; 1 more precomputed, 2 more with no preTokens or an unpriced model' \
+  "and the compactions, as an estimate"
+# Claude Haiku 5.5 past 100k tokens of context: the warm read is priced at the call's own tier.
+python3 - "$TMP/tier/proj/s/subagents/agent-h.jsonl" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+m = 'claude-haiku-5-5'
+T.write(sys.argv[1], [T.asst('2026-10-20T09:00:00Z', 'h1', model=m, w5=60_000),
+                      T.asst('2026-10-20T11:00:00Z', 'h2', model=m, read=50_000, w5=60_000)])
+PY
+# 60k written at $0.625 = $0.0375, less 60k read at the 110k tier's $0.05 = $0.003.
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/tier" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 --json \
+  | python3 -c 'import json,sys; print("%.4f" % json.load(sys.stdin)["restarts"]["gaps"]["subagents"]["1-3 h"]["excess"])')
+[[ "$OUT" == 0.0345 ]] && pass "a rewrite's warm read is priced at its whole context's tier" || fail "tier" "$OUT"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

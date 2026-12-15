@@ -9,7 +9,7 @@
 # --no-cli. Uses --repo DIR, else $HARNESS_UPDATE_CLONE or ~/.claude/harness-src.
 # --full gates the install on every doctor suite, not the smoke set.
 # Refuses local changes or commits; never resets or replaces work the tag lacks.
-# Once a day it first records disk use for session-start (disk-space.py stamp).
+# First, disk use once a day (disk-space.py stamp) and closed weeks' spend (spend-report.py --snapshot).
 set -uo pipefail
 # launchd and cron start with a PATH that has no Homebrew; appended, so a
 # caller's own PATH still wins.
@@ -161,6 +161,24 @@ disk_stamp() {
   return 0
 }
 
+# Each run, beside disk_stamp: the last two closed weeks' spend totals that
+# ~/.claude/state/spend-weeks lacks, for harness-checkup's week-over-week lines.
+# spend-report.py returns at once, reading no transcript, once both are there; the
+# first run reads two weeks of them. Never fails the run.
+spend_weeks() {
+  local tool="$HOME/.claude/spend-report.py" out
+  [[ -f "$tool" ]] || return 0
+  local l
+  if out=$(python3 "$tool" --snapshot "$HOME/.claude/state/spend-weeks" 2>&1); then
+    [[ -z "$out" ]] || while IFS= read -r l; do say "$l"; done <<< "$out"
+  else
+    while IFS= read -r l; do
+      if [[ "$l" == spend-report:* ]]; then say "$l"; else say "spend-report: $l"; fi
+    done <<< "${out:-no week written}"
+  fi
+  return 0
+}
+
 # Desktop notification, as hooks/notify.sh: osascript with the text as arguments,
 # else notify-send. CLAUDE_NOTIFY_DRY_RUN prints it instead (test seam).
 notify_desktop() {
@@ -222,6 +240,7 @@ disk_notify() {
 
 update() {
   disk_stamp
+  spend_weeks
   if [[ "$CLI" == 1 ]]; then cli_update; fi
   find_repo
   if ! git -C "$REPO" fetch --tags --quiet origin 2>>"$LOG"; then

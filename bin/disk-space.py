@@ -1440,22 +1440,24 @@ def cmd_stamp(a):
     timed out writes nothing, so a warning never reads a zero that was not measured."""
     now = time.time()
     jobs = os.path.normpath(a.jobs)
-    jobs_bytes, partial = 0, False
+    jobs_bytes, jobs_count, partial = 0, 0, False
     if os.path.isdir(jobs):
         _, jobs_bytes, note = du_children(jobs)
         if jobs_bytes is None:
             print("disk-space: not stamped: %s" % note, file=sys.stderr)
             return 1
         partial = partial or bool(note)
+        # As `report` counts them, so harness-checkup can read the stamp in its place.
+        jobs_count = sum(is_job(jobs, n) for n in os.listdir(jobs))
     r = bazel_report(a.root)
     if r["exists"] and r["total_bytes"] is None:
         print("disk-space: not stamped: %s" % r["du_note"], file=sys.stderr)
         return 1
     partial = partial or bool(r["du_note"])
-    lines = ["jobs_bytes=%d" % jobs_bytes, "bazel_bytes=%d" % (r["total_bytes"] or 0),
+    lines = ["jobs_bytes=%d" % jobs_bytes, "jobs_count=%d" % jobs_count, "bazel_bytes=%d" % (r["total_bytes"] or 0),
              "orphan_bytes=%d" % r["orphan_bytes"], "orphans=%d" % r["orphans"], "partial=%d" % partial,
              "measured=%d" % now, "date=%s" % time.strftime("%Y-%m-%d", time.localtime(now)),
-             "jobs_dir=%s" % jobs, "bazel_root=%s" % r["root"]]
+             "jobs_dir=%s" % jobs, "projects_dir=%s" % os.path.normpath(a.projects), "bazel_root=%s" % r["root"]]
     # session-start names its own session from these; an older one skips them (not a number).
     big = big_transcripts(a.projects, a.transcript_mb * 1e6, limit=None)
     lines += ["transcript=%s %d %d" % (t["session"], t["bytes"], t["compactions"])
@@ -1467,6 +1469,7 @@ def cmd_stamp(a):
         lines.append("transcripts_idle=%d %d %d" % (len(cands), sum(c["bytes"] + c["folder_bytes"] for c in cands),
                                                     round(a.days)))
     lines.append("transcript_mb=%d" % round(a.transcript_mb))
+    lines.append("transcripts_big=%d" % len(big))   # all of them, where transcript= lists ten
     ms, n = guard_p90(a.timing_log)
     if ms is not None:
         lines += ["guard_p90_ms=%d" % ms, "guard_calls=%d" % n]

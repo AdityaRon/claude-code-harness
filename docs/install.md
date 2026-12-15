@@ -73,7 +73,9 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
   memory-fix.sh  memory-index.sh  memory-provenance.sh
   session-route.sh         ← which session owns this PR
   net-allowlist.sh  sandbox.sh  sandbox-trial.sh
-  spend-report.py          ← what sessions, subagents and loop ticks cost; comms-hub's tick runs it daily
+  spend-report.py          ← what sessions, subagents and loop ticks cost; comms-hub's tick runs it daily;
+                             each run of harness-update.sh has it write the last two closed weeks' totals
+                             it lacks into state/spend-weeks/ (no session, project or prompt), once each
   disk-space.py            ← what job folders and Bazel output bases hold; a run of harness-update.sh
                              writes its stamp (daily only once `harness-update.sh --schedule` is set up), and again after each install, into state/disk-usage (sizes, idle transcripts of 150 MB
                              or more, the guards' p90), which session-start reads; report also
@@ -89,7 +91,8 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
                              hook-latency.py --by-release groups guard times by the release installed
                              then, from state/install-history, a line install.sh appends each install
   harness-checkup.py       ← the three largest costs on this machine, from the tools above and
-                             each memory index; no network, no prompt text, no dollar amounts
+                             each memory index, then week over week from state/spend-weeks/;
+                             no network, no prompt text, no dollar amounts
   relocate-clones.sh       ← moves a clone out of ~/Desktop, ~/Documents or ~/Downloads
   harness-update.sh        ← moves this machine to the newest release
   harness-update.conf      ← with_cli=1 or 0, from --with-cli or --no-cli
