@@ -11,6 +11,8 @@ command -v python3 >/dev/null || { echo "  SKIP: no python3"; echo "--- Results:
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 REPO=$PWD
 P="$TMP/projects"
+# Never this machine's own slow-call log, nor its pmset log.
+export CLAUDE_GUARD_SLOW_LOG="$TMP/no-slow.log" CLAUDE_PMSET_LOG="$TMP/no-pmset.log"
 # doctor.sh run from a copy whose tests/ is empty: if a flag were not handled it
 # would run every suite, this one included, and never return.
 DOC="$TMP/doc"; mkdir -p "$DOC/tests"; cp doctor.sh "$DOC/"; ln -s "$REPO/tools" "$DOC/tools"; ln -s "$REPO/bin" "$DOC/bin"; ln -s "$REPO/hooks" "$DOC/hooks"
@@ -332,6 +334,86 @@ C=$(lat --total --days 30 --timing-log "$TL" --json | jq -c '.timing.starts_afte
 D=$(lat --total --days 50 --timing-log "$TL" --json | jq -c '.timing.starts_after_window')
 [[ "$C" == false && "$D" == true ]] \
   && pass "a call dated by its transcript (40 days back) sets how far the log reaches" || fail "transcript-dated oldest" "$C $D"
+
+echo ""
+echo "=== guard-slow.log: a call the Mac slept through is counted apart ==="
+# Rows as bash-guards writes them: at= when it read the payload, s0= the seconds since the hook
+# started (a row from before s0= has none). pmset's oldest line is 6 days back.
+SL="$TMP/slow.log" PM="$TMP/pmset.log"; NOW=$(date +%s)
+row() { printf '%s\tBash\t%s\tanswered=\tat=%s%s\n' "$1" "$2" "$3" "${4:+$'\t's0=$4}"; }
+{ row r1 $'slow=30\twaiting=git-guard' "$((NOW - 3 * 86400))" 0                 # no sleep
+  printf 'r1\tload=1.20 1.10 1.00\n'
+  row r2 $'slow=40\twaiting=env-guard' "$((NOW - 2 * 86400))" 0                 # a sleep at +20
+  row r3 $'slow=35\twaiting=rm-guard' "$((NOW - 86400))" 0                      # Wake Requests, DarkWake; a sleep at +100
+  row r3 $'stopped=TERM\tslow=120\twaiting=rm-guard' "$((NOW - 86400))" 0       # the same call stopped: counts once, at 120 s, which the +100 sleep falls in
+  row r4 $'stopped=TERM\tslow=50\twaiting=git-guard' "$((NOW - 86400 + 500))" 0
+  row r5 'startup=6' "$((NOW - 43200))" 0
+  row r6 $'slow=30\twaiting=kubectl-guard' "$((NOW - 4 * 86400))"               # no s0=: a sleep 20 s before at=
+  row r7 $'slow=30\twaiting=git-guard' "$((NOW - 40 * 86400))" 0                # outside the window
+  row r8 $'slow=30\twaiting=kubectl-guard' "$((NOW - 5 * 86400))" 0             # a sleep at its last second
+  row r9 $'slow=30\twaiting=git-guard' "$((NOW - 216000))" 5                    # began 5 s before at=; a sleep 3 s before at=
+  row r10 $'slow=30\twaiting=git-guard' "$((NOW - 7 * 86400))" 0               # older than pmset's oldest line
+} > "$SL"
+pm() { python3 -c 'import datetime as dt, sys; print(dt.datetime.fromtimestamp(int(sys.argv[1]), dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S +0000"), end="")' "$1"; }
+ev() { printf '%s %-20s\t%s\n' "$(pm "$1")" "$2" "$3"; }
+{ ev "$((NOW - 6 * 86400))" Notification 'Display is turned on'
+  ev "$((NOW - 2 * 86400 + 20))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 2 * 86400 + 21))" 'Wake Requests' '[*process=x request=Maintenance]'
+  ev "$((NOW - 86400 + 10))" 'Wake Requests' '[*process=x request=Maintenance]'
+  ev "$((NOW - 86400 + 20))" DarkWake 'DarkWake from Deep Idle'
+  ev "$((NOW - 86400 + 100))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 86400 + 520))" 'Wake Requests' '[*process=x request=Maintenance]'   # inside r4: no sleep
+  ev "$((NOW - 86400 + 530))" DarkWake 'DarkWake from Deep Idle'
+  ev "$((NOW - 86400 + 540))" Wake 'DarkWake to FullWake'
+  ev "$((NOW - 4 * 86400 - 20))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 5 * 86400 + 30))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 216000 - 3))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 5 * 86400 + 900))" Wake 'DarkWake to FullWake'
+} > "$PM"
+S=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$SL" --json | jq -c '.slow')
+[ "$S" = '{"in_window":9,"spanning_sleep":5,"not_checked":1,"sleep_source":"'"$PM"'","waiting":{"git-guard":3,"startup":1}}' ] \
+  && pass "9 calls, one per id at its longest row; 5 a sleep began during (from s0=, at the last second, a row before s0=, a stopped row); 1 older than pmset's log; Wake Requests and DarkWake start none" \
+  || fail "slow rows" "$S"
+TXT6=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$SL" 2>&1)
+WANT6="Slow calls, from guard-slow.log: 9 in the window were logged slow (still waiting CLAUDE_GUARD_SLOW seconds in, or 5 s or more starting the guards); 5 spanned a sleep, so their seconds are the sleep, not a guard; 1 not checked for a sleep (older than $PM's oldest line). The rest waited on: git-guard 3, startup 1."
+[[ "$(grep '^Slow calls' <<< "$TXT6")" == "$WANT6" ]] && pass "the text says what the rows are, how many slept and what the rest waited on" || fail "slow text" "$TXT6"
+S=$(lat --total --slow-log "$SL" --json | jq -c '.slow | [.in_window, .spanning_sleep, .not_checked, .waiting["git-guard"]]')
+[ "$S" = '[9,0,9,4]' ] && pass "no sleep log to read: every call not checked, nothing set apart" || fail "no pmset" "$S"
+[[ "$(lat --total --slow-log "$SL" 2>&1)" == *"; 9 not checked for a sleep (pmset could not be read)."* ]] && pass "and the text says so" || fail "no pmset text" ""
+: > "$TMP/empty-pmset.log"
+S=$(CLAUDE_PMSET_LOG="$TMP/empty-pmset.log" lat --total --slow-log "$SL" --json | jq -c '.slow | [.spanning_sleep, .not_checked, .sleep_source]')
+[ "$S" = '[0,9,null]' ] && pass "a pmset log with no dated line: not checked" || fail "empty pmset" "$S"
+S=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$SL" --hook rm-guard --json | jq -c '.slow | [.in_window, .waiting]')
+[ "$S" = '[1,{}]' ] && pass "--hook keeps the calls waiting on its guard" || fail "--hook slow" "$S"
+S=$(CLAUDE_PMSET_LOG="$PM" lat --total --slow-log "$TMP/none.log" --json | jq -c '.slow')
+[ "$S" = '{"in_window":0,"spanning_sleep":0,"not_checked":0,"sleep_source":null,"waiting":{}}' ] && [[ "$(lat --total --slow-log "$TMP/none.log" 2>&1)" != *"Slow calls"* ]] \
+  && pass "no slow log: nothing said, pmset not read" || fail "no slow log" "$S"
+# Each case tells one reading apart. s1: its longer row first, a sleep 60 s in (kept at 90 s, not
+# 31). s2 to s4 began 20 s before at= and ran 30 s: a sleep 25 s before at= and one 20 s after
+# fall outside the call, one 15 s before at= inside it.
+SL2="$TMP/slow2.log" PM2="$TMP/pmset2.log"
+{ row s1 $'slow=90\twaiting=env-guard' "$((NOW - 3 * 86400))" 0
+  row s1 $'slow=31\twaiting=git-guard' "$((NOW - 3 * 86400))" 0
+  row s2 $'slow=30\twaiting=kubectl-guard' "$((NOW - 2 * 86400))" 20
+  row s3 $'slow=30\twaiting=rm-guard' "$((NOW - 86400))" 20
+  row s4 $'slow=30\twaiting=git-guard' "$((NOW - 43200))" 20
+} > "$SL2"
+{ ev "$((NOW - 5 * 86400))" Notification 'Display is turned on'
+  ev "$((NOW - 3 * 86400 + 60))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 2 * 86400 - 25))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 86400 + 20))" Sleep 'Entering Sleep state due to Idle Sleep'
+  ev "$((NOW - 43200 - 15))" Sleep 'Entering Sleep state due to Idle Sleep'
+} > "$PM2"
+S=$(CLAUDE_PMSET_LOG="$PM2" lat --total --slow-log "$SL2" --json | jq -c '.slow | [.in_window, .spanning_sleep, .not_checked, .waiting]')
+[ "$S" = '[4,2,0,{"kubectl-guard":1,"rm-guard":1}]' ] \
+  && pass "a call's longest row kept when it comes first; a call checked from s0= to its end, not around at=" || fail "longest first, s0 window" "$S"
+# pmset itself: read when it exits 0, not when it fails, whatever it printed.
+FB="$TMP/fakebin"; mkdir -p "$FB"
+printf '#!/bin/sh\ncat "%s"\nexit "${FAKE_PMSET_RC:-0}"\n' "$PM2" > "$FB/pmset"; chmod +x "$FB/pmset"
+S0=$(PATH="$FB:$PATH" CLAUDE_PMSET_LOG= lat --total --slow-log "$SL2" --json | jq -c '.slow | [.spanning_sleep, .not_checked, .sleep_source]')
+S1=$(FAKE_PMSET_RC=1 PATH="$FB:$PATH" CLAUDE_PMSET_LOG= lat --total --slow-log "$SL2" --json | jq -c '.slow | [.spanning_sleep, .not_checked, .sleep_source]')
+[[ "$S0" == '[2,0,"pmset -g log"]' && "$S1" == '[0,4,null]' ]] \
+  && pass "pmset's log read when it exits 0; when it fails, nothing checked though it printed Sleep lines" || fail "pmset exit" "$S0 $S1"
 
 echo ""
 echo "=== a week whose hook records fall under a tenth of the weeks before is flagged ==="

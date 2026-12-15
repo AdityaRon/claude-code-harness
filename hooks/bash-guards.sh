@@ -183,7 +183,7 @@ bg_slow() {   # bg_slow WHAT: slow=N<tab>waiting=GUARD, stopped=SIG..., or start
   local i a="" id=${PRESET_ID:--} load=""
   for (( i = 0; i < BG_AT_I; i++ )); do a="$a,${BG_RUN[i]}"; done
   id=${id//[$'\t\n']/ }
-  { printf '%s\t%s\t%s\tanswered=%s%s\n' "$id" "${PRESET_TOOL:--}" "$1" "${a#,}" "${BG_AT:+$'\t'at=$BG_AT}" >> "$BG_SLOW_LOG"; } 2>/dev/null
+  { printf '%s\t%s\t%s\tanswered=%s%s\n' "$id" "${PRESET_TOOL:--}" "$1" "${a#,}" "${BG_AT:+$'\t'at=$BG_AT$'\t's0=$BG_S0}" >> "$BG_SLOW_LOG"; } 2>/dev/null
   if [[ -r /proc/loadavg ]]; then read -r load < /proc/loadavg; load=${load% *}; load=${load% *}
   else load=$("$BG_SYSCTL" -n vm.loadavg 2>/dev/null); load=${load//[\{\}]/}; load=${load# }; load=${load% }; fi
   { printf '%s\tload=%s\n' "$id" "${load:-?}" >> "$BG_SLOW_LOG"; } 2>/dev/null
