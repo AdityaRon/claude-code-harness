@@ -54,12 +54,28 @@ json.dump({'agentType': 'reviewer'}, open(sub[:-len('.jsonl')] + '.meta.json', '
 PY
 run() { OUT=$(TZ=UTC python3 "$SR" --root "$TMP/root" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 "$@" 2>&1); RC=$?; }
 
+echo "=== advisor calls and the tokens each sent fresh ==="
+python3 - "$TMP/adv/proj/s.jsonl" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+adv = lambda inp, w, r: {'type': 'advisor_message', 'model': 'claude-fable-5-1', 'input_tokens': inp,
+                         'cache_creation_input_tokens': w, 'cache_read_input_tokens': r, 'output_tokens': 0}
+T.write(sys.argv[1], [
+    T.user('2026-10-20T09:00:00Z', 'go', 'human'),
+    # Fresh: input and cache writes, never cache reads: 10k + 5k, then 30k + 0.
+    T.asst('2026-10-20T09:00:05Z', 'v1', out=10, iterations=[{'type': 'message', 'input_tokens': 0, 'output_tokens': 10}, adv(10_000, 5_000, 50_000)]),
+    T.asst('2026-10-20T09:01:05Z', 'v2', out=10, iterations=[{'type': 'message', 'input_tokens': 0, 'output_tokens': 10}, adv(30_000, 0, 70_000)])])
+PY
+A=$(TZ=UTC python3 "$SR" --root "$TMP/adv" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 --json | jq -c '[.advisor_calls, .advisor_fresh_tokens]')
+[ "$A" = '[2,45000]' ] && pass "two advisor calls, 45k fresh: input and cache writes, not cache reads" || fail "advisor fresh tokens" "$A"
+
 echo "=== totals ==="
 run
 # 20 + 0.03 + 0.80 + 0.002 + 1.00 + 4.00 + 1.00 (advisor) + 0.10 + 0.125 + 0.00375
 has 'total $27.06' "a streamed message counts once, at its final output, and every price applies"
 has 'output $24.00' "fast mode doubles the output price"
-has 'advisor $1.00' "the advisor iteration is priced at its own model"
+has 'advisor $1.00 (1 calls, 100k fresh tokens each)' "the advisor iteration is priced at its own model, and its fresh tokens counted"
 has 'claude-unknown-9 (1 calls)' "an unpriced model is named, not dropped silently"
 has '8 calls' "eight distinct calls in the window, the streamed one once, the unpriced one too"
 [[ $RC -eq 0 ]] && pass "no limit set, exit 0" || fail "exit $RC with no limit"
@@ -177,7 +193,7 @@ has 'transcripts, 1 calls;' "--since and --until bound the calls"
 OUT=$(python3 "$SR" --root "$TMP/root" --since yesterday 2>&1); RC=$?
 [[ $RC -eq 2 ]] && pass "a bad --since exits 2" || fail "bad --since exit $RC" "$OUT"
 run --json
-python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["calls"]==8 and d["alerts"]==[]' "$OUT" 2>/dev/null \
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["calls"]==8 and d["alerts"]==[] and (d["advisor_calls"], d["advisor_fresh_tokens"])==(1, 100000)' "$OUT" 2>/dev/null \
   && pass "--json is JSON with the same counts" || fail "--json" "$OUT"
 
 echo "=== rewrite causes ==="
@@ -381,9 +397,9 @@ snap() { OUT=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot "$D" "$@
 snap --max-away 0
 [[ $RC -eq 0 && "$OUT" == "spend-weeks: wrote $OLDW ("*"1 calls) in $D"$'\n'"spend-weeks: wrote $NEWW ("*"2 calls) in $D" ]] \
   && pass "both closed weeks written, older first, exit 0 whatever --max-away says" || fail "first snapshot (rc=$RC)" "$OUT"
-wk() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["week"], d["calls"], "%.2f" % sum(d["total"].values()), d["sessions"], d["turns"], d["version"], "%.2f" % sum(d["subagent_total"].values()))' "$D/$1.json" 2>&1; }
-[[ "$(wk "$OLDW")" == "$OLDW 1 20.00 1 1 2 0.00" && "$(wk "$NEWW")" == "$NEWW 2 15.00 1 0 2 0.00" ]] \
-  && pass "a week holds Monday 00:00 and not the next Monday 00:00, and its snapshot version" || fail "week bounds" "$(wk "$OLDW") / $(wk "$NEWW")"
+wk() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["week"], d["calls"], "%.2f" % sum(d["total"].values()), d["sessions"], d["turns"], d["version"], "%.2f" % sum(d["subagent_total"].values()), d["advisor_calls"])' "$D/$1.json" 2>&1; }
+[[ "$(wk "$OLDW")" == "$OLDW 1 20.00 1 1 2 0.00 0" && "$(wk "$NEWW")" == "$NEWW 2 15.00 1 0 2 0.00 0" ]] \
+  && pass "a week holds Monday 00:00 and not the next Monday 00:00, its snapshot version and advisor calls" || fail "week bounds" "$(wk "$OLDW") / $(wk "$NEWW")"
 ! grep -rqE 'secret|CANARY|fix the build' "$D" && pass "a snapshot names no session, project or prompt" || fail "names in a snapshot" "$(cat "$D"/*)"
 SUM=$(cat "$D"/* | cksum)
 snap
