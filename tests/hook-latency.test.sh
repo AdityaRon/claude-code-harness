@@ -58,7 +58,8 @@ rec "$T" 40 PreToolUse:Bash "~/.claude/hooks/rm-guard.sh" 63
 rec "$T" 1 PostToolUse:Bash "~/.claude/hooks/tcc-check.sh" "" hook_blocking_error
 rec "$P/proj/sess1/subagents/agent-a.jsonl" 1 PreToolUse:Bash "~/.claude/hooks/network-guard.sh" 250
 
-lat() { python3 "$REPO/bin/hook-latency.py" --projects "$P" --settings "$TMP/settings.json" --timing-log "$TMP/no-timing.log" "$@"; }
+unset CLAUDE_GUARD_DEADLINE   # the report reads it as bash-guards does; tests set it where they mean to
+lat() { python3 "$REPO/bin/hook-latency.py" --projects "$P" --settings "$TMP/settings.json" --timing-log "$TMP/no-timing.log" --installs "$TMP/no-installs" "$@"; }
 lat --json > "$TMP/day.json" 2>"$TMP/err"; RC=$?
 row() { jq -c --arg e "$1" --arg h "$2" '[.rows[] | select(.event == $e and .hook == $h)] | map([.n, .p50, .p95, .max])' "$3"; }
 
@@ -190,7 +191,7 @@ grow() { jq -c --arg g "$1" '[.guards[] | select(.guard == $g)] | map([.n, (.p50
   && pass "a guard lost every time keeps its row" || fail "always lost" "$(jq -c '.guards' <<<"$G")"
 [ "$(jq -c '[.guards[] | select(.guard == "bad")] | length' <<<"$G")" = 0 ] \
   && pass "a column the hook never writes is skipped, not counted as a failure" || fail "malformed column" "$(jq -c '.guards' <<<"$G")"
-[ "$(jq -c '.timing' <<<"$G")" = '{"lines":4,"in_window":2,"no_call_found":1,"dated_by_at":0}' ] \
+[ "$(jq -c '.timing | {lines, in_window, no_call_found, dated_by_at}' <<<"$G")" = '{"lines":4,"in_window":2,"no_call_found":1,"dated_by_at":0}' ] \
   && pass "a call older than --days is left out; a line with no call in the transcripts is counted apart" || fail "timing counts" "$(jq -c '.timing' <<<"$G")"
 [ "$(python3 "$REPO/bin/hook-latency.py" --projects "$P" --settings "$TMP/settings.json" --timing-log "$TL" --total --hook rm-guard --json | jq -c '[.guards[].guard]')" = '["rm-guard"]' ] \
   && pass "--hook keeps one guard" || fail "--hook on guards" ""
@@ -209,7 +210,7 @@ NOW=$(date +%s)
 printf 'g5\tBash\tgit-guard=0.070:0:allow\tat=%s\n' "$((NOW - 86400))" >> "$TL2"
 printf 'g6\tBash\tgit-guard=0.080:0:allow\tat=%s\n' "$((NOW - 40 * 86400))" >> "$TL2"
 G2=$(python3 "$REPO/bin/hook-latency.py" --projects "$P" --settings "$TMP/settings.json" --timing-log "$TL2" --total --json)
-[ "$(jq -c '.timing' <<<"$G2")" = '{"lines":6,"in_window":3,"no_call_found":1,"dated_by_at":1}' ] \
+[ "$(jq -c '.timing | {lines, in_window, no_call_found, dated_by_at}' <<<"$G2")" = '{"lines":6,"in_window":3,"no_call_found":1,"dated_by_at":1}' ] \
   && pass "an at= line in the window counts with no call in the transcripts; one older than --days does not" \
   || fail "at= dating" "$(jq -c '.timing' <<<"$G2")"
 [ "$(jq -c '[.guards[] | select(.guard == "git-guard")] | map([.n, (.max|round)])' <<<"$G2")" = '[[3,70]]' ] \
@@ -221,6 +222,116 @@ ORDER=$(printf '%s\n' "$TXT3" | grep -nE '^Bash guards inside bash-guards|^A too
 [[ "$TXT3" == *"A tool call's hooks run together, so it waits for its slowest hook: on Bash, bash-guards' fixed start plus its slowest guard, or subagent-cache-guard, which runs alongside."* ]] \
   && pass "the line says a call costs its slowest hook" || fail "together line" "$TXT3"
 [[ "$(lat --total 2>&1)" == *"A tool call's hooks run together"* ]] && pass "the line is there with no timing log too" || fail "together line, no log" ""
+
+echo ""
+echo "=== --by-release: each call's slowest guard, by the release installed when it ran ==="
+NOW=$(date +%s); TL4="$TMP/timing4.log"; HIST="$TMP/install-history"
+# Two installs, 5 and 2 days ago. Calls: one before both (1.5 s), two under v1.0.1 (0.2 s
+# and 1.2 s as its slowest guard), three under v1.0.2 (0.1, 0.3, 0.4 s).
+printf '%s\tv1.0.1\tabc\n%s\tv1.0.2\tdef\n' "$((NOW - 5 * 86400))" "$((NOW - 2 * 86400))" > "$HIST"
+{ printf 'r0\tBash\tgit-guard=1.500:0:allow\tat=%s\n' "$((NOW - 6 * 86400))"
+  printf 'r1\tBash\tgit-guard=0.200:0:allow\trm-guard=0.050:0:allow\tat=%s\n' "$((NOW - 4 * 86400))"
+  printf 'r2\tBash\tgit-guard=0.100:0:allow\trm-guard=1.200:0:allow\tat=%s\n' "$((NOW - 3 * 86400))"
+  for i in 1 3 4; do printf 'r%s\tBash\tgit-guard=0.%s00:0:allow\tkubectl-guard=-:lost:deny\tat=%s\n' "$((i + 2))" "$i" "$((NOW - 86400))"; done
+} > "$TL4"
+R=$(lat --total --timing-log "$TL4" --installs "$HIST" --json | jq -c '.by_release | map([.release, .n, (.p50|round), (.p95|round), .over_1s])')
+[ "$R" = '[[null,1,1500,1500,1.0],["v1.0.1",2,200,1200,0.5],["v1.0.2",3,300,400,0.0]]' ] \
+  && pass "a row per release, the calls before the first install in one; a call's time is its slowest guard" || fail "by release" "$R"
+TXT4=$(lat --total --timing-log "$TL4" --installs "$HIST" --by-release 2>&1)
+[[ "$TXT4" == *"v1.0.1"*"     2   200 ms    1.2 s     50.0%"* && "$TXT4" == *"before the first    recorded install"* ]] \
+  && pass "--by-release prints the table" || fail "by release text" "$TXT4"
+[[ "$(lat --total --timing-log "$TL4" --installs "$HIST" 2>&1)" != *"By release"* ]] && pass "and only with --by-release" || fail "by release unasked" ""
+R=$(lat --total --timing-log "$TL4" --installs "$TMP/none" --json | jq -c '.by_release | map([.release, .n])')
+[ "$R" = '[[null,6]]' ] && pass "no install history: one row" || fail "no history" "$R"
+# v1.0.2 installed twice (install.sh run again): one release. A late guard waited the 45 s
+# deadline at least; a call whose every answer was lost has no time.
+HIST2="$TMP/install-history2"; cp "$HIST" "$HIST2"; printf '%s\tv1.0.2\tdef\n' "$((NOW - 86400 - 3600))" >> "$HIST2"
+TL5="$TMP/timing5.log"; cp "$TL4" "$TL5"
+printf 'r9\tBash\tgit-guard=0.100:0:allow\trm-guard=-:late:deny\tat=%s\n' "$((NOW - 3600))" >> "$TL5"
+printf 'r10\tBash\tgit-guard=-:lost:deny\tat=%s\n' "$((NOW - 3500))" >> "$TL5"
+printf 'r11\tBash\tgit-guard=0.200:0:allow\tat=%s\n' "$((NOW - 129600))" >> "$TL5"   # between the two v1.0.2 lines
+R=$(lat --total --timing-log "$TL5" --installs "$HIST2" --json | jq -c '.by_release | map([.release, .n, (.p95|round?), .untimed])')
+[ "$R" = '[[null,1,1500,0],["v1.0.1",2,1200,0],["v1.0.2",5,45000,1]]' ] \
+  && pass "a repeated install is one release; a late guard counts as the deadline; a call with no time is counted apart" || fail "late, repeat" "$R"
+R=$(lat --total --timing-log "$TL4" --installs "$HIST" --hook rm-guard --json | jq -c '.by_release | map([.release, .n, (.p50|round?)])')
+[ "$R" = '[["v1.0.1",2,50]]' ] && pass "--hook keeps only its guards' times" || fail "--hook by release" "$R"
+# No row: one sentence that claims no cause, whatever the reason (no log, an empty log, a --hook
+# matching nothing, a guard with no dated call in the window, lines with no guard column).
+NONE='none: no call dated by at= in the window has a guard.'
+TL8="$TMP/timing8.log"; printf 'o1\tBash\tzz-guard=0.100:0:allow\tat=%s\n' "$((NOW - 10 * 86400))" > "$TL8"
+: > "$TMP/empty-timing.log"
+TL9="$TMP/timing9.log"; printf 's1\tBash\tat=%s\n' "$((NOW - 3600))" > "$TL9"   # bash-guards.skip listing every guard
+TL10="$TMP/timing10.log"; printf 'n1\tBash\tgit-guard=0.100:0:allow\n' > "$TL10"       # a guard, no at=
+NL=""
+for c in "no log:$TMP/no-timing.log" "empty log:$TMP/empty-timing.log" "no guard column:$TL9" "no at= column:$TL10"; do
+  IFS=: read -r label tl <<< "$c"
+  got=$(lat --total --days 1 --timing-log "$tl" --installs "$HIST" --by-release 2>&1 | grep '^none:')
+  [[ "$got" == "$NONE" ]] || NL="$NL [$label: $got]"
+done
+for hk in Bash zz-guard; do
+  got=$(lat --total --days 1 --timing-log "$TL8" --installs "$HIST" --hook "$hk" --by-release 2>&1 | grep '^none:')
+  [[ "$got" == "none: no call dated by at= in the window has a guard matching --hook $hk." ]] || NL="$NL [--hook $hk: $got]"
+done
+[[ -z "$NL" ]] && pass "no row: one sentence, no cause claimed, the --hook named when given" || fail "none line" "$NL"
+# Deadlines as bash-guards reads them: 30 is 30 s; 0, -5, nan, 2.5 and inf are its 45 s default.
+DLS=""
+for v in 30 0 -5 nan 2.5 inf; do
+  DLS="$DLS $v:$(CLAUDE_GUARD_DEADLINE=$v lat --total --timing-log "$TL5" --installs "$HIST2" --json | jq -c '.by_release[-1].p95 | round')"
+done
+[ "$DLS" = " 30:30000 0:45000 -5:45000 nan:45000 2.5:45000 inf:45000" ] \
+  && pass "CLAUDE_GUARD_DEADLINE read as bash-guards reads it" || fail "deadline values" "$DLS"
+# And past 64 bits, against bash-guards' own three lines run by each bash here.
+BGL=$(sed -n '/^BG_DEADLINE=\${CLAUDE_GUARD_DEADLINE/,/^BG_DEADLINE=\$((10#/p' "$REPO/hooks/bash-guards.sh")
+LONG=$(printf '7%.0s' $(seq 1 5000))
+DLX=""
+for b in $(which -a bash | sort -u); do
+  for v in 08 007 ² ٣ 9223372036854775807 9223372036854775808 18446744073709551616 99999999999999999999 "$LONG"; do
+    want=$(CLAUDE_GUARD_DEADLINE=$v "$b" -c "$BGL"$'\n''echo $BG_DEADLINE')
+    got=$(CLAUDE_GUARD_DEADLINE=$v lat --total --timing-log "$TL5" --installs "$HIST2" --json | jq -r '.timing.deadline_s')
+    [[ "$want" == "$got" ]] || DLX="$DLX [$b ${v:0:24}: bash $want, report $got]"
+  done
+done
+[[ -n "$BGL" && -n "$(which -a bash)" && -z "$DLX" ]] && pass "non-ASCII digits, past 64 bits and at 5,000 digits, the deadline is the one bash-guards' lines give" || fail "deadline wrap" "${BGL:-no lines} $DLX"
+DL=$(sed -n 's/^BG_DEADLINE=\${CLAUDE_GUARD_DEADLINE:-\([0-9][0-9]*\)}$/\1/p' "$REPO/hooks/bash-guards.sh")
+[[ -n "$DL" && "$(grep -c "^DEADLINE_S = $DL " "$REPO/bin/hook-latency.py")" == 1 \
+   && "$(grep -o 'BG_DEADLINE=[0-9][0-9]*' "$REPO/hooks/bash-guards.sh" | sort -u)" == "BG_DEADLINE=$DL" ]] \
+  && pass "the report's default deadline is bash-guards' ($DL s)" || fail "deadline default" "bash-guards $DL"
+# A call at an install's second ran under it. History out of order is read in order. Installs
+# of "unknown" or a "-dirty" tree are each their own release.
+HIST3="$TMP/install-history3"
+printf '%s\tv2\tb\n%s\tv1\ta\n' "$((NOW - 2 * 86400))" "$((NOW - 5 * 86400))" > "$HIST3"
+printf '%s\tunknown\tunknown\n%s\tunknown\tunknown\n' "$((NOW - 3600))" "$((NOW - 1800))" >> "$HIST3"
+printf '%s\tv3-dirty\tc\n%s\tv3-dirty\tc\n' "$((NOW - 900))" "$((NOW - 600))" >> "$HIST3"
+TL6="$TMP/timing6.log"
+{ printf 'a1\tBash\tgit-guard=0.100:0:allow\tat=%s\n' "$((NOW - 2 * 86400))"
+  printf 'a2\tBash\tgit-guard=0.200:0:allow\tat=%s\n' "$((NOW - 4 * 86400))"
+  printf 'a3\tBash\tgit-guard=0.300:0:allow\tat=%s\n' "$((NOW - 3000))"
+  printf 'a4\tBash\tgit-guard=0.400:0:allow\tat=%s\n' "$((NOW - 1000))"
+  printf 'a5\tBash\tgit-guard=0.500:0:allow\tat=%s\n' "$((NOW - 800))"
+  printf 'a6\tBash\tgit-guard=0.600:0:allow\tat=%s\n' "$((NOW - 500))"
+} > "$TL6"
+R=$(lat --total --timing-log "$TL6" --installs "$HIST3" --json | jq -c '.by_release | map([.release, .n, (.p50|round)])')
+[ "$R" = '[["v1",1,200],["v2",1,100],["unknown",1,300],["unknown",1,400],["v3-dirty",1,500],["v3-dirty",1,600]]' ] \
+  && pass "a call at an install's second, history out of order, two unknown and two -dirty installs: each in its release" || fail "ties, order, unknown" "$R"
+
+echo ""
+echo "=== a timing log that starts after the window's start says so ==="
+C=$(lat --total --days 5 --timing-log "$TL4" --json | jq -c '.timing | [.starts_after_window, .rotated]')
+[ "$C" = '[false,false]' ] && pass "a log reaching back past the window: not cut" || fail "not cut" "$C"
+C=$(lat --total --days 30 --timing-log "$TL4" --json | jq -c '.timing | [.starts_after_window, .rotated]')
+TXT5=$(lat --total --days 30 --timing-log "$TL4" 2>&1)
+[[ "$C" == '[true,false]' && "$TXT5" == *"The timing log's oldest dated call is "*"after the window's start"*"so this table covers only from then."* ]] \
+  && pass "its oldest call inside the window: the table says it covers only from then" || fail "cut, no .1" "$C $TXT5"
+: > "$TL4.1"
+C=$(lat --total --days 30 --timing-log "$TL4" --json | jq -c '.timing | [.starts_after_window, .rotated]')
+TXT5=$(lat --total --days 30 --timing-log "$TL4" 2>&1)
+[[ "$C" == '[true,true]' && "$(grep -cE "^The timing log's oldest dated call is [0-9-]+ [0-9:]+ UTC, after the window's start \([0-9-]+ [0-9:]+ UTC\), so this table covers only from then\.$" <<< "$TXT5")" == 1 ]] \
+  && pass "a .1 there is reported in --json, and the text claims no cause for the cut" || fail "cut, .1" "$C $TXT5"
+rm -f "$TL4.1"
+C=$(lat --total --days 30 --timing-log "$TL" --json | jq -c '.timing.starts_after_window')
+D=$(lat --total --days 50 --timing-log "$TL" --json | jq -c '.timing.starts_after_window')
+[[ "$C" == false && "$D" == true ]] \
+  && pass "a call dated by its transcript (40 days back) sets how far the log reaches" || fail "transcript-dated oldest" "$C $D"
 
 echo ""
 echo "=== a week whose hook records fall under a tenth of the weeks before is flagged ==="

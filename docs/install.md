@@ -87,7 +87,9 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
                              session-start notice
   tracker-prune.py         ← moves a tracker's settled rows to <name>-archive.md; a dry run unless --write
   permission-friction.py  hook-latency.py  hooknames.py
-                           ← which guard asks cost the most, and each hook's wall time, from transcripts
+                           ← which guard asks cost the most, and each hook's wall time, from transcripts;
+                             hook-latency.py --by-release groups guard times by the release installed
+                             then, from state/install-history, a line install.sh appends each install
   harness-checkup.py       ← the three largest costs on this machine, from the tools above and
                              each memory index, then week over week from state/spend-weeks/;
                              no network, no prompt text, no dollar amounts
