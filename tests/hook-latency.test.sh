@@ -261,9 +261,10 @@ NONE='none: no call dated by at= in the window has a guard.'
 TL8="$TMP/timing8.log"; printf 'o1\tBash\tzz-guard=0.100:0:allow\tat=%s\n' "$((NOW - 10 * 86400))" > "$TL8"
 : > "$TMP/empty-timing.log"
 TL9="$TMP/timing9.log"; printf 's1\tBash\tat=%s\n' "$((NOW - 3600))" > "$TL9"   # bash-guards.skip listing every guard
+TL10="$TMP/timing10.log"; printf 'n1\tBash\tgit-guard=0.100:0:allow\n' > "$TL10"       # a guard, no at=
 NL=""
-for c in "no log:$TMP/no-timing.log:" "empty log:$TMP/empty-timing.log:" "no guard column:$TL9:"; do
-  IFS=: read -r label tl hk <<< "$c"
+for c in "no log:$TMP/no-timing.log" "empty log:$TMP/empty-timing.log" "no guard column:$TL9" "no at= column:$TL10"; do
+  IFS=: read -r label tl <<< "$c"
   got=$(lat --total --days 1 --timing-log "$tl" --installs "$HIST" --by-release 2>&1 | grep '^none:')
   [[ "$got" == "$NONE" ]] || NL="$NL [$label: $got]"
 done
