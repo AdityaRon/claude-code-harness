@@ -311,8 +311,8 @@ for f in rules/local-*.md; do [ -e "$f" ] && RESERVED="$RESERVED $(basename "$f"
 # nothing else measures it: the index has a cap the tooling enforces, rules had
 # none. A rule that only matters for some files carries `paths:` frontmatter and
 # does not count here, because it loads only when Claude opens a matching file.
-# 5,500 from 2026-12-15 (owner's call): the two Cost rules on advisor calls and
-# background waits, 426 bytes read on every call, pay back on one avoided advisor call a week.
+# 5,500 from 2026-12-15 (owner's call): the Cost rules on advisor calls and
+# background waits, read on every call, pay back on one avoided advisor call a week.
 BUDGET="${RULES_BYTE_BUDGET:-5500}"
 LOADED=0
 for f in rules/*.md; do
