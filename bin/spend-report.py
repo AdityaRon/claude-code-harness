@@ -37,8 +37,10 @@ A burst is a run of main-session ttl-gap rewrites each within 20 min of the one 
 from two sessions or more, as when several sessions are resumed together. A compaction
 in a main session after its TTL lapsed re-reads the history uncached in a call no
 transcript records: counted from compactMetadata.preTokens and estimated at the input
-price and speed of the call before it. A boundary copied into a fork has the same uuid:
-it counts once, and only when every copy finds the TTL lapsed. Ones with precomputed: true, and ones with no
+price and speed of the call before it. It is timed from its boundary's timestamp, so one
+that began inside the TTL and ended past it counts too. A boundary is counted in its own
+transcript file: one copied into a fork counts once per copy (none of 71 on the
+maintainer's Mac in 30 days was). Ones with precomputed: true, and ones with no
 preTokens or an unpriced model, are counted apart. The cost over warm is an upper bound:
 tokens new to a turn are written even with a warm cache. In --json, `restarts` holds the
 same: `gaps` by main/subagents and bucket (calls, tokens, excess), `bursts` (count,
@@ -190,9 +192,7 @@ def load(root, oldest):
                     bounds[path].append(t)
                     cm = d.get('compactMetadata') if isinstance(d.get('compactMetadata'), dict) else {}
                     pre = cm.get('preTokens')
-                    uid = d.get('uuid')
                     compacts.append({'t': t, 'path': path, 'aid': aid,
-                                     'uuid': uid if isinstance(uid, str) and uid else f'{path}@{t.isoformat()}',
                                      'pre': pre if type(pre) is int and pre > 0 else 0,
                                      'precomputed': cm.get('precomputed') is True})
                     continue
@@ -287,24 +287,20 @@ def bursts(rewrites):
 def idle_compactions(compacts, calls, ttls, since, until, prices):
     """Compactions in main sessions after the file's TTL lapsed: count, history tokens and
     their estimated uncached cost; those precomputed, and those with no preTokens or no price
-    for the call before, apart. A boundary copied into a forked transcript has the same uuid:
-    it counts once, and only when every copy finds the TTL lapsed before it."""
+    for the call before, apart. Each file's boundaries are its own: one copied into a fork
+    counts once per copy."""
     by_path = collections.defaultdict(list)
     for c in calls:
         by_path[c['path']].append(c)
-    copies = collections.defaultdict(list)   # uuid -> the call before each copy, or None where it is not idle
+    out = {'count': 0, 'tokens': 0, 'estimate': 0.0, 'precomputed': 0, 'unsized': 0}
     for b in compacts:
         if b['aid'] or not since <= b['t'] < until:
             continue
         chain = by_path.get(b['path'], [])
         i = bisect.bisect_left([c['t'] for c in chain], b['t'])
-        idle = i > 0 and b['t'] - chain[i - 1]['t'] > ttls[b['path']]
-        copies[b['uuid']].append((b, chain[i - 1] if idle else None))
-    out = {'count': 0, 'tokens': 0, 'estimate': 0.0, 'precomputed': 0, 'unsized': 0}
-    for found in copies.values():
-        if not all(prev for _, prev in found):
+        if i == 0 or b['t'] - chain[i - 1]['t'] <= ttls[b['path']]:
             continue
-        b, prev = found[0]
+        prev = chain[i - 1]
         p = price(prev['model'], {'input_tokens': b['pre'], 'speed': prev['usage'].get('speed')}, prices)
         if b['precomputed']:
             out['precomputed'] += 1
