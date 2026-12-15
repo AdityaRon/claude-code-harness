@@ -9,7 +9,7 @@ Runs, from beside this file (installed: ~/.claude; in the clone: bin/):
                                      shares of spend
   permission-friction.py --json      time calls were held by a prompt that was then approved
   hook-latency.py --total --json     the slowest Bash guard's p95 (bash-guards' timing log)
-  disk-space.py report --json        what the job folders hold
+  disk-space.py report --json        what the job folders hold, unless the disk stamp is fresh
   harness-update.sh --scheduled      whether the daily update is installed (local files, no network)
 and reads each memory index itself against its load limit, the disk stamp's measured= epoch, and the weekly
 snapshots spend-report.py --snapshot writes (~/.claude/state/spend-weeks) for the week-over-week lines: the newest
@@ -27,7 +27,13 @@ nothing, installs nothing and uses no network: disk-space is pointed at `false` 
 `claude agents`, so job liveness reads unknown (sizes do not need it).
 
 Each step prints its name and seconds on stderr as it ends (`spend-report 141 s`), and --json
-carries them as `steps`; stdout is unchanged. Nothing is cached between runs.
+carries them as `steps`; stdout is unchanged. Nothing of its own is cached between runs, but the
+job folders' cost is read from harness-update.sh's disk stamp (~/.claude/state/disk-usage) when it
+is under STALE_STAMP_DAYS old, measured whole (partial=0), measured ~/.claude/jobs and
+~/.claude/projects (its jobs_dir= and projects_dir=), and holds measured, jobs_bytes, jobs_count,
+transcripts_big and transcript_mb: disk-space took 14 s of a 22.5 s checkup on the work machine. Its
+line then gives the stamp's age as its window, and its step `"from": "the disk stamp"` with 0
+seconds. A prune after the stamp shows at the next stamp; the window says how old this one is.
 
 Exit status: 0; 2 on a bad argument. A tool that fails is named, with its exit status, and its
 cost is left out of the ranking.
@@ -83,6 +89,28 @@ def cost(key, name, value, n, window, source, detail=''):
     line, unit, why = LINES[key]
     return {'key': key, 'name': name, 'value': value, 'unit': unit, 'line': line, 'line_source': why,
             'x': value / line, 'n': n, 'window': window, 'source': source, 'detail': detail}
+
+
+def stamp_jobs(now):
+    """The job folders' cost from the disk stamp, or None to run disk-space: when the stamp is
+    missing, older than STALE_STAMP_DAYS, from the future, partial, of other folders than the ones
+    disk-space report reads here, or lacks a field."""
+    same = lambda p, *rel: os.path.realpath(p) == os.path.realpath(os.path.join(HOME, '.claude', *rel))
+    try:
+        with open(os.path.join(HOME, '.claude', 'state', 'disk-usage')) as f:
+            kv = dict(ln.split('=', 1) for ln in f.read().splitlines() if '=' in ln)
+        v = {k: int(kv[k]) for k in ('measured', 'jobs_bytes', 'jobs_count', 'transcripts_big', 'transcript_mb')}
+        if not (same(kv['jobs_dir'], 'jobs') and same(kv['projects_dir'], 'projects')):
+            return None
+    except (OSError, KeyError, ValueError):
+        return None
+    age = now.timestamp() - v['measured']
+    if not 0 <= age < STALE_STAMP_DAYS * 86400 or kv.get('partial') != '0':
+        return None
+    ago = f'{age / 60:.0f} min' if age < 3600 else f'{age / 3600:.0f} h'
+    return cost('jobs', 'job folders on disk', v['jobs_bytes'] / 1e9, f"{v['jobs_count']} folders",
+                f'the disk stamp, measured {ago} ago', 'disk stamp (disk-space.py stamp)',
+                f"{v['transcripts_big']} transcripts at or over {v['transcript_mb']} MB")
 
 
 def ttl_gap(d, window):
@@ -346,8 +374,10 @@ def gather(days):
          lambda d: asks(d, days, window)),
         ('hook-latency', py('hook-latency.py', '--days', f'{days:g}', '--total', '--json'), env,
          lambda d: guard(d, window)),
-        ('disk-space', py('disk-space.py', 'report', '--json'), jobs_env, jobs),
     ]
+    stamped = stamp_jobs(now)
+    if not stamped:
+        steps.append(('disk-space', py('disk-space.py', 'report', '--json'), jobs_env, jobs))
     timings = []
     for name, argv, env, read in steps:
         began = time.monotonic()
@@ -368,6 +398,10 @@ def gather(days):
             costs.extend(c if isinstance(c, list) else [c])
         else:
             errors.append(f'{name}: nothing to measure in the window')
+    if stamped:
+        print('disk-space 0 s', file=sys.stderr, flush=True)
+        timings.append({'name': 'disk-space', 'seconds': 0.0, 'from': 'the disk stamp'})
+        costs.append(stamped)
     try:
         c = memory(projects)
     except (OSError, ValueError, ZeroDivisionError) as e:
