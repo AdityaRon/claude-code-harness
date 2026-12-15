@@ -672,12 +672,12 @@ def snapshot(args, now):
     file each of totals only; never rewrite one. Prints a line per week written, nothing when
     both are there (then no transcript is read). Exit 0, whatever a --max-* limit says."""
     os.makedirs(args.snapshot, exist_ok=True)
-    if not os.access(args.snapshot, os.W_OK | os.X_OK):
-        raise OSError(f'{args.snapshot} is not writable, so no week was read')
     todo = [(name, start, end, os.path.join(args.snapshot, name + '.json')) for name, start, end in closed_weeks(now)]
     todo = [w for w in todo if not os.path.exists(w[3])]
     if not todo:
         return 0
+    if not os.access(args.snapshot, os.W_OK | os.X_OK):
+        raise OSError(f'{args.snapshot} is not writable, so no week was read')
     # One read of the transcripts for every week written, from the first one's start less --away.
     data = load(args.root, todo[0][1] - dt.timedelta(minutes=args.away))
 
