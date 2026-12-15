@@ -90,8 +90,9 @@ TTL_1H, TTL_5M = dt.timedelta(hours=1), dt.timedelta(minutes=5)
 GAPS = (('to 1 h', TTL_1H), ('1-3 h', dt.timedelta(hours=3)), ('3-10 h', dt.timedelta(hours=10)), ('10 h+', None))
 BURST = dt.timedelta(minutes=20)
 # Raised when a snapshot count changes its definition: harness-checkup names a pair of weeks
-# written by different versions.
-SNAPSHOT_VERSION = 1
+# written by different versions. 2: turns count peer messages and other non-human prompts
+# (a peer's or a task notification's turn), not only typed and scheduled ones.
+SNAPSHOT_VERSION = 2
 
 
 def when(s, now):
@@ -159,26 +160,60 @@ def human(d):
     return (d.get('origin') or {}).get('kind') == 'human' or d.get('turnOrigin') == 'human'
 
 
+def origin_kind(d):
+    """The kind a turn was started by, as recorded; a cron or /loop fire is 'scheduled' first."""
+    if d.get('scheduledFireId'):
+        return 'scheduled'
+    return (d.get('origin') or {}).get('kind') or d.get('turnOrigin') or 'unknown'
+
+
+# The brief's four origins; any other kind (sdk, unknown, system) is 'other', its kinds named.
+ORIGINS = {'scheduled': 'tick', 'peer': 'peer', 'human': 'user',
+           'task-notification': 'task notification', 'task_notification': 'task notification'}
+ORIGIN_ORDER = ('tick', 'peer', 'user', 'task notification', 'other')
+ACTS = ('send', 'route', 'spawn', 'react')
+
+
+def act_of(tool):
+    """What a tool call does for a turn's outcome, by the name after its last '__': route
+    (SendMessage, to a peer session or to resume a subagent alike), spawn (Agent, Task), send
+    (a tool sending, scheduling or posting a message) or react (one adding a reaction); else None."""
+    n = tool.rsplit('__', 1)[-1]
+    if n == 'SendMessage':
+        return 'route'
+    if n in ('Agent', 'Task'):
+        return 'spawn'
+    if n.endswith(('send_message', 'schedule_message', 'post_message')):
+        return 'send'
+    if n == 'slack_react' or n.endswith('add_reaction'):
+        return 'react'
+    return None
+
+
 def prompt_of(d):
     """(kind, text) of a user record that starts a turn, or None for a tool result.
     A /loop or cron fire is recorded isMeta with a scheduledFireId: dropping every
-    isMeta prompt counted 0 ticks and $0.00 on every run, so the tick alert never fired."""
+    isMeta prompt counted 0 ticks and $0.00 on every run, so the tick alert never fired.
+    A message from a peer session is recorded isMeta too, with origin kind peer: dropping
+    it charged each peer-started turn to the turn before."""
     c = (d.get('message') or {}).get('content')
     if isinstance(c, list):
         if not c or not isinstance(c[0], dict) or c[0].get('type') == 'tool_result':
             return None
         c = ' '.join(b.get('text', '') for b in c if isinstance(b, dict) and b.get('type') == 'text')
-    if not isinstance(c, str) or (d.get('isMeta') and not d.get('scheduledFireId')) or d.get('isCompactSummary'):
+    # Of the other isMeta records only a peer's message starts a turn (by origin kind or turnOrigin):
+    # reminders and skill bodies carry neither, and arrive inside a turn.
+    by = (d.get('origin') or {}).get('kind') or d.get('turnOrigin')
+    if not isinstance(c, str) or (d.get('isMeta') and not d.get('scheduledFireId') and by != 'peer') \
+            or d.get('isCompactSummary'):
         return None
-    kind = ((d.get('origin') or {}).get('kind') or d.get('turnOrigin')
-            or ('scheduled' if d.get('scheduledFireId') else 'unknown'))
-    return kind, ' '.join(c.split())
+    return origin_kind(d), ' '.join(c.split())
 
 
 def load(root, oldest):
     """Every transcript written since `oldest`: calls, prompts, agent types, the times of
     each file's compact_boundary records, and those records' time, file and metadata."""
-    chain, synth, compacts = {}, {}, []
+    chain, synth, compacts, tools = {}, {}, [], collections.defaultdict(dict)
     prompts, agents, bounds = collections.defaultdict(list), {}, collections.defaultdict(list)
     for path in sorted(glob.glob(os.path.join(root, '**', '*.jsonl'), recursive=True)):
         try:
@@ -219,6 +254,14 @@ def load(root, oldest):
                 if not isinstance(m, dict) or not m.get('id') or not isinstance(m.get('usage'), dict):
                     continue
                 key = (m['id'], d.get('requestId'))
+                content = m.get('content')
+                for b in content if isinstance(content, list) else []:
+                    if isinstance(b, dict) and b.get('type') == 'tool_use' and isinstance(b.get('name'), str):
+                        # By its id: a call's streamed records, and a fork's copy, repeat a tool use;
+                        # three Agent calls in one message are three. One with no string id counts
+                        # once per name in its call.
+                        tid = b.get('id')
+                        tools[key][tid if isinstance(tid, str) and tid else ('no id', b['name'])] = b['name']
                 if m.get('model') == '<synthetic>':
                     if not aid:
                         synth[key] = (t, sid)
@@ -242,8 +285,9 @@ def load(root, oldest):
     for (key, _), c in chain.items():
         if key not in best or rank(c) >= rank(best[key]):
             best[key] = c
-    for c in chain.values():
+    for (key, _), c in chain.items():
         c['counted'] = False
+        c['tools'] = list(tools.get(key, {}).values())
     for c in best.values():
         c['counted'] = True
     return list(chain.values()), list(synth.values()), prompts, agents, bounds, compacts
@@ -401,7 +445,8 @@ def report(args, now, emit=True, data=None):
     tot, adv, away_acc = acc(), acc(), acc()
     sessions = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'project': ''})
     subs = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'first': None})
-    turns = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'ctx': 0, 'first': None, 'synthetic': 0})
+    turns = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'ctx': 0, 'first': None, 'synthetic': 0,
+                                             'read': 0, 'acts': collections.Counter(), 'act_tools': collections.Counter()})
     # Cache-write tokens, and each cause's rewrite calls and tokens, main sessions and subagents apart.
     causes = {g: {'written': 0, **{k: {'calls': 0, 'tokens': 0} for k in CAUSES}} for g in ('main', 'subagents')}
     gaps = {g: {b: {'calls': 0, 'tokens': 0, 'excess': 0.0} for b, _ in GAPS} for g in ('main', 'subagents')}
@@ -443,6 +488,12 @@ def report(args, now, emit=True, data=None):
             add(tr['cost'], both)
             tr['calls'] += 1
             tr['ctx'] = max(tr['ctx'], c['ctx'])
+            tr['read'] += c['usage'].get('cache_read_input_tokens') or 0
+            for name in c['tools']:
+                a_ = act_of(name)
+                if a_:
+                    tr['acts'][a_] += 1
+                    tr['act_tools'][name] += 1
             if tr['first'] is None or c['t'] < tr['first']['t']:
                 tr['first'] = c
 
@@ -512,12 +563,39 @@ def report(args, now, emit=True, data=None):
                           + (f"; {args.rewrite_hint}" if args.rewrite_hint else ''))
 
     listed = []
+    only = None
+    if isinstance(args.turns, str):
+        found = sorted({sid for sid, _ in turns if sid.startswith(args.turns)})
+        if len(found) != 1:
+            raise ValueError(f"--turns {args.turns}: {'no session' if not found else f'{len(found)} sessions'} "
+                             'with a turn in the window start with that')
+        only = found[0]
     for (sid, j), tr in turns.items():
         t, kind, text, _ = prompts[sid][j]
-        if args.tick_prompt and args.tick_prompt not in text:
+        if args.tick_prompt and (args.tick_prompt not in text or kind == 'peer') or only and sid != only:
             continue
         listed.append((t, sid, kind, text, tr))
     listed.sort(key=lambda x: x[0])
+    act_tools = collections.Counter()
+    for x in listed:
+        act_tools.update(x[4]['act_tools'])
+    origins = {o: {'turns': 0, 'calls': 0, 'read': 0, 'cost': acc(), 'ctx': [], 'acts': dict.fromkeys(ACTS, 0),
+                   'no_act': 0, 'kinds': collections.Counter()} for o in ORIGIN_ORDER}
+    for _, _, kind, _, tr in listed:
+        o = origins[ORIGINS.get(kind, 'other')]
+        o['turns'] += 1
+        o['calls'] += tr['calls']
+        o['read'] += tr['read']
+        add(o['cost'], tr['cost'])
+        o['ctx'].append(tr['ctx'])
+        o['kinds'][kind] += 1
+        for k_ in ACTS:
+            o['acts'][k_] += tr['acts'][k_]
+        o['no_act'] += not tr['acts']
+    for o in origins.values():
+        xs = sorted(o.pop('ctx'))
+        o['median_ctx'] = xs[(len(xs) - 1) // 2] if xs else 0
+        o['per_call_read'] = o['read'] / o['calls'] if o['calls'] else 0
     if args.tick_prompt:
         cost = sum(total(x[4]['cost']) for x in listed)
         n = len(listed)
@@ -543,6 +621,18 @@ def report(args, now, emit=True, data=None):
         for t, sid, kind, text, tr in listed:
             out.append(f"  {loc(t)} ${total(tr['cost']):7.2f} {tr['calls']:4d} {share(tr['cost']):3d}% "
                        f"{tr['ctx'] // 1000:4d}k  {sid[:8]}  {kind}  {text[:40]}")
+        out.append(f"\nturns by origin{' in ' + only[:8] if only else ''} (main sessions; a subagent's calls are in no turn): "
+                   'turns, cost, calls, cache read, per call, median of each turn\'s largest context, '
+                   'acts send/route/spawn/react, turns with no act')
+        for name in ORIGIN_ORDER:
+            o = origins[name]
+            if not o['turns']:
+                continue
+            label = name if name != 'other' else 'other (' + ', '.join(f'{k} {n}' for k, n in o['kinds'].most_common()) + ')'
+            out.append(f"  {label}: {o['turns']}, ${total(o['cost']):.2f}, {o['calls']} calls, {toks(o['read'])} read, "
+                       f"{toks(round(o['per_call_read']))} a call, {toks(o['median_ctx'])}, "
+                       + '/'.join(str(o['acts'][k_]) for k_ in ACTS) + f", {o['no_act']} with no act")
+        out.append('  acts from: ' + (', '.join(f'{k} {n}' for k, n in act_tools.most_common()) or 'no tool call that acts'))
     out.extend(f'ALERT: {a}' for a in alerts)
     sub_total = acc()
     for s in subs.values():
@@ -550,7 +640,7 @@ def report(args, now, emit=True, data=None):
     payload = {'since': since.isoformat(), 'until': until.isoformat(), 'priced': PRICED,
                'calls': len(rows), 'total': grand, 'advisor': adv, 'away': away_acc, 'subagent_total': sub_total,
                'unpriced': dict(unpriced), 'alerts': alerts, 'rewrite_causes': causes,
-               'restarts': restarts,
+               'restarts': restarts, 'origins': origins, 'act_tools': dict(act_tools),
                'sessions': sessions,
                'subagents': {'/'.join(k): {**v, 'first': v['first'] and v['first'].isoformat()}
                              for k, v in subs.items()},
@@ -593,7 +683,7 @@ def snapshot(args, now):
 
     def run(since, until):
         window = argparse.Namespace(**{**vars(args), 'since': since.isoformat(), 'until': until.isoformat(),
-                                       'tick_prompt': None})
+                                       'tick_prompt': None, 'turns': False})
         return report(window, now, emit=False, data=copy.deepcopy(data))[1]
     # Turns from one window reaching a day past the last week's end: a turn typed before a
     # Monday 00:00 whose first call came after counts in the week it was typed in, once.
@@ -628,7 +718,9 @@ def main(argv=None):
     ap.add_argument('--away', type=int, default=60, metavar='MIN',
                     help='minutes after the last typed prompt that spend counts as away (default 60)')
     ap.add_argument('--tick-prompt', metavar='TEXT', help='count the turns whose prompt contains TEXT as ticks')
-    ap.add_argument('--turns', action='store_true', help='list each turn (only the ticks, with --tick-prompt)')
+    ap.add_argument('--turns', nargs='?', const=True, metavar='SESSION',
+                    help='list each turn and the turns by origin (only the ticks, with --tick-prompt); '
+                         'SESSION, an id or its start, keeps one session\'s')
     ap.add_argument('--top', type=int, default=10, help='rows per table (default 10)')
     ap.add_argument('--prices', metavar='FILE', help='JSON {model: [input, output, cache read]} over the table')
     ap.add_argument('--json', action='store_true')
@@ -642,6 +734,11 @@ def main(argv=None):
                     help='write the last two closed weeks that DIR lacks, totals only '
                          '(default DIR ~/.claude/state/spend-weeks); --since and --until are ignored')
     args = ap.parse_args(argv)
+    # Before any transcript is read.
+    if args.turns == '':
+        ap.error('--turns: give a session id or its start, or no value for every session')
+    if args.tick_prompt == '':
+        ap.error('--tick-prompt: give words from the tick prompt')
     now = dt.datetime.now().astimezone()
     try:
         if args.snapshot:

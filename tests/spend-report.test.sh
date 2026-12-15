@@ -79,6 +79,127 @@ run --tick-prompt 'comms-hub tick' --turns
 has "ticks whose prompt contains 'comms-hub tick': 1, \$6.00" "the tick is the turn its prompt started, subagents aside"
 has 'scheduled  comms-hub tick' "a cron fire is a scheduled turn"
 [[ "$OUT" != *'fix the build'* ]] && pass "--tick-prompt lists only the ticks" || fail "a non-tick turn was listed" "$OUT"
+# A message from a peer session is recorded isMeta with origin kind peer, and starts a turn;
+# any other isMeta record (a caveat, a reminder) does not.
+python3 - "$TMP/peer/proj/s.jsonl" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+day = lambda t: f'2026-10-20T{t}Z'
+T.write(sys.argv[1], [
+    T.user(day('09:00:00'), 'fix the build', 'human'),
+    T.asst(day('09:00:05'), 'p1', out=100_000),                                   # $2.00
+    T.user(day('09:30:00'), 'a caveat', None, isMeta=True),
+    T.user(day('10:00:00'), '3 items: review on #12', 'peer', isMeta=True, turnOrigin='peer'),
+    T.asst(day('10:00:05'), 'p2', out=50_000)])                                   # $1.00
+PY
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/peer" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 --turns 2>&1)
+[[ "$(grep -c '^  2026-10-20' <<< "$OUT")" == 2 && "$OUT" == *'$   1.00    1   0%    0k  s  peer  3 items'* \
+   && "$OUT" == *'$   2.00    1   0%    0k  s  human  fix the build'* ]] \
+  && pass "a peer message starts a turn of its own, charged its own calls; a caveat starts none" || fail "peer turn" "$OUT"
+
+echo "=== turns by origin, and --turns SESSION ==="
+python3 - "$TMP/origins/proj" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+d = sys.argv[1]
+day = lambda t: f'2026-10-20T{t}Z'
+tool = lambda name: [T.tool_use('u-' + name, name, {})]
+T.write(os.path.join(d, 'sess-a1.jsonl'), [
+    # user: one call, streamed, its Agent call in the first record only; 100k read, 120k context.
+    T.user(day('09:00:00'), 'look into it', 'human'),
+    T.asst(day('09:00:05'), 'a1', out=10, read=100_000, inp=20_000, content=tool('Agent')),
+    T.asst(day('09:00:06'), 'a1', out=500, read=100_000, inp=20_000, content=[{'type': 'text', 'text': 'ok'}]),
+    # An isMeta record with origin human starts no turn.
+    T.user(day('09:10:00'), 'a reminder', 'human', isMeta=True),
+    T.asst(day('09:10:05'), 'a1b', out=10, read=20_000),   # still the user's turn
+    # peer: two calls, SendMessage in the second; 30k and 50k read.
+    T.user(day('10:00:00'), '2 items', 'peer', isMeta=True, turnOrigin='peer'),
+    T.asst(day('10:00:05'), 'a2', out=10, read=30_000),
+    T.asst(day('10:00:10'), 'a3', out=10, read=50_000, content=tool('SendMessage')),
+    # task notification: no act.
+    T.user(day('11:00:00'), 'agent done', 'task-notification'),
+    T.asst(day('11:00:05'), 'a4', out=10, read=40_000),
+    # tick, a fire that also names an origin: the fire decides. It sends and reacts.
+    T.scheduled(day('12:00:00'), 'loop tick', origin={'kind': 'peer'}),
+    T.asst(day('12:00:05'), 'a5', out=10, read=60_000,
+           content=tool('mcp__slack__slack_send_message') + tool('mcp__slack__add_reaction') + tool('mcp__hub__SendMessage') + tool('Bash')),
+    # other: an SDK turn.
+    T.user(day('13:00:00'), 'from the sdk', None, turnOrigin='sdk'),
+    T.asst(day('13:00:05'), 'a6', out=10, read=10_000)])
+# A second session whose id starts the same way. Its user turn makes three Agent/Task calls in one
+# message (three spawns), posts once, and only reads reactions; a record whose content is no list
+# is read, not a crash.
+T.write(os.path.join(d, 'sess-a2.jsonl'), [
+    T.user(day('14:00:00'), 'hi', 'human'),
+    T.asst(day('14:00:05'), 'b1', out=10, content=[T.tool_use('u-g1', 'Agent', {}), T.tool_use('u-g2', 'Agent', {}),
+                                                    T.tool_use('u-g3', 'Task', {}), T.tool_use('u-p', 'mcp__x__post_message', {}),
+                                                    T.tool_use('u-r', 'mcp__slack__slack_get_reactions', {})]),
+    T.asst(day('14:00:10'), 'b2', out=10, content=5),
+    # A peer by turnOrigin alone, quoting the tick text; then a system isMeta record, inside its turn.
+    T.user(day('15:00:00'), 'loop tick, quoted by a peer', None, isMeta=True, turnOrigin='peer'),
+    T.asst(day('15:00:05'), 'b3', out=10),
+    T.user(day('15:30:00'), 'a system note', None, isMeta=True, turnOrigin='system'),
+    T.asst(day('15:30:05'), 'b4', out=10),
+    # The other spelling of a task notification: it schedules a message and reacts.
+    T.user(day('16:00:00'), 'agent done', 'task_notification'),
+    T.asst(day('16:00:05'), 'b5', out=10, content=[T.tool_use('u-s', 'mcp__slack__slack_schedule_message', {}),
+                                                    T.tool_use('u-k', 'slack_react', {})])])
+# A third session: an Agent tool use with no id in both streamed records of one call (once),
+# and a Task whose id is no string (read, counted once).
+T.write(os.path.join(d, 'sess-b3.jsonl'), [
+    T.user(day('17:00:00'), 'spawn', None, turnOrigin='sdk'),   # other: the user median stays over two turns
+    T.asst(day('17:00:05'), 'c1', out=10, content=[{'type': 'tool_use', 'name': 'Agent', 'input': {}}]),
+    T.asst(day('17:00:06'), 'c1', out=20, content=[{'type': 'tool_use', 'name': 'Agent', 'input': {}},
+                                                    {'type': 'tool_use', 'id': {'x': 1}, 'name': 'Task', 'input': {}}])])
+# A fork subagent copying the user turn's call: its Agent call counts once.
+T.write(os.path.join(d, 'sess-a1', 'subagents', 'agent-f.jsonl'),
+        [{**T.asst(day('09:00:05'), 'a1', out=10, read=100_000, inp=20_000, content=tool('Agent')), 'isSidechain': True}])
+PY
+orun() { OUT=$(TZ=UTC python3 "$SR" --root "$TMP/origins" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 "$@" 2>&1); RC=$?; }
+orun --turns sess-a1 --json
+O=$(python3 -c 'import json,sys; o=json.loads(sys.argv[1])["origins"]
+print(json.dumps({k: [v["turns"], v["calls"], v["read"], v["per_call_read"], v["median_ctx"], [v["acts"][a] for a in ("send","route","spawn","react")], v["no_act"], dict(v["kinds"])]
+                  for k, v in o.items() if v["turns"]}, sort_keys=True))' "$OUT" 2>&1)
+WANT='{"other": [1, 1, 10000, 10000.0, 10000, [0, 0, 0, 0], 1, {"sdk": 1}], "peer": [1, 2, 80000, 40000.0, 50000, [0, 1, 0, 0], 0, {"peer": 1}], "task notification": [1, 1, 40000, 40000.0, 40000, [0, 0, 0, 0], 1, {"task-notification": 1}], "tick": [1, 1, 60000, 60000.0, 60000, [1, 1, 0, 1], 0, {"scheduled": 1}], "user": [1, 2, 120000, 60000.0, 120000, [0, 0, 1, 0], 0, {"human": 1}]}'
+[[ "$O" == "$WANT" ]] && pass "each origin's turns, calls, cache read, median context, acts and turns with no act" \
+  || fail "origins" "wanted: $WANT"$'\n'"    got:    $O"
+orun --turns sess-a1
+has '  user: 1, ' "the text has a line per origin"
+has '  other (sdk 1): 1, ' "other names its kinds"
+has 'acts from: ' "and the tools its acts were matched from"
+[[ "$OUT" == *'Agent 1'* && "$OUT" == *', SendMessage 1'* && "$OUT" == *'mcp__hub__SendMessage 1'* && "$OUT" == *'mcp__slack__slack_send_message 1'* && "$OUT" == *'mcp__slack__add_reaction 1'* && "$OUT" != *'Bash'* ]] \
+  && pass "a fork's copy of a call adds no act; Bash is no act" || fail "act tools" "$OUT"
+orun --turns sess-a; [[ $RC -eq 2 && "$OUT" == *'--turns sess-a: 2 sessions with a turn in the window start with that'* ]] \
+  && pass "--turns with a prefix two sessions share: exit 2, said" || fail "ambiguous session (rc=$RC)" "$OUT"
+orun --turns nope; [[ $RC -eq 2 && "$OUT" == *'--turns nope: no session'* ]] && pass "--turns with no such session: exit 2" || fail "no session (rc=$RC)" "$OUT"
+orun --turns; [[ "$(grep -c '^  2026-10-20' <<< "$OUT")" == 9 && "$OUT" == *'  user: 2, '* ]] \
+  && pass "plain --turns lists every session's turns and their origins" || fail "plain --turns" "$OUT"
+orun --turns --json
+M=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["origins"]["user"]["median_ctx"])' "$OUT" 2>&1)
+[[ "$M" == 0 ]] && pass "the median of two turns' contexts (0 and 120k) is the lower" || fail "median" "$M"
+orun --turns sess-a2 --json
+O=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); o=d["origins"]
+print(json.dumps([{k: [v["turns"], v["calls"], [v["acts"][a] for a in ("send","route","spawn","react")]] for k, v in o.items() if v["turns"]}, d["act_tools"]], sort_keys=True))' "$OUT" 2>&1)
+WANT2='[{"peer": [1, 2, [0, 0, 0, 0]], "task notification": [1, 1, [1, 0, 0, 1]], "user": [1, 2, [1, 0, 3, 0]]}, {"Agent": 2, "Task": 1, "mcp__slack__slack_schedule_message": 1, "mcp__x__post_message": 1, "slack_react": 1}]'
+[[ "$O" == "$WANT2" ]] && pass "one session: three spawns in one message, a peer by turnOrigin, a system note inside its turn, task_notification; acts from this session only" \
+  || fail "second session" "wanted: $WANT2"$'\n'"    got:    $O"
+orun --turns sess-a1
+[[ "$(grep '^  user: ' <<< "$OUT")" == '  user: 1, $0.11, 2 calls, 120k read, 60k a call, 120k, 0/0/1/0, 0 with no act' ]] \
+  && pass "an origin's whole line: turns, cost, calls, read, per call, median context, acts, no act" || fail "user line" "$(grep '^  user: ' <<< "$OUT")"
+[[ "$OUT" != *post_message* ]] && pass "the acts line names this session's tools only" || fail "acts narrowed" "$OUT"
+orun --turns ''; [[ $RC -eq 2 && "$OUT" == *'--turns: give a session id'* ]] && pass "--turns with an empty id: exit 2" || fail "empty --turns (rc=$RC)" "$OUT"
+orun --tick-prompt ''; [[ $RC -eq 2 && "$OUT" == *'--tick-prompt: give words'* ]] && pass "--tick-prompt with no words: exit 2" || fail "empty --tick-prompt (rc=$RC)" "$OUT"
+orun --turns sess-b3 --json
+B=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d["origins"]["other"]["acts"]["spawn"], json.dumps(d["act_tools"], sort_keys=True))' "$OUT" 2>&1)
+[[ "$B" == '2 {"Agent": 1, "Task": 1}' ]] && pass "a tool use with no id, in two streamed records, counts once; an id that is no string is read" \
+  || fail "no-id tool uses" "$B"
+orun --tick-prompt 'loop tick' --turns
+[[ "$(grep 'acts from:' <<< "$OUT")" == *'mcp__hub__SendMessage 1'* && "$(grep 'acts from:' <<< "$OUT")" != *Agent* ]] \
+  && pass "--tick-prompt narrows the acts line to the ticks' tools" || fail "tick acts" "$(grep 'acts from:' <<< "$OUT")"
+orun --tick-prompt 'loop tick'; [[ "$OUT" == *"ticks whose prompt contains 'loop tick': 1,"* ]] \
+  && pass "a peer's message quoting the tick text is no tick" || fail "peer tick" "$(grep ticks <<< "$OUT")"
 
 echo "=== alerts ==="
 run --max-away 5
@@ -305,7 +426,7 @@ snap --max-away 0
 [[ $RC -eq 0 && "$OUT" == "spend-weeks: wrote $OLDW ("*"1 calls) in $D"$'\n'"spend-weeks: wrote $NEWW ("*"2 calls) in $D" ]] \
   && pass "both closed weeks written, older first, exit 0 whatever --max-away says" || fail "first snapshot (rc=$RC)" "$OUT"
 wk() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["week"], d["calls"], "%.2f" % sum(d["total"].values()), d["sessions"], d["turns"], d["version"], "%.2f" % sum(d["subagent_total"].values()))' "$D/$1.json" 2>&1; }
-[[ "$(wk "$OLDW")" == "$OLDW 1 20.00 1 1 1 0.00" && "$(wk "$NEWW")" == "$NEWW 2 15.00 1 0 1 0.00" ]] \
+[[ "$(wk "$OLDW")" == "$OLDW 1 20.00 1 1 2 0.00" && "$(wk "$NEWW")" == "$NEWW 2 15.00 1 0 2 0.00" ]] \
   && pass "a week holds Monday 00:00 and not the next Monday 00:00, and its snapshot version" || fail "week bounds" "$(wk "$OLDW") / $(wk "$NEWW")"
 ! grep -rqE 'secret|CANARY|fix the build' "$D" && pass "a snapshot names no session, project or prompt" || fail "names in a snapshot" "$(cat "$D"/*)"
 K=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))
@@ -333,6 +454,9 @@ PY
 rm "$D/$OLDW.json"; echo '{"week": "kept"}' > "$D/$NEWW.json"; snap
 [[ "$OUT" == "spend-weeks: wrote $OLDW "* && "$OUT" != *"$NEWW"* && "$(cat "$D/$NEWW.json")" == '{"week": "kept"}' ]] \
   && pass "only the missing week is written; a written one is never replaced" || fail "backfill one" "$OUT"
+OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot "$TMP/weeks/out3" --turns nope 2>&1); RC2=$?
+[[ $RC2 -eq 0 && "$OUT2" == "spend-weeks: wrote $OLDW "*"spend-weeks: wrote $NEWW "* ]] && pass "--turns SESSION does not narrow a snapshot" \
+  || fail "snapshot with --turns (rc=$RC2)" "$OUT2"
 # A folder it cannot write: exit 2, and load() is never called (it raises here if it is).
 RO="$TMP/weeks/readonly"; mkdir -p "$RO"; chmod 555 "$RO"
 OUT2=$(TZ=UTC python3 - "$SR" "$TMP/weeks/root" "$RO" <<'PY' 2>&1
