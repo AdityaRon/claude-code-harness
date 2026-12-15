@@ -35,11 +35,14 @@ covers only from that call on.
 
 --by-release groups the timing log's calls by the harness release installed when each was made, from
 install.sh's ~/.claude/state/install-history (one line an install: epoch, version, commit; a run of
-lines for one version is one install). A call waits for its slowest guard, so a call's time here is
-its slowest guard's seconds, and a guard that answered late (past bash-guards' deadline,
-CLAUDE_GUARD_DEADLINE, 45 s) counts as that deadline. Each release gets n, p50, p95 and the share of
-calls over 1 s; a call with no seconds at all (every answer lost) is counted apart. Calls from before
-the first recorded install are one row. --hook keeps the guards whose name holds it.
+lines for one tagged version is one install, but "unknown" and "-dirty" ones, whose code can differ,
+stay apart). A call waits for its slowest guard, so a call's time here is its slowest guard's
+seconds, and a guard that answered late counts as bash-guards' deadline (CLAUDE_GUARD_DEADLINE, read
+as bash-guards reads it: whole seconds above 0, else 45; from this process's environment, which may
+not be the one the hook ran in). A lost guard has no seconds, so a call with one is timed by the
+rest, a lower bound. Each release gets n, p50, p95 and the share of calls over 1 s; a call with no
+seconds at all is counted apart. Calls from before the first recorded install are one row. --hook
+keeps the guards whose name holds it.
 """
 import argparse
 import bisect
@@ -133,8 +136,10 @@ def installs(path):
     except OSError:
         pass
     out.sort()
-    # Installing the same version again (a re-run of install.sh) starts no new release.
-    return [x for i, x in enumerate(out) if i == 0 or x[1] != out[i - 1][1]]
+    # Installing the same tagged version again (a re-run of install.sh) starts no new release;
+    # "unknown" (no git) and "-dirty" (uncommitted edits) say nothing about the code, so each counts.
+    return [x for i, x in enumerate(out)
+            if i == 0 or x[1] != out[i - 1][1] or x[1] == "unknown" or x[1].endswith("-dirty")]
 
 
 def by_release(calls, hist):
@@ -253,10 +258,10 @@ def main():
     by_at = 0
     oldest = None      # the oldest dated call the log holds, in the window or not
     slowest = []       # (at= epoch, the call's slowest guard in ms or None), for --by-release
-    try:
-        deadline = float(os.environ.get("CLAUDE_GUARD_DEADLINE") or DEADLINE_S)
-    except ValueError:
-        deadline = DEADLINE_S
+    # As bash-guards reads it: whole seconds above 0, else its default.
+    d = os.environ.get("CLAUDE_GUARD_DEADLINE") or ""
+    deadline = int(d) if d.isascii() and d.isdigit() and int(d) > 0 else DEADLINE_S
+    hook_matched = False   # a call with a guard --hook keeps, for --by-release's "none" line
     for uid, guards in timing.items():
         t = dt.datetime.fromtimestamp(stamps[uid], dt.timezone.utc) if uid in stamps else called.get(uid)
         if t is not None:
@@ -268,6 +273,7 @@ def main():
         if uid in stamps:
             mine = [(x, st) for g, x, st, _ in guards if not a.hook or a.hook in g or a.hook in "bash-guards"]
             secs = [x for x, _ in mine if x is not None] + [deadline for _, st in mine if st == "late"]
+            hook_matched |= bool(mine)
             if mine:
                 slowest.append((stamps[uid], max(secs) * 1000 if secs else None))
         for g, secs, status, _ in guards:
@@ -325,7 +331,9 @@ def main():
                 print(f"{r['release'] or 'before the first':<18}  {r['installed'] or 'recorded install':<16}  {r['n']:>6}  "
                       f"{fmt(r['p50']):>7}  {fmt(r['p95']):>7}  {'-' if r['over_1s'] is None else format(r['over_1s'], '.1%'):>8}  {r['untimed']:>7}")
         else:
-            print("none: no timing log, or no call in the window carries an at= column.")
+            print("none: no timing log." if not timing else
+                  f"none: no guard in the timing log matches --hook {a.hook}." if a.hook and not hook_matched else
+                  "none: no call in the window carries an at= column.")
         print()
     print(TOGETHER)
     print()
