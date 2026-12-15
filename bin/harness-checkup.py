@@ -25,9 +25,11 @@ nothing, installs nothing and uses no network: disk-space is pointed at `false` 
 Each step prints its name and seconds on stderr as it ends (`spend-report 141 s`), and --json
 carries them as `steps`; stdout is unchanged. Nothing of its own is cached between runs, but the
 job folders' cost is read from harness-update.sh's disk stamp (~/.claude/state/disk-usage) when it
-is under STALE_STAMP_DAYS old, measured whole (partial=0), and holds jobs_bytes, jobs_count and
-transcripts_big: disk-space took 14 s of a 22.5 s checkup on the work machine. Its line then gives
-the stamp's age as its window, and its step `"from": "the disk stamp"` with 0 seconds.
+is under STALE_STAMP_DAYS old, measured whole (partial=0), measured ~/.claude/jobs and
+~/.claude/projects (its jobs_dir= and projects_dir=), and holds measured, jobs_bytes, jobs_count,
+transcripts_big and transcript_mb: disk-space took 14 s of a 22.5 s checkup on the work machine. Its
+line then gives the stamp's age as its window, and its step `"from": "the disk stamp"` with 0
+seconds. A prune after the stamp shows at the next stamp; the window says how old this one is.
 
 Exit status: 0; 2 on a bad argument. A tool that fails is named, with its exit status, and its
 cost is left out of the ranking.
@@ -84,18 +86,23 @@ def cost(key, name, value, n, window, source, detail=''):
 
 def stamp_jobs(now):
     """The job folders' cost from the disk stamp, or None to run disk-space: when the stamp is
-    missing, older than STALE_STAMP_DAYS, from the future, partial, or lacks a field."""
+    missing, older than STALE_STAMP_DAYS, from the future, partial, of other folders than the ones
+    disk-space report reads here, or lacks a field."""
+    same = lambda p, *rel: os.path.realpath(p) == os.path.realpath(os.path.join(HOME, '.claude', *rel))
     try:
         with open(os.path.join(HOME, '.claude', 'state', 'disk-usage')) as f:
             kv = dict(ln.split('=', 1) for ln in f.read().splitlines() if '=' in ln)
         v = {k: int(kv[k]) for k in ('measured', 'jobs_bytes', 'jobs_count', 'transcripts_big', 'transcript_mb')}
+        if not (same(kv['jobs_dir'], 'jobs') and same(kv['projects_dir'], 'projects')):
+            return None
     except (OSError, KeyError, ValueError):
         return None
     age = now.timestamp() - v['measured']
     if not 0 <= age < STALE_STAMP_DAYS * 86400 or kv.get('partial') != '0':
         return None
+    ago = f'{age / 60:.0f} min' if age < 3600 else f'{age / 3600:.0f} h'
     return cost('jobs', 'job folders on disk', v['jobs_bytes'] / 1e9, f"{v['jobs_count']} folders",
-                f'the disk stamp, measured {age / 3600:.0f} h ago', 'disk stamp (disk-space.py stamp)',
+                f'the disk stamp, measured {ago} ago', 'disk stamp (disk-space.py stamp)',
                 f"{v['transcripts_big']} transcripts at or over {v['transcript_mb']} MB")
 
 

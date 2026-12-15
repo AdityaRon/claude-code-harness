@@ -1457,7 +1457,7 @@ def cmd_stamp(a):
     lines = ["jobs_bytes=%d" % jobs_bytes, "jobs_count=%d" % jobs_count, "bazel_bytes=%d" % (r["total_bytes"] or 0),
              "orphan_bytes=%d" % r["orphan_bytes"], "orphans=%d" % r["orphans"], "partial=%d" % partial,
              "measured=%d" % now, "date=%s" % time.strftime("%Y-%m-%d", time.localtime(now)),
-             "jobs_dir=%s" % jobs, "bazel_root=%s" % r["root"]]
+             "jobs_dir=%s" % jobs, "projects_dir=%s" % os.path.normpath(a.projects), "bazel_root=%s" % r["root"]]
     # session-start names its own session from these; an older one skips them (not a number).
     big = big_transcripts(a.projects, a.transcript_mb * 1e6, limit=None)
     lines += ["transcript=%s %d %d" % (t["session"], t["bytes"], t["compactions"])
