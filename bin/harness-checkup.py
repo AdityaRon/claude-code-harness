@@ -98,20 +98,31 @@ def ttl_gap(d, window):
                 'spend-report.py', per or 'no cache writes')
 
 
-def spend_costs(d, window):
+def spend_costs(d, window, errors):
     """The three costs spend-report's JSON gives: ttl-gap rewrites, and the advisor's and the
-    subagents' shares of spend, each with its n."""
-    spend = sum(d['total'].values())
+    subagents' shares of spend, each with its n. The two shares are of priced spend: unpriced calls
+    are named on each line, and a window with no priced spend, or JSON of another shape, measures
+    neither (said in `errors`) and keeps the ttl-gap cost."""
+    out = [ttl_gap(d, window)]
+    try:
+        spend, adv, sub = (sum(d[k].values()) for k in ('total', 'advisor', 'subagent_total'))
+        unpriced = sum((d.get('unpriced') or {}).values())
+        calls, fresh = int(d.get('advisor_calls') or 0), int(d.get('advisor_fresh_tokens') or 0)
+        n_calls, n_subs = int(d['calls']), len(d.get('subagents') or {})
+    except (AttributeError, KeyError, TypeError, ValueError) as e:
+        errors.append(f'spend-report: the advisor and subagents shares, its JSON is not the shape this reads ({type(e).__name__})')
+        return out
     if not spend:
-        return [ttl_gap(d, window)]
-    calls, fresh = d.get('advisor_calls') or 0, d.get('advisor_fresh_tokens') or 0
-    return [ttl_gap(d, window),
-            cost('advisor', 'the advisor, share of spend', 100.0 * sum(d['advisor'].values()) / spend,
-                 f"{calls:,} advisor calls in {d['calls']:,} calls", window, 'spend-report.py',
-                 f"{fresh // calls:,} fresh tokens a call (input and cache writes)" if calls else 'no advisor call'),
-            cost('subagents', 'subagents, share of spend', 100.0 * sum(d['subagent_total'].values()) / spend,
-                 f"{len(d.get('subagents') or {}):,} subagents", window, 'spend-report.py',
-                 "a subagent's cost includes its advisor's, so the two shares overlap")]
+        errors.append('spend-report: ' + (f'all {unpriced:,} calls in the window are unpriced' if unpriced else 'no spend in the window')
+                      + ', so the advisor and subagents shares were not measured')
+        return out
+    left = f'; {unpriced:,} unpriced calls left out of spend' if unpriced else ''
+    return out + [
+        cost('advisor', 'the advisor, share of spend', 100.0 * adv / spend,
+             f"{calls:,} advisor calls in {n_calls:,} calls", window, 'spend-report.py',
+             (f"{fresh // calls:,} fresh tokens a call (input and cache writes)" if calls else 'no advisor call') + left),
+        cost('subagents', 'subagents, share of spend', 100.0 * sub / spend, f"{n_subs:,} subagents", window,
+             'spend-report.py', "a subagent's cost includes its advisor's, so the two shares overlap" + left)]
 
 
 def asks(d, days, window):
@@ -328,7 +339,7 @@ def gather(days):
     costs, errors = [], []
     steps = [
         ('spend-report', py('spend-report.py', '--since', f'{days:g}d', '--top', '0', '--json'), env,
-         lambda d: spend_costs(d, window)),
+         lambda d: spend_costs(d, window, errors)),
         ('permission-friction', py('permission-friction.py', '--days', f'{days:g}', '--json'), env,
          lambda d: asks(d, days, window)),
         ('hook-latency', py('hook-latency.py', '--days', f'{days:g}', '--total', '--json'), env,
@@ -348,7 +359,7 @@ def gather(days):
             continue
         try:
             c = read(d)
-        except (KeyError, TypeError, ValueError, ZeroDivisionError) as e:
+        except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError) as e:
             errors.append(f'{name}: its JSON is not the shape this reads ({type(e).__name__})')
             continue
         if c:

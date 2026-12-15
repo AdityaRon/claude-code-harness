@@ -50,8 +50,8 @@ unsized).
 --snapshot keeps a week's totals for harness-checkup's week-over-week lines: it writes
 each of the last two closed local weeks (Monday 00:00 to Monday 00:00) that DIR lacks as
 DIR/<ISO year>-W<week>.json, and never rewrites one. A file holds the --json totals
-(total, advisor, away, subagent_total, unpriced, rewrite_causes, restarts, calls,
-priced), counts of sessions, subagents, turns and turns whose first call was a ttl-gap
+(total, advisor, advisor_calls, advisor_fresh_tokens, away, subagent_total, unpriced,
+rewrite_causes, restarts, calls, priced), counts of sessions, subagents, turns and turns whose first call was a ttl-gap
 rewrite: no session id, project or prompt. The weeks it writes are read from the
 transcripts once; a turn counts in the week it was typed in, even when its first call came
 after that week's end. harness-update.sh runs it on every run, --check included; with both
