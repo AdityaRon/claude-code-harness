@@ -83,7 +83,7 @@ jobs:
         id: check
         run: |
           set +e
-          bash tools/upstream-check.sh 2>&1 | tee drift.log
+          CLAUDE_UPSTREAM_CHANGELOG=changelog.md bash tools/upstream-check.sh 2>&1 | tee drift.log
           echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
 
       - name: Publish the report

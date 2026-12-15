@@ -28,7 +28,11 @@ It is a **breakage check only**; it does not assess what a release adds. It chec
 4. every top-level settings key the harness sets is still mentioned in the CLI
    (advisory: a string match in a bundled build is not authoritative);
 5. the memory index limits (200 lines, 25,000 bytes) that `memory-lint` and
-   `memory-verify` enforce still match the ones read out of the CLI;
+   `memory-verify` enforce still match the ones read out of the CLI. Since 2.1.341
+   the CLI ships compiled and the numbers cannot be read; the contract records the
+   last build they were read from (2.1.337) and `unreadable_since`, and the check
+   says "not read from code" instead. It still counts the changelog's lines that
+   mention `MEMORY.md` against the recorded count: a new one is exit 2, to review;
 6. every tool name in a `settings.json` hook matcher (read from the file, not a list;
    `mcp__.*` and the empty matcher skipped) is still mentioned in the CLI. A renamed
    tool would silently switch its guard off, so a miss is exit 1.

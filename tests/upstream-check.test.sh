@@ -217,12 +217,39 @@ printf '%s' "$OUT" | grep -qF "index BYTE limit is 30000 upstream" \
 # UNVERIFIED, never as a pass -- "we could not check" and "we checked and it is
 # fine" are the same output only if you let them be.
 mkcli "$TMP/nolimits" __memlimits__
-OUT=$(CLAUDE_CLI_BIN="$TMP/nolimits" run "$ALL_EVENTS" "$ALL_MODES")
+jq 'del(.memory_index_limits.unreadable_since)' config/upstream-contract.json > "$TMP/c-noack.json"
+OUT=$(CLAUDE_UPSTREAM_CONTRACT="$TMP/c-noack.json" CLAUDE_CLI_BIN="$TMP/nolimits" run "$ALL_EVENTS" "$ALL_MODES"); ST=$?
+[ "$ST" -eq 2 ] && pass "no expression and nothing recorded: exit 2" || fail "no expression, nothing recorded: exit 2" "exit $ST"
 printf '%s' "$OUT" | grep -qF "UNVERIFIED on this run" \
   && pass "an unparseable CLI says UNVERIFIED" || fail "an unparseable CLI says UNVERIFIED" "$OUT"
 printf '%s' "$OUT" | grep -qF "matches the contract" \
   && fail "and does not claim a match" "reported a match it never verified" \
   || pass "and does not claim a match"
+
+# The contract records the expression unreadable since a build: no check claimed,
+# what was last read from code said, and the changelog's MEMORY.md lines counted.
+N7=$(jq -r '.memory_index_limits.changelog_memory_mentions' config/upstream-contract.json)
+CL="$TMP/changelog.md"; : > "$CL"; for i in $(seq 1 "$N7"); do echo "- something about MEMORY.md $i" >> "$CL"; done; echo "- other" >> "$CL"
+sec5(){ printf '%s\n' "$1" | sed -n '/^5\. /,/^6\. /p'; }
+OUT=$(CLAUDE_UPSTREAM_CHANGELOG="$CL" CLAUDE_CLI_BIN="$TMP/nolimits" run "$ALL_EVENTS" "$ALL_MODES"); ST=$?
+S5=$(sec5 "$OUT")
+[[ $ST -eq 0 && "$S5" == *"read from code: not possible in this build (expression absent since 2.1.341). Last read from code: 200 lines, 25000 bytes, 2.1.337"* \
+   && "$S5" == *"inferred from the changelog: $N7 lines mention MEMORY.md, as recorded. No limit change announced. Not a confirmation."* \
+   && "$S5" != *"✓"* && "$S5" != *"matches"* && "$S5" != *"⚠"* \
+   && "$OUT" == *"RESULT: nothing the harness relies on has moved, as far as was read; the memory index limits (5) were not read from code."* ]] \
+  && pass "recorded unreadable: exit 0, both kinds of line, no check claimed" || fail "recorded unreadable (exit $ST)" "$S5"
+echo "- a new note on MEMORY.md" >> "$CL"
+OUT=$(CLAUDE_UPSTREAM_CHANGELOG="$CL" CLAUDE_CLI_BIN="$TMP/nolimits" run "$ALL_EVENTS" "$ALL_MODES"); ST=$?
+[[ $ST -eq 2 && "$(sec5 "$OUT")" == *"⚠ inferred from the changelog: new MEMORY.md entry ($((N7 + 1)) lines mention MEMORY.md, $N7 recorded)"* ]] \
+  && pass "one more MEMORY.md line in the changelog: exit 2, to review" || fail "new changelog entry (exit $ST)" "$(sec5 "$OUT")"
+head -2 "$CL" > "$TMP/short.md"
+OUT=$(CLAUDE_UPSTREAM_CHANGELOG="$TMP/short.md" CLAUDE_CLI_BIN="$TMP/nolimits" run "$ALL_EVENTS" "$ALL_MODES"); ST=$?
+OUT2=$(CLAUDE_CLI_BIN="$TMP/nolimits" run "$ALL_EVENTS" "$ALL_MODES"); ST2=$?
+[[ $ST -eq 0 && "$(sec5 "$OUT")" == *"not compared (2 lines mention MEMORY.md, fewer than the $N7 recorded)"* \
+   && $ST2 -eq 0 && "$(sec5 "$OUT2")" == *"not compared (no changelog given"* ]] \
+  && pass "fewer MEMORY.md lines, or no changelog: not compared, no warning" || fail "fewer or none ($ST, $ST2)" "$(sec5 "$OUT") | $(sec5 "$OUT2")"
+OUT=$(CLAUDE_UPSTREAM_CHANGELOG="$CL" CLAUDE_CLI_BIN="$TMP/movedcli" run "$ALL_EVENTS" "$ALL_MODES"); ST=$?
+[ "$ST" -eq 1 ] && pass "an expression that reads 150 still fails with the record set" || fail "record must not short-circuit a read (exit $ST)" "$(sec5 "$OUT")"
 
 # Minified names are reused across scopes. The 2.1.282 native binary binds the
 # line-limit name to 3600000 earlier in the file, and the check reported that.

@@ -6,8 +6,8 @@
     "",
     "expected_default_mode is the permission mode config/settings.json ships; the check",
     "fails if the two disagree or the CLI stops accepting it. memory_index_limits are",
-    "the thresholds memory-lint and memory-verify enforce, read out of the CLI on each",
-    "run rather than assumed. The hook events to check come from config/settings.json."
+    "the thresholds memory-lint and memory-verify enforce, read out of the CLI while",
+    "its build allowed it (see memory_index_limits). The hook events to check come from config/settings.json."
   ],
   "expected_default_mode": "auto",
   "memory_index_limits": {
@@ -25,11 +25,24 @@
       "<bytes>, so passing line 200 drops everything after it.",
       "",
       "Section 5 of the check re-extracts both numbers by name, so a minifier rename cannot",
-      "strand the check the way a hardcoded identifier would."
+      "strand the check the way a hardcoded identifier would.",
+      "",
+      "Since 2.1.341 the CLI ships compiled, with its names in constant pools: the",
+      "expression is gone, so section 5 cannot read the numbers. read_from_code is the",
+      "last build they were read from (CI, 12-09). unreadable_since, set once by the",
+      "owner, turns that miss from UNVERIFIED (exit 2) into a stated 'not read from",
+      "code'. changelog_memory_mentions is how many lines of Claude Code's CHANGELOG.md",
+      "mention MEMORY.md (7 at 2.1.347); a higher count is a new entry to review for a",
+      "limit change (exit 2), after which this number is raised."
     ],
     "lines": 200,
     "bytes": 25000,
-    "verified_in": "2.1.283 (Claude Code)",
-    "verified_date": "2026-09-26"
+    "read_from_code": {
+      "version": "2.1.337 (Claude Code)",
+      "date": "2026-12-09",
+      "build": "npm, ubuntu-latest CI"
+    },
+    "unreadable_since": "2.1.341",
+    "changelog_memory_mentions": 7
   }
 }
