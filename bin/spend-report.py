@@ -175,7 +175,8 @@ ACTS = ('send', 'route', 'spawn', 'react')
 
 def act_of(tool):
     """What a tool call does for a turn's outcome, by the name after its last '__': route
-    (SendMessage to a peer), spawn (Agent), send (a message tool) or react; else None."""
+    (SendMessage, to a peer session or to resume a subagent alike), spawn (Agent, Task), send
+    (a tool sending, scheduling or posting a message) or react (one adding a reaction); else None."""
     n = tool.rsplit('__', 1)[-1]
     if n == 'SendMessage':
         return 'route'
@@ -183,7 +184,7 @@ def act_of(tool):
         return 'spawn'
     if n.endswith(('send_message', 'schedule_message', 'post_message')):
         return 'send'
-    if n == 'slack_react' or 'reaction' in n:
+    if n == 'slack_react' or n.endswith('add_reaction'):
         return 'react'
     return None
 
@@ -199,8 +200,10 @@ def prompt_of(d):
         if not c or not isinstance(c[0], dict) or c[0].get('type') == 'tool_result':
             return None
         c = ' '.join(b.get('text', '') for b in c if isinstance(b, dict) and b.get('type') == 'text')
-    by = (d.get('origin') or {}).get('kind')
-    if not isinstance(c, str) or (d.get('isMeta') and not d.get('scheduledFireId') and (not by or by == 'human')) \
+    # Of the other isMeta records only a peer's message starts a turn (by origin kind or turnOrigin):
+    # reminders and skill bodies carry neither, and arrive inside a turn.
+    by = (d.get('origin') or {}).get('kind') or d.get('turnOrigin')
+    if not isinstance(c, str) or (d.get('isMeta') and not d.get('scheduledFireId') and by != 'peer') \
             or d.get('isCompactSummary'):
         return None
     return origin_kind(d), ' '.join(c.split())
@@ -209,7 +212,7 @@ def prompt_of(d):
 def load(root, oldest):
     """Every transcript written since `oldest`: calls, prompts, agent types, the times of
     each file's compact_boundary records, and those records' time, file and metadata."""
-    chain, synth, compacts, tools = {}, {}, [], collections.defaultdict(set)
+    chain, synth, compacts, tools = {}, {}, [], collections.defaultdict(dict)
     prompts, agents, bounds = collections.defaultdict(list), {}, collections.defaultdict(list)
     for path in sorted(glob.glob(os.path.join(root, '**', '*.jsonl'), recursive=True)):
         try:
@@ -250,9 +253,12 @@ def load(root, oldest):
                 if not isinstance(m, dict) or not m.get('id') or not isinstance(m.get('usage'), dict):
                     continue
                 key = (m['id'], d.get('requestId'))
-                for b in m.get('content') or []:
+                content = m.get('content')
+                for b in content if isinstance(content, list) else []:
                     if isinstance(b, dict) and b.get('type') == 'tool_use' and isinstance(b.get('name'), str):
-                        tools[key].add(b['name'])
+                        # By its id: a call's streamed records, and a fork's copy, repeat a tool use;
+                        # three Agent calls in one message are three.
+                        tools[key][b.get('id') or len(tools[key])] = b['name']
                 if m.get('model') == '<synthetic>':
                     if not aid:
                         synth[key] = (t, sid)
@@ -278,7 +284,7 @@ def load(root, oldest):
             best[key] = c
     for (key, _), c in chain.items():
         c['counted'] = False
-        c['tools'] = tools.get(key, set())
+        c['tools'] = list(tools.get(key, {}).values())
     for c in best.values():
         c['counted'] = True
     return list(chain.values()), list(synth.values()), prompts, agents, bounds, compacts
@@ -439,8 +445,7 @@ def report(args, now, emit=True, data=None):
     sessions = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'project': ''})
     subs = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'first': None})
     turns = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'ctx': 0, 'first': None, 'synthetic': 0,
-                                             'read': 0, 'acts': collections.Counter()})
-    act_tools = collections.Counter()
+                                             'read': 0, 'acts': collections.Counter(), 'act_tools': collections.Counter()})
     # Cache-write tokens, and each cause's rewrite calls and tokens, main sessions and subagents apart.
     causes = {g: {'written': 0, **{k: {'calls': 0, 'tokens': 0} for k in CAUSES}} for g in ('main', 'subagents')}
     gaps = {g: {b: {'calls': 0, 'tokens': 0, 'excess': 0.0} for b, _ in GAPS} for g in ('main', 'subagents')}
@@ -491,7 +496,7 @@ def report(args, now, emit=True, data=None):
                 a_ = act_of(name)
                 if a_:
                     tr['acts'][a_] += 1
-                    act_tools[name] += 1
+                    tr['act_tools'][name] += 1
             if tr['first'] is None or c['t'] < tr['first']['t']:
                 tr['first'] = c
 
@@ -563,6 +568,8 @@ def report(args, now, emit=True, data=None):
 
     listed = []
     only = None
+    if args.turns == '':
+        raise ValueError('--turns: give a session id or its start, or no value for every session')
     if isinstance(args.turns, str):
         found = sorted({sid for sid, _ in turns if sid.startswith(args.turns)})
         if len(found) != 1:
@@ -571,10 +578,13 @@ def report(args, now, emit=True, data=None):
         only = found[0]
     for (sid, j), tr in turns.items():
         t, kind, text, _ = prompts[sid][j]
-        if args.tick_prompt and args.tick_prompt not in text or only and sid != only:
+        if args.tick_prompt and (args.tick_prompt not in text or kind == 'peer') or only and sid != only:
             continue
         listed.append((t, sid, kind, text, tr))
     listed.sort(key=lambda x: x[0])
+    act_tools = collections.Counter()
+    for x in listed:
+        act_tools.update(x[4]['act_tools'])
     origins = {o: {'turns': 0, 'calls': 0, 'read': 0, 'cost': acc(), 'ctx': [], 'acts': dict.fromkeys(ACTS, 0),
                    'no_act': 0, 'kinds': collections.Counter()} for o in ORIGIN_ORDER}
     for _, _, kind, _, tr in listed:

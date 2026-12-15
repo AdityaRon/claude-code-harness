@@ -144,8 +144,24 @@ T.write(os.path.join(d, 'sess-a1.jsonl'), [
     # other: an SDK turn.
     T.user(day('13:00:00'), 'from the sdk', None, turnOrigin='sdk'),
     T.asst(day('13:00:05'), 'a6', out=10, read=10_000)])
-# A second session whose id starts the same way.
-T.write(os.path.join(d, 'sess-a2.jsonl'), [T.user(day('14:00:00'), 'hi', 'human'), T.asst(day('14:00:05'), 'b1', out=10)])
+# A second session whose id starts the same way. Its user turn makes three Agent/Task calls in one
+# message (three spawns), posts once, and only reads reactions; a record whose content is no list
+# is read, not a crash.
+T.write(os.path.join(d, 'sess-a2.jsonl'), [
+    T.user(day('14:00:00'), 'hi', 'human'),
+    T.asst(day('14:00:05'), 'b1', out=10, content=[T.tool_use('u-g1', 'Agent', {}), T.tool_use('u-g2', 'Agent', {}),
+                                                    T.tool_use('u-g3', 'Task', {}), T.tool_use('u-p', 'mcp__x__post_message', {}),
+                                                    T.tool_use('u-r', 'mcp__slack__slack_get_reactions', {})]),
+    T.asst(day('14:00:10'), 'b2', out=10, content=5),
+    # A peer by turnOrigin alone, quoting the tick text; then a system isMeta record, inside its turn.
+    T.user(day('15:00:00'), 'loop tick, quoted by a peer', None, isMeta=True, turnOrigin='peer'),
+    T.asst(day('15:00:05'), 'b3', out=10),
+    T.user(day('15:30:00'), 'a system note', None, isMeta=True, turnOrigin='system'),
+    T.asst(day('15:30:05'), 'b4', out=10),
+    # The other spelling of a task notification: it schedules a message and reacts.
+    T.user(day('16:00:00'), 'agent done', 'task_notification'),
+    T.asst(day('16:00:05'), 'b5', out=10, content=[T.tool_use('u-s', 'mcp__slack__slack_schedule_message', {}),
+                                                    T.tool_use('u-k', 'slack_react', {})])])
 # A fork subagent copying the user turn's call: its Agent call counts once.
 T.write(os.path.join(d, 'sess-a1', 'subagents', 'agent-f.jsonl'),
         [{**T.asst(day('09:00:05'), 'a1', out=10, read=100_000, inp=20_000, content=tool('Agent')), 'isSidechain': True}])
@@ -167,11 +183,24 @@ has 'acts from: ' "and the tools its acts were matched from"
 orun --turns sess-a; [[ $RC -eq 2 && "$OUT" == *'--turns sess-a: 2 sessions with a turn in the window start with that'* ]] \
   && pass "--turns with a prefix two sessions share: exit 2, said" || fail "ambiguous session (rc=$RC)" "$OUT"
 orun --turns nope; [[ $RC -eq 2 && "$OUT" == *'--turns nope: no session'* ]] && pass "--turns with no such session: exit 2" || fail "no session (rc=$RC)" "$OUT"
-orun --turns; [[ "$(grep -c '^  2026-10-20' <<< "$OUT")" == 6 && "$OUT" == *'  user: 2, '* ]] \
+orun --turns; [[ "$(grep -c '^  2026-10-20' <<< "$OUT")" == 8 && "$OUT" == *'  user: 2, '* ]] \
   && pass "plain --turns lists every session's turns and their origins" || fail "plain --turns" "$OUT"
 orun --turns --json
 M=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["origins"]["user"]["median_ctx"])' "$OUT" 2>&1)
 [[ "$M" == 0 ]] && pass "the median of two turns' contexts (0 and 120k) is the lower" || fail "median" "$M"
+orun --turns sess-a2 --json
+O=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); o=d["origins"]
+print(json.dumps([{k: [v["turns"], v["calls"], [v["acts"][a] for a in ("send","route","spawn","react")]] for k, v in o.items() if v["turns"]}, d["act_tools"]], sort_keys=True))' "$OUT" 2>&1)
+WANT2='[{"peer": [1, 2, [0, 0, 0, 0]], "task notification": [1, 1, [1, 0, 0, 1]], "user": [1, 2, [1, 0, 3, 0]]}, {"Agent": 2, "Task": 1, "mcp__slack__slack_schedule_message": 1, "mcp__x__post_message": 1, "slack_react": 1}]'
+[[ "$O" == "$WANT2" ]] && pass "one session: three spawns in one message, a peer by turnOrigin, a system note inside its turn, task_notification; acts from this session only" \
+  || fail "second session" "wanted: $WANT2"$'\n'"    got:    $O"
+orun --turns sess-a1
+[[ "$(grep '^  user: ' <<< "$OUT")" == '  user: 1, $0.11, 2 calls, 120k read, 60k a call, 120k, 0/0/1/0, 0 with no act' ]] \
+  && pass "an origin's whole line: turns, cost, calls, read, per call, median context, acts, no act" || fail "user line" "$(grep '^  user: ' <<< "$OUT")"
+[[ "$OUT" != *post_message* ]] && pass "the acts line names this session's tools only" || fail "acts narrowed" "$OUT"
+orun --turns ''; [[ $RC -eq 2 && "$OUT" == *'--turns: give a session id'* ]] && pass "--turns with an empty id: exit 2" || fail "empty --turns (rc=$RC)" "$OUT"
+orun --tick-prompt 'loop tick'; [[ "$OUT" == *"ticks whose prompt contains 'loop tick': 1,"* ]] \
+  && pass "a peer's message quoting the tick text is no tick" || fail "peer tick" "$(grep ticks <<< "$OUT")"
 
 echo "=== alerts ==="
 run --max-away 5
