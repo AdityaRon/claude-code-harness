@@ -35,12 +35,15 @@ bucket by its idle gap (to 1 h, 1-3 h, 3-10 h, 10 h+; each up to and including i
 and priced over reading the same tokens warm: its cache write less a cache read of them.
 A burst is a run of main-session ttl-gap rewrites each within 20 min of the one before,
 from two sessions or more, as when several sessions are resumed together. A compaction
-in a main session after its TTL lapsed re-reads the history uncached in a call no
-transcript records: counted from its compact_boundary's compactMetadata.preTokens and
-estimated at the input price of the call before it. One whose compactMetadata has
-precomputed: true is counted apart. In --json, `restarts` holds the same: `gaps` by
-main/subagents and bucket (calls, tokens, excess), `bursts` (count, sessions in each,
-excess) and `idle_compactions` (count, tokens, estimate, precomputed).
+in a main session that began after its TTL lapsed (its timestamp less
+compactMetadata.durationMs) re-reads the history uncached in a call no transcript
+records: counted from compactMetadata.preTokens and estimated at the input price and
+speed of the call before it, once per uuid. Ones with precomputed: true, and ones with no
+preTokens or an unpriced model, are counted apart. The cost over warm is an upper bound:
+tokens new to a turn are written even with a warm cache. In --json, `restarts` holds the
+same: `gaps` by main/subagents and bucket (calls, tokens, excess), `bursts` (count,
+sessions in each, excess) and `idle_compactions` (count, tokens, estimate, precomputed,
+unsized).
 
 --max-rewrites counts only the rewrites a compact window does not explain (ttl-gap
 and other: the cache went cold or broke); compactions still show in each row's split.
@@ -187,7 +190,9 @@ def load(root, oldest):
                     bounds[path].append(t)
                     cm = d.get('compactMetadata') if isinstance(d.get('compactMetadata'), dict) else {}
                     pre = cm.get('preTokens')
-                    compacts.append({'t': t, 'path': path, 'aid': aid,
+                    ms = cm.get('durationMs')
+                    compacts.append({'t': t, 'path': path, 'aid': aid, 'uuid': d.get('uuid') or f'{path}@{t}',
+                                     'began': t - dt.timedelta(milliseconds=ms) if type(ms) is int and ms > 0 else t,
                                      'pre': pre if type(pre) is int and pre > 0 else 0,
                                      'precomputed': cm.get('precomputed') is True})
                     continue
@@ -261,9 +266,10 @@ def gap_bucket(gap):
 
 
 def over_warm(c, prices):
-    """A rewrite's cache write less a warm read of the same tokens, at its model's prices."""
-    warm = price(c['model'], {'cache_read_input_tokens': c['written'], 'speed': c['usage'].get('speed')}, prices)
-    return c['own']['write'] - warm['read'] if warm else 0.0
+    """A rewrite's cache write less a warm read of the same tokens, at its model's prices and
+    the tier of its whole context. An upper bound: tokens new to the turn are written warm too."""
+    warm = price(c['model'], {'cache_read_input_tokens': c['ctx'], 'speed': c['usage'].get('speed')}, prices)
+    return c['own']['write'] - warm['read'] * c['written'] / c['ctx'] if warm else 0.0
 
 
 def bursts(rewrites):
@@ -279,26 +285,33 @@ def bursts(rewrites):
 
 
 def idle_compactions(compacts, calls, ttls, since, until, prices):
-    """Compactions in main sessions after the file's TTL lapsed: count, history tokens and
-    their estimated uncached cost, and those that were precomputed."""
+    """Compactions in main sessions that began after the file's TTL lapsed: count, history
+    tokens and their estimated uncached cost; those precomputed, and those with no preTokens
+    or no price for the call before, apart. A boundary copied into a forked transcript (the
+    same uuid) counts once."""
     by_path = collections.defaultdict(list)
     for c in calls:
         by_path[c['path']].append(c)
-    out = {'count': 0, 'tokens': 0, 'estimate': 0.0, 'precomputed': 0}
-    for b in compacts:
-        if b['aid'] or not since <= b['t'] < until:
+    out = {'count': 0, 'tokens': 0, 'estimate': 0.0, 'precomputed': 0, 'unsized': 0}
+    seen = set()
+    for b in sorted(compacts, key=lambda b: (b['t'], b['path'])):
+        if b['aid'] or not since <= b['t'] < until or b['uuid'] in seen:
             continue
         chain = by_path.get(b['path'], [])
-        i = bisect.bisect_left([c['t'] for c in chain], b['t'])
-        if i == 0 or b['t'] - chain[i - 1]['t'] <= ttls[b['path']]:
+        i = bisect.bisect_left([c['t'] for c in chain], b['began'])
+        if i == 0 or b['began'] - chain[i - 1]['t'] <= ttls[b['path']]:
             continue
+        seen.add(b['uuid'])
+        prev = chain[i - 1]
+        p = price(prev['model'], {'input_tokens': b['pre'], 'speed': prev['usage'].get('speed')}, prices)
         if b['precomputed']:
             out['precomputed'] += 1
-            continue
-        out['count'] += 1
-        out['tokens'] += b['pre']
-        p = price(chain[i - 1]['model'], {'input_tokens': b['pre']}, prices)
-        out['estimate'] += p['input'] if p else 0.0
+        elif not b['pre'] or p is None:
+            out['unsized'] += 1
+        else:
+            out['count'] += 1
+            out['tokens'] += b['pre']
+            out['estimate'] += p['input']
     return out
 
 
@@ -459,7 +472,7 @@ def report(args, now):
     ic = restarts['idle_compactions']
     out.append(f"  compactions in main sessions after the TTL lapsed: {ic['count']}, {toks(ic['tokens'])} tokens of "
                f"history read uncached, est. ${ic['estimate']:.2f} at input prices, in no transcript call; "
-               f"{ic['precomputed']} more precomputed")
+               f"{ic['precomputed']} more precomputed, {ic['unsized']} more with no preTokens or an unpriced model")
 
     out.append('\nsessions: cost, calls, write share, rewrites, spent away, session, project')
     for sid, s in sorted(sessions.items(), key=lambda kv: -total(kv[1]['cost']))[:args.top]:

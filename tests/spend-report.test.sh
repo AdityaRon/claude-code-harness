@@ -292,8 +292,9 @@ call = lambda t, **kw: T.asst(t, f'm{next(n)}', **({'w1': 100_000} if not kw els
 put = lambda name, rows: T.write(os.path.join(d, name + '.jsonl'), rows)
 put('A', [call(at(0)), call(at(10))])                  # exactly 10 h: 3-10 h
 put('B', [call(at(0, 30)), call(at(10, 15))])          # 9 h 45: 3-10 h, 15 min after A
-put('C', [call(at(7, 30)), call(at(10, 30))])          # exactly 3 h: 1-3 h, 30 min after A, 15 after B
-put('D', [call(at(8)), call(at(11, 0, 1))])            # 3 h and 1 s: 3-10 h, 30 min after C: alone
+put('C', [call(at(7, 35)), call(at(10, 35))])          # exactly 3 h: 1-3 h, exactly 20 min after B, 35 after A
+put('D', [call(at(8)), call(at(11, 0, 1))])            # 3 h and 1 s: 3-10 h, 25 min after C: alone
+put('E2', [call(at(9, 58), w5=100_000), call(at(10, 5), w5=100_000), call(at(10, 12), w5=100_000)])  # twice in the burst
 put('E', [call(at(12), w5=100_000), call(at(12, 10), w5=100_000), call(at(12, 20), w5=100_000)])  # one session twice
 put('F', [call(at(1)), call(at(14))])                  # 13 h: 10 h+
 # A subagent (5 min writes) of session G: 6 min idle, then 64 min; then a compaction after its TTL.
@@ -302,10 +303,20 @@ T.write(os.path.join(d, 'G', 'subagents', 'agent-x.jsonl'), [
     T.boundary(at(11, 20), preTokens=900_000)])
 # H: compactions. 2 h idle (counted; the call before is Opus 5.5, the one after Sonnet 5.5),
 # 29 min (inside the TTL), 3 h precomputed, exactly 60 min (not past the TTL).
-put('H', [call(at(0)), T.boundary(at(2), 'manual', preTokens=400_000), call(at(2, 1), model='claude-sonnet-5-5', w1=30_000),
+h2 = T.boundary(at(2), 'manual', uuid='b-h2', preTokens=400_000)
+put('H', [T.asst(at(0), 'm-h0', w1=100_000), h2, call(at(2, 1), model='claude-sonnet-5-5', w1=30_000),
           T.boundary(at(2, 30), preTokens=500_000), call(at(2, 31), w1=30_000),
           T.boundary(at(5, 31), 'manual', preTokens=300_000, precomputed=True), call(at(5, 32), w1=30_000),
           T.boundary(at(6, 32), preTokens=200_000), call(at(6, 33), w1=30_000)])
+# H's first call and its 2 h compaction copied into a fork: the same uuid counts once.
+put('Hfork', [T.asst(at(0), 'm-h0', w1=100_000), h2])
+# After the TTL, but no preTokens (I), or the call before on a model with no price (J): counted apart.
+put('I', [call(at(15)), T.boundary(at(17))])
+put('J', [call(at(15), model='claude-newmodel-9', w1=100_000), T.boundary(at(17), preTokens=100_000)])
+# Logged 60 min 30 s after the call before, begun 59 min 30 s after it: inside the TTL.
+put('K', [call(at(16)), T.boundary(at(17, 0, 30), preTokens=100_000, durationMs=60_000), call(at(17, 1), w1=30_000)])
+# The call before in fast mode: 100k at $8 (2 x $4).
+put('L', [call(at(18), speed='fast', w1=100_000), T.boundary(at(20), preTokens=100_000)])
 PY
 restarts() {  # [since] -> the restarts JSON, money rounded to cents
   TZ=UTC python3 "$SR" --root "$TMP/restarts" --since "${1:-2026-10-20T00:00:00+00:00}" --until 2026-10-21T00:00:00+00:00 --json \
@@ -314,26 +325,40 @@ g=lambda x: {b: [v["calls"], v["tokens"], round(v["excess"], 2)] for b, v in x.i
 print(json.dumps({"main": g(r["gaps"]["main"]), "sub": g(r["gaps"]["subagents"]),
   "bursts": [r["bursts"]["count"], r["bursts"]["sessions"], round(r["bursts"]["excess"], 2)],
   "compactions": [r["idle_compactions"][k] if k != "estimate" else round(r["idle_compactions"][k], 2)
-                  for k in ("count", "tokens", "estimate", "precomputed")]}, sort_keys=True))'
+                  for k in ("count", "tokens", "estimate", "precomputed", "unsized")]}, sort_keys=True))'
 }
 want_restarts() {  # KEY WANT WHY [since]
   local got; got=$(restarts "${4:-}" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)[sys.argv[1]]))' "$1" 2>&1)
   [[ "$got" == "$2" ]] && pass "$3" || fail "$3" "wanted: $2"$'\n'"    got:    $got"
 }
-want_restarts main '{"1-3 h": [1, 100000, 0.78], "10 h+": [1, 100000, 0.78], "3-10 h": [3, 300000, 2.34], "to 1 h": [2, 200000, 0.96]}' \
+want_restarts main '{"1-3 h": [1, 100000, 0.78], "10 h+": [1, 100000, 0.78], "3-10 h": [3, 300000, 2.34], "to 1 h": [4, 400000, 1.92]}' \
   "main ttl-gap rewrites by idle gap, each top inclusive (3 h is 1-3 h, 10 h is 3-10 h), priced over a warm read"
 want_restarts sub '{"1-3 h": [1, 100000, 0.48], "to 1 h": [1, 100000, 0.48]}' "a subagent's rewrites get buckets of their own"
-want_restarts bursts '[1, [3], 2.34]' \
-  "one burst: A, B, C each within 20 min of the one before; D alone; E is one session; the subagent's are not main"
-want_restarts compactions '[1, 400000, 1.6, 1]' \
-  "one compaction after the TTL, priced at the call before it; inside or at the TTL not; precomputed apart; a subagent's not"
-want_restarts compactions '[0, 0, 0.0, 1]' "a compaction before --since is not counted" 2026-10-20T03:00:00+00:00
+want_restarts bursts '[1, [4], 3.3]' \
+  "one burst of 4 sessions (5 rewrites): A, E2 twice, B, C each within 20 min of the one before; D alone; E is one session; the subagent's are not main"
+want_restarts compactions '[2, 500000, 2.4, 1, 2]' \
+  "after the TTL, once per uuid, at the call before's price and speed; inside, at or begun inside the TTL not; precomputed and unsized apart; a subagent's not"
+want_restarts compactions '[1, 100000, 0.8, 1, 2]' "a compaction before --since is not counted" 2026-10-20T03:00:00+00:00
 OUT=$(TZ=UTC python3 "$SR" --root "$TMP/restarts" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 2>&1)
-has '  main sessions: to 1 h 2 calls 200k $0.96, 1-3 h 1 calls 100k $0.78, 3-10 h 3 calls 300k $2.34, 10 h+ 1 calls 100k $0.78' \
+has '  main sessions: to 1 h 4 calls 400k $1.92, 1-3 h 1 calls 100k $0.78, 3-10 h 3 calls 300k $2.34, 10 h+ 1 calls 100k $0.78' \
   "the text gives each bucket's calls, tokens and cost over warm"
-has 'from 2 sessions or more): 1, up to 3 sessions, $2.34 over warm' "and the bursts"
-has 'compactions in main sessions after the TTL lapsed: 1, 400k tokens of history read uncached, est. $1.60 at input prices, in no transcript call; 1 more precomputed' \
+has '  subagents:     to 1 h 1 calls 100k $0.48, 1-3 h 1 calls 100k $0.48, 3-10 h 0 calls 0 $0.00, 10 h+ 0 calls 0 $0.00' "for subagents too"
+has 'from 2 sessions or more): 1, up to 4 sessions, $3.30 over warm' "and the bursts"
+has 'compactions in main sessions after the TTL lapsed: 2, 500k tokens of history read uncached, est. $2.40 at input prices, in no transcript call; 1 more precomputed, 2 more with no preTokens or an unpriced model' \
   "and the compactions, as an estimate"
+# Claude Haiku 5.5 past 100k tokens of context: the warm read is priced at the call's own tier.
+python3 - "$TMP/tier/proj/s/subagents/agent-h.jsonl" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+m = 'claude-haiku-5-5'
+T.write(sys.argv[1], [T.asst('2026-10-20T09:00:00Z', 'h1', model=m, w5=60_000),
+                      T.asst('2026-10-20T11:00:00Z', 'h2', model=m, read=50_000, w5=60_000)])
+PY
+# 60k written at $0.625 = $0.0375, less 60k read at the 110k tier's $0.05 = $0.003.
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/tier" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 --json \
+  | python3 -c 'import json,sys; print("%.4f" % json.load(sys.stdin)["restarts"]["gaps"]["subagents"]["1-3 h"]["excess"])')
+[[ "$OUT" == 0.0345 ]] && pass "a rewrite's warm read is priced at its whole context's tier" || fail "tier" "$OUT"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
