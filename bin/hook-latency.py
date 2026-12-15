@@ -30,13 +30,16 @@ went from about 8,000 a week to about 200 from 2026-10-19, and the transcript ta
 from such a week on.
 
 session-start moves the timing log past 10 MB to .1, replacing the last one, and both are read. When
-the oldest call they hold is after the window's start, the report says so: the guard table covers
-only from that call on.
+the oldest dated call they hold is after the window's start, the report says so: the guard table
+covers only from that call on.
 
 --by-release groups the timing log's calls by the harness release installed when each was made, from
-install.sh's ~/.claude/state/install-history (one line an install: epoch, version, commit). A call
-waits for its slowest guard, so a call's time here is its slowest guard's seconds; each release gets
-n, p50, p95 and the share of calls over 1 s. Calls from before the first recorded install are one row.
+install.sh's ~/.claude/state/install-history (one line an install: epoch, version, commit; a run of
+lines for one version is one install). A call waits for its slowest guard, so a call's time here is
+its slowest guard's seconds, and a guard that answered late (past bash-guards' deadline,
+CLAUDE_GUARD_DEADLINE, 45 s) counts as that deadline. Each release gets n, p50, p95 and the share of
+calls over 1 s; a call with no seconds at all (every answer lost) is counted apart. Calls from before
+the first recorded install are one row. --hook keeps the guards whose name holds it.
 
 bash-guards writes a call still waiting CLAUDE_GUARD_SLOW seconds (30) in to guard-slow.log. Its
 seconds are wall time, so a call the Mac slept through reads slow: such a row, one with a sleep
@@ -67,6 +70,7 @@ WEEK_MIN_DAYS = 2  # a week with fewer days in the window is neither judged nor 
 # command hooks on one Bash call started 15 us apart and both ended 2.07 s later, each
 # sleeping 2 s (headless probe, Claude Code 2.1.327, the maintainer's Mac).
 SLOW_CALL_MS = 1000   # --by-release: the share of calls whose slowest guard took longer
+DEADLINE_S = 45       # bash-guards' default CLAUDE_GUARD_DEADLINE: a late guard waited at least this
 INSTALLS = os.path.join(HOME, ".claude", "state", "install-history")
 PMSET_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4}) (.+?)\s*\t")
 TOGETHER = ("A tool call's hooks run together, so it waits for its slowest hook: on Bash, bash-guards' "
@@ -137,7 +141,9 @@ def installs(path):
                     out.append((int(cols[0]), cols[1]))
     except OSError:
         pass
-    return sorted(out)
+    out.sort()
+    # Installing the same version again (a re-run of install.sh) starts no new release.
+    return [x for i, x in enumerate(out) if i == 0 or x[1] != out[i - 1][1]]
 
 
 def read_slow(path, cut):
@@ -204,18 +210,24 @@ def slow_calls(path, cut):
 
 
 def by_release(calls, hist):
-    """calls: [(epoch, slowest guard ms)]. One row per release they ran under, oldest first."""
+    """calls: [(epoch, slowest guard ms or None)]. One row per release they ran under, oldest first;
+    a call with no time is in `untimed`, not in n."""
     epochs = [e for e, _ in hist]
     per = collections.defaultdict(list)
+    untimed = collections.Counter()
     for at, ms in calls:
-        per[bisect.bisect_right(epochs, at) - 1].append(ms)
+        i = bisect.bisect_right(epochs, at) - 1
+        if ms is None:
+            untimed[i] += 1
+        else:
+            per[i].append(ms)
     rows = []
-    for i in sorted(per):
+    for i in sorted(set(per) | set(untimed)):
         xs = sorted(per[i])
         rows.append(dict(release=hist[i][1] if i >= 0 else None,
                          installed=dt.datetime.fromtimestamp(hist[i][0], dt.timezone.utc).strftime("%Y-%m-%d %H:%M") if i >= 0 else None,
-                         n=len(xs), p50=pct(xs, 50), p95=pct(xs, 95),
-                         over_1s=sum(x > SLOW_CALL_MS for x in xs) / len(xs)))
+                         n=len(xs), p50=pct(xs, 50) if xs else None, p95=pct(xs, 95) if xs else None,
+                         over_1s=sum(x > SLOW_CALL_MS for x in xs) / len(xs) if xs else None, untimed=untimed[i]))
     return rows
 
 
@@ -313,7 +325,11 @@ def main():
     in_window = 0
     by_at = 0
     oldest = None      # the oldest dated call the log holds, in the window or not
-    slowest = []       # (at= epoch, the call's slowest guard in ms), for --by-release
+    slowest = []       # (at= epoch, the call's slowest guard in ms or None), for --by-release
+    try:
+        deadline = float(os.environ.get("CLAUDE_GUARD_DEADLINE") or DEADLINE_S)
+    except ValueError:
+        deadline = DEADLINE_S
     for uid, guards in timing.items():
         t = dt.datetime.fromtimestamp(stamps[uid], dt.timezone.utc) if uid in stamps else called.get(uid)
         if t is not None:
@@ -322,9 +338,11 @@ def main():
             continue
         by_at += uid in stamps
         in_window += 1
-        secs = [x for _, x, _, _ in guards if x is not None]
-        if uid in stamps and secs:
-            slowest.append((stamps[uid], max(secs) * 1000))
+        if uid in stamps:
+            mine = [(x, st) for g, x, st, _ in guards if not a.hook or a.hook in g or a.hook in "bash-guards"]
+            secs = [x for x, _ in mine if x is not None] + [deadline for _, st in mine if st == "late"]
+            if mine:
+                slowest.append((stamps[uid], max(secs) * 1000 if secs else None))
         for g, secs, status, _ in guards:
             if a.hook and a.hook not in g and a.hook not in "bash-guards":
                 continue
@@ -369,19 +387,19 @@ def main():
             for r in grows:
                 print(("" if a.total else f"{r['day']:<11} ") + f"{r['guard']:<{w}}  {r['n']:>5}  {fmt(r['p50']):>7}  {fmt(r['p95']):>7}  {fmt(r['max']):>7}  {r['not_zero']:>5}")
         if short:
-            print(f"The timing log's oldest dated call is {oldest:%Y-%m-%d %H:%M} UTC, after the window's start ({cut:%Y-%m-%d %H:%M} UTC), "
-                  "so this table covers only from then"
-                  + (": session-start moved the log to .1 past 10 MB, replacing the one before, which held the older calls." if os.path.exists(log + ".1") else "."))
-        if a.by_release:
-            print()
-            print(f"By release (install.sh's history), each call's slowest guard, the calls dated by at= in the window:")
-            if releases:
-                print(f"{'release':<18}  {'installed (UTC)':<16}  {'n':>6}  {'p50':>7}  {'p95':>7}  {'over 1 s':>8}")
-                for r in releases:
-                    print(f"{r['release'] or 'before the first':<18}  {r['installed'] or 'recorded install':<16}  {r['n']:>6}  "
-                          f"{fmt(r['p50']):>7}  {fmt(r['p95']):>7}  {r['over_1s']:>8.1%}")
-            else:
-                print("none: no call in the window carries an at= column.")
+            print(f"The timing log's oldest dated call is {oldest:%Y-%m-%d %H:%M} UTC, after the window's start "
+                  f"({cut:%Y-%m-%d %H:%M} UTC), so this table covers only from then.")
+        print()
+    if a.by_release:
+        print("By release (install.sh's history), each call's slowest guard (a late one as the "
+              f"{deadline:g} s deadline), the calls dated by at= in the window:")
+        if releases:
+            print(f"{'release':<18}  {'installed (UTC)':<16}  {'n':>6}  {'p50':>7}  {'p95':>7}  {'over 1 s':>8}  {'no time':>7}")
+            for r in releases:
+                print(f"{r['release'] or 'before the first':<18}  {r['installed'] or 'recorded install':<16}  {r['n']:>6}  "
+                      f"{fmt(r['p50']):>7}  {fmt(r['p95']):>7}  {'-' if r['over_1s'] is None else format(r['over_1s'], '.1%'):>8}  {r['untimed']:>7}")
+        else:
+            print("none: no timing log, or no call in the window carries an at= column.")
         print()
     if slow["in_window"]:
         if slow["spanning_sleep"] is None:

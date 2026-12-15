@@ -54,6 +54,12 @@ for f in "$REPO"/hooks/*.sh; do
   place "$f" ~/.claude/hooks/"$b" 755
   echo "  ✓ hooks/$b"
 done
+# One line an install, once its hooks are live, for hook-latency.py --by-release: when each
+# release's guards began timing calls. An install that stops later still ran these hooks.
+# Never fails the install.
+VER=$(git -C "$REPO" describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo unknown)
+{ printf '%s\t%s\t%s\n' "$(date +%s)" "$VER" "$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)" \
+    >> ~/.claude/state/install-history; } 2>/dev/null || echo "  ! state/install-history not written"
 
 # ---- Tools: every file in bin/, flat into ~/.claude -------------------
 # Globbed like hooks/, so a new tool installs the day it lands; clone-only
@@ -286,9 +292,6 @@ ORIGIN=$(git -C "$REPO" remote get-url origin 2>/dev/null || true)
   echo "installed=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > ~/.claude/harness.version
 echo "  ✓ harness.version ($VER)"
-# One line an install, for hook-latency.py --by-release: when each release began.
-mkdir -p ~/.claude/state && printf '%s\t%s\t%s\n' "$(date +%s)" "$VER" \
-  "$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)" >> ~/.claude/state/install-history
 echo ""
 echo "Done. Open Claude Code and run /hooks to verify."
 echo "Audit log:   ~/.claude/logs/audit.log"
