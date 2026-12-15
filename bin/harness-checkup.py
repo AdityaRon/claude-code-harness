@@ -5,7 +5,8 @@
   python3 ~/.claude/harness-checkup.py --days 30 --json
 
 Runs, from beside this file (installed: ~/.claude; in the clone: bin/):
-  spend-report.py --json             cache rewrites after a lapsed TTL, by cause
+  spend-report.py --json             cache rewrites after a lapsed TTL, by cause; advisor and subagent
+                                     shares of spend
   permission-friction.py --json      time calls were held by a prompt that was then approved
   hook-latency.py --total --json     the slowest Bash guard's p95 (bash-guards' timing log)
   disk-space.py report --json        what the job folders hold, unless the disk stamp is fresh
@@ -37,7 +38,7 @@ seconds. A prune after the stamp shows at the next stamp; the window says how ol
 Exit status: 0; 2 on a bad argument. A tool that fails is named, with its exit status, and its
 cost is left out of the ranking.
 """
-import argparse, datetime as dt, json, os, re, shutil, subprocess, sys, time
+import argparse, datetime as dt, json, math, os, re, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser('~')
@@ -48,6 +49,8 @@ LINES = {
     'guard': (1000.0, 'ms', "session-start's guard warning, CLAUDE_GUARD_P90_WARN_MS"),
     'jobs': (50.0, 'GB', "session-start's job folder warning, CLAUDE_DISK_WARN_JOBS_GB"),
     'memory': (100.0, '% of its load limit', "Claude Code's 200 lines or 25,000 bytes"),
+    'advisor': (20.0, '% of spend', 'set here, from two weeks on one machine'),
+    'subagents': (50.0, '% of spend', 'set here, from two weeks on one machine'),
 }
 TIMEOUT = 600
 STALE_STAMP_DAYS = 2   # session-start's notices say nothing past this age
@@ -121,6 +124,37 @@ def ttl_gap(d, window):
     return cost('ttl-gap', 'cache rewrites after a lapsed TTL', share,
                 f"{gap['ttl-gap']:,} of {sum(gap.values()):,} rewrites in {d['calls']:,} calls", window,
                 'spend-report.py', per or 'no cache writes')
+
+
+def spend_costs(d, window, errors):
+    """The three costs spend-report's JSON gives: ttl-gap rewrites, and the advisor's and the
+    subagents' shares of spend, each with its n. The two shares are of priced spend; spend-report's
+    unpriced count (its "calls") is named in `errors`, which print whatever the ranking. A window with
+    no priced spend, or JSON of another shape, measures neither share (said there too) and keeps the
+    ttl-gap cost."""
+    out = [ttl_gap(d, window)]
+    try:
+        spend, adv, sub = (sum(d[k].values()) for k in ('total', 'advisor', 'subagent_total'))
+        if not all(math.isfinite(x) for x in (spend, adv, sub)):   # a transcript's 1e400 reads as inf
+            raise OverflowError
+        unpriced = sum((d.get('unpriced') or {}).values())
+        calls, fresh = int(d.get('advisor_calls') or 0), int(d.get('advisor_fresh_tokens') or 0)
+        n_calls, n_subs = int(d['calls']), len(d.get('subagents') or {})
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as e:
+        errors.append(f'spend-report: the advisor and subagents shares, its JSON is not the shape this reads ({type(e).__name__})')
+        return out
+    note = f' ({unpriced:,} unpriced calls, as spend-report counts them, are left out of every total)' if unpriced else ''
+    if not spend:
+        errors.append(f'spend-report: no priced spend in the window, so the advisor and subagents shares were not measured{note}')
+        return out
+    if unpriced:
+        errors.append(f'spend-report: the advisor and subagents shares are of priced spend only{note}')
+    return out + [
+        cost('advisor', 'the advisor, share of spend', 100.0 * adv / spend,
+             f"{calls:,} advisor calls in {n_calls:,} calls", window, 'spend-report.py',
+             f"{fresh // calls:,} fresh tokens a call (input and cache writes)" if calls else 'no advisor call'),
+        cost('subagents', 'subagents, share of spend', 100.0 * sub / spend, f"{n_subs:,} subagents", window,
+             'spend-report.py', "a subagent's cost includes its advisor's, so the two shares overlap")]
 
 
 def asks(d, days, window):
@@ -337,7 +371,7 @@ def gather(days):
     costs, errors = [], []
     steps = [
         ('spend-report', py('spend-report.py', '--since', f'{days:g}d', '--top', '0', '--json'), env,
-         lambda d: ttl_gap(d, window)),
+         lambda d: spend_costs(d, window, errors)),
         ('permission-friction', py('permission-friction.py', '--days', f'{days:g}', '--json'), env,
          lambda d: asks(d, days, window)),
         ('hook-latency', py('hook-latency.py', '--days', f'{days:g}', '--total', '--json'), env,
@@ -359,11 +393,11 @@ def gather(days):
             continue
         try:
             c = read(d)
-        except (KeyError, TypeError, ValueError, ZeroDivisionError) as e:
+        except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError) as e:
             errors.append(f'{name}: its JSON is not the shape this reads ({type(e).__name__})')
             continue
         if c:
-            costs.append(c)
+            costs.extend(c if isinstance(c, list) else [c])
         else:
             errors.append(f'{name}: nothing to measure in the window')
     if stamped:
@@ -381,8 +415,14 @@ def gather(days):
             errors.append('memory: no memory index to measure')
     costs.sort(key=lambda c: -c['x'])
     sched = scheduled()
+    wk = weeks_or_note(WEEKS, sched)
+    # The advisor's and subagents' lines carry their change on the week before, from the snapshots.
+    for c in costs:
+        x = next((x for x in wk['lines'] if x['key'] == c['key'] and x['key'] in ('advisor', 'subagents')), None)
+        if x:
+            c['detail'] += f"; week over week {week_line(x)}, {wk['latest']} against {wk['earlier']}"
     return {'generated': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'days': days, 'costs': costs,
-            'weeks': weeks_or_note(WEEKS, sched), 'findings': findings(now, errors, sched), 'errors': errors, 'steps': timings}
+            'weeks': wk, 'findings': findings(now, errors, sched), 'errors': errors, 'steps': timings}
 
 
 def number(v, unit):
@@ -415,7 +455,7 @@ def text(r):
                    f"{number(c['line'], c['unit'][:1] if c['unit'].startswith('%') else c['unit'])} ({c['line_source']})")
         out.append(f"   n = {c['n']}; {c['window']}; {c['source']}; {c['detail']}")
     if len(top) < 3:
-        out.append(f'Only {len(top)} of 5 costs could be measured.')
+        out.append(f'Only {len(top)} of {len(LINES)} costs could be measured.')
     if rest:
         out.append('Below these: ' + '; '.join(f"{c['name']} {c['x']:.2f}x" for c in rest) + '.')
     w = r['weeks']

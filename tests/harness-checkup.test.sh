@@ -86,8 +86,14 @@ suite() {  # suite WHERE SCRIPT
   [[ "$OUT$JSON" != *"$CANARY"* ]] && pass "$1: no prompt text, text or --json" || fail "$1: prompt text printed" "$OUT"
   [[ "$OUT$JSON" != *'$'* && "$OUT$JSON" != *USD* ]] && pass "$1: no dollar amount" || fail "$1: a dollar amount" "$OUT"
   python3 -c 'import json,sys; d=json.loads(sys.argv[1]); x=[c["x"] for c in d["costs"]]
-assert len(x) == 5 and x == sorted(x, reverse=True) and not d["errors"]' "$JSON" 2>/dev/null \
-    && pass "$1: --json has all five costs, ranked" || fail "$1: --json" "$JSON"
+assert len(x) == 7 and x == sorted(x, reverse=True) and not d["errors"]' "$JSON" 2>/dev/null \
+    && pass "$1: --json has all seven costs, ranked" || fail "$1: --json" "$JSON"
+  python3 -c 'import json,sys; c={x["key"]: x for x in json.loads(sys.argv[1])["costs"]}
+a, s = c["advisor"], c["subagents"]
+assert (a["line"], a["unit"], s["line"]) == (20.0, "% of spend", 50.0), (a, s)
+assert a["n"].endswith(" advisor calls in " + a["n"].split(" in ")[1]) and "fresh tokens a call" in a["detail"] or a["detail"] == "no advisor call", a
+assert "includes its advisor" in s["detail"] and s["n"].endswith(" subagents"), s' "$JSON" 2>&1 \
+    && pass "$1: the advisor and subagents shares, each against its set line" || fail "$1: advisor and subagents" "$JSON"
   [[ "$(printf '%s\n' "$ERR" | grep -cE '^(spend-report|permission-friction|hook-latency|disk-space) [0-9]+ s$')" == 4 \
     && "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" == 4 ]] \
     && pass "$1: stderr has one progress line per step, name and seconds" || fail "$1: progress lines" "$ERR"
@@ -190,6 +196,50 @@ full 0 $((T0 - 720)); check "$H/.claude/harness-checkup.py"
 stamp "$(date +%s)"
 
 echo ""
+echo "=== the advisor and subagents shares, from spend-report's JSON ==="
+OUT=$(HOME="$H" python3 - "$REPO/bin/harness-checkup.py" <<'PY' 2>&1
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location('hc', sys.argv[1]); m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+one = lambda v: {'input': v, 'output': 0.0, 'read': 0.0, 'write': 0.0}
+g = {'written': 1000, 'ttl-gap': {'calls': 1, 'tokens': 100}, 'compaction': {'calls': 0, 'tokens': 0}, 'other': {'calls': 0, 'tokens': 0}}
+d = {'total': one(200.0), 'advisor': one(50.0), 'away': one(10.0), 'subagent_total': one(120.0), 'calls': 40,
+     'advisor_calls': 4, 'advisor_fresh_tokens': 600_000, 'subagents': {'a': {}, 'b': {}, 'c': {}},
+     'rewrite_causes': {'main': g, 'subagents': g}}
+c = {x['key']: x for x in m.spend_costs(d, 'w', [])}
+print(json.dumps([round(c['advisor']['value'], 1), c['advisor']['n'], c['advisor']['detail'], round(c['subagents']['value'], 1), c['subagents']['n']]))
+z = dict(d, total=one(0.0), advisor=one(0.0), subagent_total=one(0.0))
+e = []; print([x['key'] for x in m.spend_costs(z, 'w', e)], e)
+e = []; u = {x['key']: x for x in m.spend_costs(dict(z, unpriced={'claude-x': 5}), 'w', e)}; print(sorted(u), e)
+e = []; u = {x['key']: x for x in m.spend_costs(dict(d, unpriced={'claude-x': 3, 'claude-y': 1}), 'w', e)}
+print(u['advisor']['detail'], '|', u['subagents']['detail'], '|', e)
+r = {'generated': 'x', 'costs': [], 'findings': [], 'errors': e, 'weeks': {'lines': [], 'notes': []}}
+print([l for l in m.text(r).splitlines() if 'unpriced' in l])
+for k in ('total', 'advisor', 'subagent_total'):
+    e = []; print(k, [x['key'] for x in m.spend_costs(dict(d, **{k: None}), 'w', e)], e)
+e = []; print('inf', [x['key'] for x in m.spend_costs(dict(d, advisor_calls=float('inf')), 'w', e)], e)
+for k in ('total', 'advisor', 'subagent_total'):
+    e = []; print(k, 'inf', [x['key'] for x in m.spend_costs(dict(d, **{k: {'claude-x': float('inf')}}), 'w', e)], e)
+r = {'generated': 'x', 'costs': [c['advisor'], c['subagents']], 'findings': [], 'errors': [], 'weeks': {'lines': [], 'notes': []}}
+print([l for l in m.text(r).splitlines() if l.startswith('Only')])
+PY
+)
+WANT='[25.0, "4 advisor calls in 40 calls", "150,000 fresh tokens a call (input and cache writes)", 60.0, "3 subagents"]
+['"'"'ttl-gap'"'"'] ['"'"'spend-report: no priced spend in the window, so the advisor and subagents shares were not measured'"'"']
+['"'"'ttl-gap'"'"'] ['"'"'spend-report: no priced spend in the window, so the advisor and subagents shares were not measured (5 unpriced calls, as spend-report counts them, are left out of every total)'"'"']
+150,000 fresh tokens a call (input and cache writes) | a subagent'"'"'s cost includes its advisor'"'"'s, so the two shares overlap | ['"'"'spend-report: the advisor and subagents shares are of priced spend only (4 unpriced calls, as spend-report counts them, are left out of every total)'"'"']
+['"'"'Not measured: spend-report: the advisor and subagents shares are of priced spend only (4 unpriced calls, as spend-report counts them, are left out of every total).'"'"']
+total ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
+advisor ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
+subagent_total ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
+inf ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (OverflowError)'"'"']
+total inf ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (OverflowError)'"'"']
+advisor inf ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (OverflowError)'"'"']
+subagent_total inf ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (OverflowError)'"'"']
+['"'"'Only 2 of 7 costs could be measured.'"'"']'
+[[ "$OUT" == "$WANT" ]] && pass "advisor 25% and subagents 60% of spend, fresh tokens per call; no priced spend, a null field, an infinite count or sum: only the ttl-gap cost, said; unpriced calls named on a line printed at any rank; only 2 of 7" \
+  || fail "spend costs" "$(diff <(echo "$WANT") <(echo "$OUT"))"
+
 echo "=== week over week, from spend-report's weekly snapshots ==="
 W="$H/.claude/state/spend-weeks"
 put_weeks() {  # put_weeks NAME=FIXTURE ...: replace the snapshots with these
@@ -311,8 +361,25 @@ echo 'not json' > "$W/2026-W49.json"; check "$H/.claude/harness-checkup.py"
 [[ $RC -eq 0 && "$OUT" == *'Week over week: no earlier week (2 snapshots in ~/.claude/state/spend-weeks, 2026-W50 or 2026-W49 could not be read (JSONDecodeError);'* && "$OUT" != *Traceback* ]] \
   && pass "an unreadable snapshot is named, as no earlier week; exit 0" || fail "unreadable snapshot (rc=$RC)" "$OUT"
 # Through the entry point: the lines in text, the numbers in --json, no dollar amount in either.
+mv "$H/.claude/spend-report.off" "$H/.claude/spend-report.py"   # taken away above
+cp "$H/.claude/spend-report.py" "$TMP/spend-report.real"
+printf '%s\n' 'import json' 'g = {"written": 1000, "ttl-gap": {"calls": 1, "tokens": 100}, "compaction": {"calls": 0, "tokens": 0}, "other": {"calls": 0, "tokens": 0}}' \
+  'print(json.dumps({"total": None, "advisor": None, "subagent_total": None, "calls": 5, "rewrite_causes": {"main": g, "subagents": g}}))' > "$H/.claude/spend-report.py"
+check "$H/.claude/harness-checkup.py"
+[[ $RC -eq 0 && "$OUT" != *Traceback* && "$OUT" == *'cache rewrites after a lapsed TTL'* && "$OUT" == *'the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'* ]] \
+  && pass "spend-report JSON with null totals: the ttl-gap cost kept, the shares named as not measured, exit 0" || fail "null totals (rc=$RC)" "$OUT"
+printf '%s\n' 'import json' 'print(json.dumps({"total": {"input": 1.0}, "advisor": {"input": 0.0}, "subagent_total": {"input": 0.0}, "calls": 5, "rewrite_causes": None}))' > "$H/.claude/spend-report.py"
+check "$H/.claude/harness-checkup.py"
+[[ $RC -eq 0 && "$OUT" != *Traceback* && "$OUT" == *'Not measured: spend-report: its JSON is not the shape this reads (AttributeError).'* ]] \
+  && pass "spend-report JSON with a null rewrite_causes: named as not measured, exit 0" || fail "null rewrite_causes (rc=$RC)" "$OUT"
+cp "$TMP/spend-report.real" "$H/.claude/spend-report.py"
 put_weeks 2026-W49=w49 2026-W50=w50; check "$H/.claude/harness-checkup.py"
 has '   subagents: 40% of spend (+10.0 points)' "the checkup prints them"
+python3 -c 'import json,sys; c={x["key"]: x for x in json.loads(sys.argv[1])["costs"]}
+assert c["advisor"]["detail"].endswith("; week over week 20% of spend (+10.0 points), 2026-W50 against 2026-W49"), c["advisor"]
+assert c["subagents"]["detail"].endswith("; week over week 40% of spend (+10.0 points), 2026-W50 against 2026-W49"), c["subagents"]
+assert "week over week" not in c["ttl-gap"]["detail"]' "$JSON" 2>&1 \
+  && pass "the advisor and subagents lines carry their week-over-week change" || fail "week over week on the ranked lines" "$JSON"
 [[ "$OUT$JSON" != *'$'* && "$OUT$JSON" != *USD* ]] && pass "and no dollar amount, text or --json" || fail "a dollar amount" "$OUT"
 python3 -c 'import json,sys
 def nums(x):

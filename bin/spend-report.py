@@ -50,8 +50,8 @@ unsized).
 --snapshot keeps a week's totals for harness-checkup's week-over-week lines: it writes
 each of the last two closed local weeks (Monday 00:00 to Monday 00:00) that DIR lacks as
 DIR/<ISO year>-W<week>.json, and never rewrites one. A file holds the --json totals
-(total, advisor, away, subagent_total, unpriced, rewrite_causes, restarts, calls,
-priced), counts of sessions, subagents, turns and turns whose first call was a ttl-gap
+(total, advisor, advisor_calls, advisor_fresh_tokens, away, subagent_total, unpriced,
+rewrite_causes, restarts, calls, priced), counts of sessions, subagents, turns and turns whose first call was a ttl-gap
 rewrite: no session id, project or prompt. The weeks it writes are read from the
 transcripts once; a turn counts in the week it was typed in, even when its first call came
 after that week's end. harness-update.sh runs it on every run, --check included; with both
@@ -443,6 +443,8 @@ def report(args, now, emit=True, data=None):
         return dict.fromkeys(BUCKETS, 0.0)
 
     tot, adv, away_acc = acc(), acc(), acc()
+    # Advisor consultations and the tokens each sent fresh (input and cache writes, not cache reads).
+    adv_calls = adv_fresh = 0
     sessions = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'project': ''})
     subs = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'first': None})
     turns = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'ctx': 0, 'first': None, 'synthetic': 0,
@@ -467,6 +469,10 @@ def report(args, now, emit=True, data=None):
         both = {k: c['own'][k] + c['adv'][k] for k in BUCKETS}
         add(tot, c['own'])
         add(adv, c['adv'])
+        for it in c['usage'].get('iterations') or []:
+            if isinstance(it, dict) and it.get('type') == 'advisor_message':
+                adv_calls += 1
+                adv_fresh += (it.get('input_tokens') or 0) + (it.get('cache_creation_input_tokens') or 0)
         if c['away']:
             add(away_acc, both)
         s = sessions[c['sid']]
@@ -508,7 +514,8 @@ def report(args, now, emit=True, data=None):
                f"{len(rows)} calls; API list prices of {PRICED}, USD")
     out.append(f"total ${total(grand):.2f}: input ${tot['input']:.2f}, output ${tot['output']:.2f}, "
                f"cache read ${tot['read']:.2f}, cache write ${tot['write']:.2f} ({share(grand)}% writes), "
-               f"advisor ${total(adv):.2f}")
+               f"advisor ${total(adv):.2f}"
+               + (f" ({adv_calls} calls, {toks(adv_fresh // adv_calls)} fresh tokens each)" if adv_calls else ''))
     if unpriced:
         out.append('unpriced, so left out of every total: ' + ', '.join(f'{m} ({n} calls)' for m, n in unpriced.most_common()))
     out.append(f"away (no prompt typed in the {args.away} min before): ${total(away_acc):.2f} "
@@ -640,6 +647,7 @@ def report(args, now, emit=True, data=None):
     payload = {'since': since.isoformat(), 'until': until.isoformat(), 'priced': PRICED,
                'calls': len(rows), 'total': grand, 'advisor': adv, 'away': away_acc, 'subagent_total': sub_total,
                'unpriced': dict(unpriced), 'alerts': alerts, 'rewrite_causes': causes,
+               'advisor_calls': adv_calls, 'advisor_fresh_tokens': adv_fresh,
                'restarts': restarts, 'origins': origins, 'act_tools': dict(act_tools),
                'sessions': sessions,
                'subagents': {'/'.join(k): {**v, 'first': v['first'] and v['first'].isoformat()}
@@ -693,7 +701,7 @@ def snapshot(args, now):
         turns = [t for t in tail if not t['failed'] and start <= dt.datetime.fromisoformat(t['start']) < end]
         snap = {'week': name, 'version': SNAPSHOT_VERSION, 'written': now.isoformat(),
                 **{k: d[k] for k in ('since', 'until', 'priced', 'calls', 'total', 'advisor', 'away', 'subagent_total',
-                                     'unpriced', 'rewrite_causes', 'restarts')},
+                                     'unpriced', 'rewrite_causes', 'restarts', 'advisor_calls', 'advisor_fresh_tokens')},
                 'sessions': len(d['sessions']), 'subagents': len(d['subagents']), 'turns': len(turns),
                 'turns_ttl_gap_first': sum(t['first_call'] == 'ttl-gap' for t in turns)}
         tmp = f'{path}.{os.getpid()}.tmp'
