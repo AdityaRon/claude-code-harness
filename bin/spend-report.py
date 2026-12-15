@@ -37,10 +37,10 @@ A burst is a run of main-session ttl-gap rewrites each within 20 min of the one 
 from two sessions or more, as when several sessions are resumed together. A compaction
 in a main session after its TTL lapsed re-reads the history uncached in a call no
 transcript records: counted from compactMetadata.preTokens and estimated at the input
-price and speed of the call before it. It is timed from its boundary's timestamp, so one
-that began inside the TTL and ended past it counts too. A boundary is counted in its own
-transcript file: one copied into a fork counts once per copy (none of 71 on the
-maintainer's Mac in 30 days was). Ones with precomputed: true, and ones with no
+price and speed of the call before it. It is timed from its boundary's timestamp, which
+does not say whether that is when the compaction began or ended. A boundary is counted in
+its own transcript file, on that file's TTL: one copied into a forked or resumed
+transcript counts once per copy, and a copy can count where its original did not. Ones with precomputed: true, and ones with no
 preTokens or an unpriced model, are counted apart. The cost over warm is an upper bound:
 tokens new to a turn are written even with a warm cache. In --json, `restarts` holds the
 same: `gaps` by main/subagents and bucket (calls, tokens, excess), `bursts` (count,
@@ -287,8 +287,8 @@ def bursts(rewrites):
 def idle_compactions(compacts, calls, ttls, since, until, prices):
     """Compactions in main sessions after the file's TTL lapsed: count, history tokens and
     their estimated uncached cost; those precomputed, and those with no preTokens or no price
-    for the call before, apart. Each file's boundaries are its own: one copied into a fork
-    counts once per copy."""
+    for the call before, apart. Each file's boundaries are its own, judged on its TTL: one
+    copied into a fork counts once per copy."""
     by_path = collections.defaultdict(list)
     for c in calls:
         by_path[c['path']].append(c)
