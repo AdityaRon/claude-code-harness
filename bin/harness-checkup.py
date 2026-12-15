@@ -100,9 +100,10 @@ def ttl_gap(d, window):
 
 def spend_costs(d, window, errors):
     """The three costs spend-report's JSON gives: ttl-gap rewrites, and the advisor's and the
-    subagents' shares of spend, each with its n. The two shares are of priced spend: unpriced calls
-    are named on each line, and a window with no priced spend, or JSON of another shape, measures
-    neither (said in `errors`) and keeps the ttl-gap cost."""
+    subagents' shares of spend, each with its n. The two shares are of priced spend; spend-report's
+    unpriced count (its "calls") is named in `errors`, which print whatever the ranking. A window with
+    no priced spend, or JSON of another shape, measures neither share (said there too) and keeps the
+    ttl-gap cost."""
     out = [ttl_gap(d, window)]
     try:
         spend, adv, sub = (sum(d[k].values()) for k in ('total', 'advisor', 'subagent_total'))
@@ -112,17 +113,18 @@ def spend_costs(d, window, errors):
     except (AttributeError, KeyError, TypeError, ValueError) as e:
         errors.append(f'spend-report: the advisor and subagents shares, its JSON is not the shape this reads ({type(e).__name__})')
         return out
+    note = f' ({unpriced:,} unpriced calls, as spend-report counts them, are left out of every total)' if unpriced else ''
     if not spend:
-        errors.append('spend-report: ' + (f'all {unpriced:,} calls in the window are unpriced' if unpriced else 'no spend in the window')
-                      + ', so the advisor and subagents shares were not measured')
+        errors.append(f'spend-report: no priced spend in the window, so the advisor and subagents shares were not measured{note}')
         return out
-    left = f'; {unpriced:,} unpriced calls left out of spend' if unpriced else ''
+    if unpriced:
+        errors.append(f'spend-report: the advisor and subagents shares are of priced spend only{note}')
     return out + [
         cost('advisor', 'the advisor, share of spend', 100.0 * adv / spend,
              f"{calls:,} advisor calls in {n_calls:,} calls", window, 'spend-report.py',
-             (f"{fresh // calls:,} fresh tokens a call (input and cache writes)" if calls else 'no advisor call') + left),
+             f"{fresh // calls:,} fresh tokens a call (input and cache writes)" if calls else 'no advisor call'),
         cost('subagents', 'subagents, share of spend', 100.0 * sub / spend, f"{n_subs:,} subagents", window,
-             'spend-report.py', "a subagent's cost includes its advisor's, so the two shares overlap" + left)]
+             'spend-report.py', "a subagent's cost includes its advisor's, so the two shares overlap")]
 
 
 def asks(d, days, window):

@@ -183,8 +183,10 @@ print(json.dumps([round(c['advisor']['value'], 1), c['advisor']['n'], c['advisor
 z = dict(d, total=one(0.0), advisor=one(0.0), subagent_total=one(0.0))
 e = []; print([x['key'] for x in m.spend_costs(z, 'w', e)], e)
 e = []; u = {x['key']: x for x in m.spend_costs(dict(z, unpriced={'claude-x': 5}), 'w', e)}; print(sorted(u), e)
-u = {x['key']: x for x in m.spend_costs(dict(d, unpriced={'claude-x': 3, 'claude-y': 1}), 'w', [])}
-print(u['advisor']['detail'], '|', u['subagents']['detail'])
+e = []; u = {x['key']: x for x in m.spend_costs(dict(d, unpriced={'claude-x': 3, 'claude-y': 1}), 'w', e)}
+print(u['advisor']['detail'], '|', u['subagents']['detail'], '|', e)
+r = {'generated': 'x', 'costs': [], 'findings': [], 'errors': e, 'weeks': {'lines': [], 'notes': []}}
+print([l for l in m.text(r).splitlines() if 'unpriced' in l])
 for k in ('total', 'advisor', 'subagent_total'):
     e = []; print(k, [x['key'] for x in m.spend_costs(dict(d, **{k: None}), 'w', e)], e)
 r = {'generated': 'x', 'costs': [c['advisor'], c['subagents']], 'findings': [], 'errors': [], 'weeks': {'lines': [], 'notes': []}}
@@ -192,14 +194,15 @@ print([l for l in m.text(r).splitlines() if l.startswith('Only')])
 PY
 )
 WANT='[25.0, "4 advisor calls in 40 calls", "150,000 fresh tokens a call (input and cache writes)", 60.0, "3 subagents"]
-['"'"'ttl-gap'"'"'] ['"'"'spend-report: no spend in the window, so the advisor and subagents shares were not measured'"'"']
-['"'"'ttl-gap'"'"'] ['"'"'spend-report: all 5 calls in the window are unpriced, so the advisor and subagents shares were not measured'"'"']
-150,000 fresh tokens a call (input and cache writes); 4 unpriced calls left out of spend | a subagent'"'"'s cost includes its advisor'"'"'s, so the two shares overlap; 4 unpriced calls left out of spend
+['"'"'ttl-gap'"'"'] ['"'"'spend-report: no priced spend in the window, so the advisor and subagents shares were not measured'"'"']
+['"'"'ttl-gap'"'"'] ['"'"'spend-report: no priced spend in the window, so the advisor and subagents shares were not measured (5 unpriced calls, as spend-report counts them, are left out of every total)'"'"']
+150,000 fresh tokens a call (input and cache writes) | a subagent'"'"'s cost includes its advisor'"'"'s, so the two shares overlap | ['"'"'spend-report: the advisor and subagents shares are of priced spend only (4 unpriced calls, as spend-report counts them, are left out of every total)'"'"']
+['"'"'Not measured: spend-report: the advisor and subagents shares are of priced spend only (4 unpriced calls, as spend-report counts them, are left out of every total).'"'"']
 total ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
 advisor ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
 subagent_total ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
 ['"'"'Only 2 of 7 costs could be measured.'"'"']'
-[[ "$OUT" == "$WANT" ]] && pass "advisor 25% and subagents 60% of spend, fresh tokens per call; no spend, all unpriced, or a null field: only the ttl-gap cost, said; unpriced calls named; only 2 of 7" \
+[[ "$OUT" == "$WANT" ]] && pass "advisor 25% and subagents 60% of spend, fresh tokens per call; no priced spend, or a null field: only the ttl-gap cost, said; unpriced calls named on a line printed at any rank; only 2 of 7" \
   || fail "spend costs" "$(diff <(echo "$WANT") <(echo "$OUT"))"
 
 echo "=== week over week, from spend-report's weekly snapshots ==="
