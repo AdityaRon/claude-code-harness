@@ -38,8 +38,9 @@ install.sh's ~/.claude/state/install-history (one line an install: epoch, versio
 lines for one tagged version is one install, but "unknown" and "-dirty" ones, whose code can differ,
 stay apart). A call waits for its slowest guard, so a call's time here is its slowest guard's
 seconds, and a guard that answered late counts as bash-guards' deadline (CLAUDE_GUARD_DEADLINE, read
-as bash-guards reads it: whole seconds above 0, else 45; from this process's environment, which may
-not be the one the hook ran in). A lost guard has no seconds, so a call with one is timed by the
+as bash-guards reads it: digits only, as bash's 64-bit arithmetic wraps them, above 0, else 45; from
+this process's environment, which may not be the one the hook ran in; --json gives it as
+timing.deadline_s). A lost guard has no seconds, so a call with one is timed by the
 rest, a lower bound. Each release gets n, p50, p95 and the share of calls over 1 s; a call with no
 seconds at all is counted apart. Calls from before the first recorded install are one row. --hook
 keeps the guards whose name holds it.
@@ -140,6 +141,19 @@ def installs(path):
     # "unknown" (no git) and "-dirty" (uncommitted edits) say nothing about the code, so each counts.
     return [x for i, x in enumerate(out)
             if i == 0 or x[1] != out[i - 1][1] or x[1] == "unknown" or x[1].endswith("-dirty")]
+
+
+def bash_deadline(v):
+    """CLAUDE_GUARD_DEADLINE as bash-guards reads it: digits only, else DEADLINE_S; then
+    $((10#...)), which bash keeps in a 64-bit signed integer that wraps; above 0, else DEADLINE_S."""
+    if not v or not v.isascii() or not v.isdigit():
+        return DEADLINE_S
+    n = 0
+    for ch in v:   # digit by digit: int() refuses past 4,300 digits, and bash wraps instead
+        n = (n * 10 + ord(ch) - 48) % (1 << 64)
+    if n >= 1 << 63:
+        n -= 1 << 64
+    return n if n > 0 else DEADLINE_S
 
 
 def by_release(calls, hist):
@@ -258,10 +272,10 @@ def main():
     by_at = 0
     oldest = None      # the oldest dated call the log holds, in the window or not
     slowest = []       # (at= epoch, the call's slowest guard in ms or None), for --by-release
-    # As bash-guards reads it: whole seconds above 0, else its default.
-    d = os.environ.get("CLAUDE_GUARD_DEADLINE") or ""
-    deadline = int(d) if d.isascii() and d.isdigit() and int(d) > 0 else DEADLINE_S
-    hook_matched = False   # a call with a guard --hook keeps, for --by-release's "none" line
+    deadline = bash_deadline(os.environ.get("CLAUDE_GUARD_DEADLINE") or "")
+    keeps = lambda g: not a.hook or a.hook in g or a.hook in "bash-guards"
+    # Whether --hook keeps a guard anywhere in the log, dated or not, for --by-release's "none" line.
+    hook_matched = any(keeps(g) for guards in timing.values() for g, *_ in guards)
     for uid, guards in timing.items():
         t = dt.datetime.fromtimestamp(stamps[uid], dt.timezone.utc) if uid in stamps else called.get(uid)
         if t is not None:
@@ -271,9 +285,8 @@ def main():
         by_at += uid in stamps
         in_window += 1
         if uid in stamps:
-            mine = [(x, st) for g, x, st, _ in guards if not a.hook or a.hook in g or a.hook in "bash-guards"]
+            mine = [(x, st) for g, x, st, _ in guards if keeps(g)]
             secs = [x for x, _ in mine if x is not None] + [deadline for _, st in mine if st == "late"]
-            hook_matched |= bool(mine)
             if mine:
                 slowest.append((stamps[uid], max(secs) * 1000 if secs else None))
         for g, secs, status, _ in guards:
@@ -304,7 +317,7 @@ def main():
                        numbered=dict(from_output=named["output"], from_map=named["map"]), rows=rows,
                        timing=dict(lines=len(timing), in_window=in_window, no_call_found=undated, dated_by_at=by_at,
                                    oldest=oldest and oldest.strftime("%Y-%m-%dT%H:%M:%SZ"), starts_after_window=short,
-                                   rotated=os.path.exists(log + ".1")),
+                                   rotated=os.path.exists(log + ".1"), deadline_s=deadline),
                        guards=grows, weeks=wks, by_release=releases), sys.stdout, indent=1)
         print()
         return 0
@@ -331,8 +344,9 @@ def main():
                 print(f"{r['release'] or 'before the first':<18}  {r['installed'] or 'recorded install':<16}  {r['n']:>6}  "
                       f"{fmt(r['p50']):>7}  {fmt(r['p95']):>7}  {'-' if r['over_1s'] is None else format(r['over_1s'], '.1%'):>8}  {r['untimed']:>7}")
         else:
-            print("none: no timing log." if not timing else
-                  f"none: no guard in the timing log matches --hook {a.hook}." if a.hook and not hook_matched else
+            print(("none: no timing log." if not os.path.exists(log) else "none: the timing log holds no call.") if not timing else
+                  f"none: no guard in the timing log matches --hook {a.hook}." if not hook_matched else
+                  f"none: no call in the window dated by at= has a guard matching --hook {a.hook}." if a.hook else
                   "none: no call in the window carries an at= column.")
         print()
     print(TOGETHER)
