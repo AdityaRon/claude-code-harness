@@ -35,10 +35,10 @@ bucket by its idle gap (to 1 h, 1-3 h, 3-10 h, 10 h+; each up to and including i
 and priced over reading the same tokens warm: its cache write less a cache read of them.
 A burst is a run of main-session ttl-gap rewrites each within 20 min of the one before,
 from two sessions or more, as when several sessions are resumed together. A compaction
-in a main session that began after its TTL lapsed (its timestamp less
-compactMetadata.durationMs) re-reads the history uncached in a call no transcript
-records: counted from compactMetadata.preTokens and estimated at the input price and
-speed of the call before it, once per uuid. Ones with precomputed: true, and ones with no
+in a main session after its TTL lapsed re-reads the history uncached in a call no
+transcript records: counted from compactMetadata.preTokens and estimated at the input
+price and speed of the call before it. A boundary copied into a fork has the same uuid:
+it counts once, and only when every copy finds the TTL lapsed. Ones with precomputed: true, and ones with no
 preTokens or an unpriced model, are counted apart. The cost over warm is an upper bound:
 tokens new to a turn are written even with a warm cache. In --json, `restarts` holds the
 same: `gaps` by main/subagents and bucket (calls, tokens, excess), `bursts` (count,
@@ -190,9 +190,9 @@ def load(root, oldest):
                     bounds[path].append(t)
                     cm = d.get('compactMetadata') if isinstance(d.get('compactMetadata'), dict) else {}
                     pre = cm.get('preTokens')
-                    ms = cm.get('durationMs')
-                    compacts.append({'t': t, 'path': path, 'aid': aid, 'uuid': d.get('uuid') or f'{path}@{t}',
-                                     'began': t - dt.timedelta(milliseconds=ms) if type(ms) is int and ms > 0 else t,
+                    uid = d.get('uuid')
+                    compacts.append({'t': t, 'path': path, 'aid': aid,
+                                     'uuid': uid if isinstance(uid, str) and uid else f'{path}@{t.isoformat()}',
                                      'pre': pre if type(pre) is int and pre > 0 else 0,
                                      'precomputed': cm.get('precomputed') is True})
                     continue
@@ -285,24 +285,26 @@ def bursts(rewrites):
 
 
 def idle_compactions(compacts, calls, ttls, since, until, prices):
-    """Compactions in main sessions that began after the file's TTL lapsed: count, history
-    tokens and their estimated uncached cost; those precomputed, and those with no preTokens
-    or no price for the call before, apart. A boundary copied into a forked transcript (the
-    same uuid) counts once."""
+    """Compactions in main sessions after the file's TTL lapsed: count, history tokens and
+    their estimated uncached cost; those precomputed, and those with no preTokens or no price
+    for the call before, apart. A boundary copied into a forked transcript has the same uuid:
+    it counts once, and only when every copy finds the TTL lapsed before it."""
     by_path = collections.defaultdict(list)
     for c in calls:
         by_path[c['path']].append(c)
-    out = {'count': 0, 'tokens': 0, 'estimate': 0.0, 'precomputed': 0, 'unsized': 0}
-    seen = set()
-    for b in sorted(compacts, key=lambda b: (b['t'], b['path'])):
-        if b['aid'] or not since <= b['t'] < until or b['uuid'] in seen:
+    copies = collections.defaultdict(list)   # uuid -> the call before each copy, or None where it is not idle
+    for b in compacts:
+        if b['aid'] or not since <= b['t'] < until:
             continue
         chain = by_path.get(b['path'], [])
-        i = bisect.bisect_left([c['t'] for c in chain], b['began'])
-        if i == 0 or b['began'] - chain[i - 1]['t'] <= ttls[b['path']]:
+        i = bisect.bisect_left([c['t'] for c in chain], b['t'])
+        idle = i > 0 and b['t'] - chain[i - 1]['t'] > ttls[b['path']]
+        copies[b['uuid']].append((b, chain[i - 1] if idle else None))
+    out = {'count': 0, 'tokens': 0, 'estimate': 0.0, 'precomputed': 0, 'unsized': 0}
+    for found in copies.values():
+        if not all(prev for _, prev in found):
             continue
-        seen.add(b['uuid'])
-        prev = chain[i - 1]
+        b, prev = found[0]
         p = price(prev['model'], {'input_tokens': b['pre'], 'speed': prev['usage'].get('speed')}, prices)
         if b['precomputed']:
             out['precomputed'] += 1

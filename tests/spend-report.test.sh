@@ -313,8 +313,13 @@ put('Hfork', [T.asst(at(0), 'm-h0', w1=100_000), h2])
 # After the TTL, but no preTokens (I), or the call before on a model with no price (J): counted apart.
 put('I', [call(at(15)), T.boundary(at(17))])
 put('J', [call(at(15), model='claude-newmodel-9', w1=100_000), T.boundary(at(17), preTokens=100_000)])
-# Logged 60 min 30 s after the call before, begun 59 min 30 s after it: inside the TTL.
-put('K', [call(at(16)), T.boundary(at(17, 0, 30), preTokens=100_000, durationMs=60_000), call(at(17, 1), w1=30_000)])
+# K: 30 min after a 1 h-write call, so not after the TTL; its fork copy writes 5 min after,
+# so there the TTL is 5 min and it would count. Copies disagree: not counted. Its uuid is
+# M: a uuid that is no string is no uuid; the boundary still counts, 90 min after its call.
+kb = T.boundary(at(16, 30), preTokens=100_000, uuid='b-k')
+put('K', [T.asst(at(16), 'm-k0', w1=100_000), kb])
+put('Kfork', [T.asst(at(16), 'm-k0', w1=100_000), kb, call(at(16, 40), w5=150_000), call(at(16, 44), w5=150_000)])
+put('M', [call(at(21)), {**T.boundary(at(22, 30), preTokens=100_000), 'uuid': ['not', 'a', 'string']}])
 # The call before in fast mode: 100k at $8 (2 x $4).
 put('L', [call(at(18), speed='fast', w1=100_000), T.boundary(at(20), preTokens=100_000)])
 PY
@@ -336,15 +341,15 @@ want_restarts main '{"1-3 h": [1, 100000, 0.78], "10 h+": [1, 100000, 0.78], "3-
 want_restarts sub '{"1-3 h": [1, 100000, 0.48], "to 1 h": [1, 100000, 0.48]}' "a subagent's rewrites get buckets of their own"
 want_restarts bursts '[1, [4], 3.3]' \
   "one burst of 4 sessions (5 rewrites): A, E2 twice, B, C each within 20 min of the one before; D alone; E is one session; the subagent's are not main"
-want_restarts compactions '[2, 500000, 2.4, 1, 2]' \
-  "after the TTL, once per uuid, at the call before's price and speed; inside, at or begun inside the TTL not; precomputed and unsized apart; a subagent's not"
-want_restarts compactions '[1, 100000, 0.8, 1, 2]' "a compaction before --since is not counted" 2026-10-20T03:00:00+00:00
+want_restarts compactions '[3, 600000, 2.8, 1, 2]' \
+  "after the TTL, once per uuid, at the call before's price and speed; inside or at the TTL not; copies that disagree not; precomputed and unsized apart; a subagent's not"
+want_restarts compactions '[2, 200000, 1.2, 1, 2]' "a compaction before --since is not counted" 2026-10-20T03:00:00+00:00
 OUT=$(TZ=UTC python3 "$SR" --root "$TMP/restarts" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 2>&1)
 has '  main sessions: to 1 h 4 calls 400k $1.92, 1-3 h 1 calls 100k $0.78, 3-10 h 3 calls 300k $2.34, 10 h+ 1 calls 100k $0.78' \
   "the text gives each bucket's calls, tokens and cost over warm"
 has '  subagents:     to 1 h 1 calls 100k $0.48, 1-3 h 1 calls 100k $0.48, 3-10 h 0 calls 0 $0.00, 10 h+ 0 calls 0 $0.00' "for subagents too"
 has 'from 2 sessions or more): 1, up to 4 sessions, $3.30 over warm' "and the bursts"
-has 'compactions in main sessions after the TTL lapsed: 2, 500k tokens of history read uncached, est. $2.40 at input prices, in no transcript call; 1 more precomputed, 2 more with no preTokens or an unpriced model' \
+has 'compactions in main sessions after the TTL lapsed: 3, 600k tokens of history read uncached, est. $2.80 at input prices, in no transcript call; 1 more precomputed, 2 more with no preTokens or an unpriced model' \
   "and the compactions, as an estimate"
 # Claude Haiku 5.5 past 100k tokens of context: the warm read is priced at the call's own tier.
 python3 - "$TMP/tier/proj/s/subagents/agent-h.jsonl" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
