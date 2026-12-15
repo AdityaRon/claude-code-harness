@@ -11,10 +11,13 @@
 # Auth-free by design: `claude doctor` and `claude --version` need no login, so
 # CI runs them without credentials.
 #
-# Usage:  bash upstream-check.sh
+# Usage:  bash upstream-check.sh   (CLAUDE_UPSTREAM_CHANGELOG: Claude Code's
+#         CHANGELOG.md, for section 5's tripwire when the limits cannot be read)
 # Exit:   0 nothing relied on has moved · 1 BREAKAGE · 2 could not confirm
 #         something (a settings key the CLI no longer mentions, memory limits
-#         unreadable) · 3 could not run the checks
+#         unreadable and not recorded as such in the contract, or a changelog
+#         with a MEMORY.md entry the contract has not recorded) · 3 could not run
+#         the checks
 #
 # Testing seam: CLAUDE_DOCTOR_CMD overrides how doctor is invoked so
 # tests/upstream-check.test.sh can feed canned output with no CLI installed.
@@ -25,6 +28,8 @@ set -u
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SETTINGS=${CLAUDE_UPSTREAM_SETTINGS:-$REPO/config/settings.json}  # test seam
 CONTRACT=${CLAUDE_UPSTREAM_CONTRACT:-$REPO/config/upstream-contract.json}  # test seam
+CHANGELOG=${CLAUDE_UPSTREAM_CHANGELOG:-}
+UNREAD5=0   # section 5's limits were not read from code on this run
 DOCTOR_CMD=${CLAUDE_DOCTOR_CMD:-"claude doctor"}
 SENTINEL_EVENT="HarnessDriftSentinel"
 SENTINEL_MODE="harness-drift-sentinel"
@@ -237,10 +242,36 @@ else
   WANT_BYTES=$(jq -r '.memory_index_limits.bytes // empty' "$CONTRACT" 2>/dev/null)
   FRAG=$(grep -aoE 'lineCount:[A-Za-z_$][A-Za-z0-9_$]*,byteCount:[A-Za-z_$][A-Za-z0-9_$]*\}=[^;]{0,120};' \
          "$CLI_BIN" 2>/dev/null | head -1)
-  if [ -z "$FRAG" ]; then
+  UNREADABLE=$(jq -r '.memory_index_limits.unreadable_since // empty' "$CONTRACT" 2>/dev/null)
+  if [ -z "$FRAG" ] && [ -z "$UNREADABLE" ]; then
     # Not a pass. The limits may be unchanged, but this run did not check them.
     warn "could not locate the index-truncation expression in the CLI — the 200/25000"
     warn "thresholds this harness enforces went UNVERIFIED on this run, not confirmed."
+  elif [ -z "$FRAG" ]; then
+    # The owner has recorded that builds since UNREADABLE carry no such expression
+    # (2.1.341 on: compiled, with the app's names in constant pools). Say what was
+    # last read from code and what the changelog suggests, and claim no check. A
+    # limit change announced without the string MEMORY.md is a miss this accepts.
+    UNREAD5=1
+    RV=$(jq -r '.memory_index_limits.read_from_code.version // "an unrecorded version"' "$CONTRACT")
+    say "      read from code: not possible in this build (expression absent since $UNREADABLE). Last read from code: ${WANT_LINES:-?} lines, ${WANT_BYTES:-?} bytes, $RV."
+    WANT_N=$(jq -r '.memory_index_limits.changelog_memory_mentions // empty' "$CONTRACT")
+    case "$WANT_N" in
+      ''|*[!0-9]*) WANT_N=""
+                   warn "the contract's changelog_memory_mentions is not a whole number, so the changelog tripwire is off: record the count." ;;
+    esac
+    if [ -n "$CHANGELOG" ] && [ -f "$CHANGELOG" ] && [ -n "$WANT_N" ]; then
+      GOT_N=$(grep -ciF 'MEMORY.md' "$CHANGELOG")
+      if [ "$GOT_N" -gt "$WANT_N" ]; then
+        warn "inferred from the changelog: new MEMORY.md entry ($GOT_N lines mention MEMORY.md, $WANT_N recorded), review it for a limit change."
+      elif [ "$GOT_N" -eq "$WANT_N" ]; then
+        say "      inferred from the changelog: $GOT_N lines mention MEMORY.md, as recorded. No limit change announced. Not a confirmation."
+      else
+        say "      inferred from the changelog: not compared ($GOT_N lines mention MEMORY.md, fewer than the $WANT_N recorded)."
+      fi
+    else
+      say "      inferred from the changelog: not compared (${WANT_N:+no changelog given}${WANT_N:-no count recorded})."
+    fi
   else
     LV=$(printf '%s' "$FRAG" | sed -n 's/.*lineCount:\([A-Za-z_$][A-Za-z0-9_$]*\),.*/\1/p')
     BV=$(printf '%s' "$FRAG" | sed -n 's/.*byteCount:\([A-Za-z_$][A-Za-z0-9_$]*\)}.*/\1/p')
@@ -292,10 +323,10 @@ else
       warn "the thresholds went UNVERIFIED on this run."
     else
       [ "$GOT_LINES" = "$WANT_LINES" ] \
-        && ok "index line limit $GOT_LINES matches the contract" \
+        && ok "read from code: index line limit $GOT_LINES matches the contract" \
         || fail "index LINE limit is $GOT_LINES upstream, contract says ${WANT_LINES:-unset} — memory-lint and memory-verify are gating on the wrong number."
       [ "$GOT_BYTES" = "$WANT_BYTES" ] \
-        && ok "index byte limit $GOT_BYTES matches the contract" \
+        && ok "read from code: index byte limit $GOT_BYTES matches the contract" \
         || fail "index BYTE limit is $GOT_BYTES upstream, contract says ${WANT_BYTES:-unset} — memory-lint and memory-verify are gating on the wrong number."
       # The unit, not just the number. "byteCount" is why this harness reports
       # bytes; if upstream ever switched to a character count, every threshold
@@ -332,5 +363,9 @@ elif [ "$ADVISORY" -eq 1 ]; then
   say "RESULT: could not confirm everything the harness relies on. Verify by hand."
   finish 2
 fi
-say "RESULT: nothing the harness relies on has moved."
+if [ "$UNREAD5" -eq 1 ]; then
+  say "RESULT: nothing the harness relies on has moved, as far as was read; the memory index limits (5) were not read from code."
+else
+  say "RESULT: nothing the harness relies on has moved."
+fi
 finish 0
