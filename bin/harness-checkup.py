@@ -138,7 +138,7 @@ def spend_costs(d, window, errors):
         unpriced = sum((d.get('unpriced') or {}).values())
         calls, fresh = int(d.get('advisor_calls') or 0), int(d.get('advisor_fresh_tokens') or 0)
         n_calls, n_subs = int(d['calls']), len(d.get('subagents') or {})
-    except (AttributeError, KeyError, TypeError, ValueError) as e:
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as e:
         errors.append(f'spend-report: the advisor and subagents shares, its JSON is not the shape this reads ({type(e).__name__})')
         return out
     note = f' ({unpriced:,} unpriced calls, as spend-report counts them, are left out of every total)' if unpriced else ''

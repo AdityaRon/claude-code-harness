@@ -217,6 +217,7 @@ r = {'generated': 'x', 'costs': [], 'findings': [], 'errors': e, 'weeks': {'line
 print([l for l in m.text(r).splitlines() if 'unpriced' in l])
 for k in ('total', 'advisor', 'subagent_total'):
     e = []; print(k, [x['key'] for x in m.spend_costs(dict(d, **{k: None}), 'w', e)], e)
+e = []; print('inf', [x['key'] for x in m.spend_costs(dict(d, advisor_calls=float('inf')), 'w', e)], e)
 r = {'generated': 'x', 'costs': [c['advisor'], c['subagents']], 'findings': [], 'errors': [], 'weeks': {'lines': [], 'notes': []}}
 print([l for l in m.text(r).splitlines() if l.startswith('Only')])
 PY
@@ -229,8 +230,9 @@ WANT='[25.0, "4 advisor calls in 40 calls", "150,000 fresh tokens a call (input 
 total ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
 advisor ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
 subagent_total ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
+inf ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (OverflowError)'"'"']
 ['"'"'Only 2 of 7 costs could be measured.'"'"']'
-[[ "$OUT" == "$WANT" ]] && pass "advisor 25% and subagents 60% of spend, fresh tokens per call; no priced spend, or a null field: only the ttl-gap cost, said; unpriced calls named on a line printed at any rank; only 2 of 7" \
+[[ "$OUT" == "$WANT" ]] && pass "advisor 25% and subagents 60% of spend, fresh tokens per call; no priced spend, a null field or an infinite count: only the ttl-gap cost, said; unpriced calls named on a line printed at any rank; only 2 of 7" \
   || fail "spend costs" "$(diff <(echo "$WANT") <(echo "$OUT"))"
 
 echo "=== week over week, from spend-report's weekly snapshots ==="
