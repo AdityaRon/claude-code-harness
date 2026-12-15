@@ -26,6 +26,13 @@
   not too small a window.
 - Use the cheapest model that can do the step.
 - Watch what a change costs to run repeatedly: CI time, test count, context.
+- Past 200k of context, an advisor call forwards all of it (about 145k fresh
+  tokens a call, the checkup's advisor line). Call it once, before committing
+  to an approach. For the done-check, brief a fresh subagent with the diff, the
+  claim and how to check it, unless the verdict needs this session's history.
+  Never on a reactive step.
+- Past 200k of context, each background finish wakes a turn that reads all of
+  it. Run a short command in the foreground; wait on a batch with one waiter.
 
 ## Finish the loop
 
