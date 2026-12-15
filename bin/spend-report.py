@@ -258,8 +258,10 @@ def load(root, oldest):
                 for b in content if isinstance(content, list) else []:
                     if isinstance(b, dict) and b.get('type') == 'tool_use' and isinstance(b.get('name'), str):
                         # By its id: a call's streamed records, and a fork's copy, repeat a tool use;
-                        # three Agent calls in one message are three.
-                        tools[key][b.get('id') or len(tools[key])] = b['name']
+                        # three Agent calls in one message are three. One with no string id counts
+                        # once per name in its call.
+                        tid = b.get('id')
+                        tools[key][tid if isinstance(tid, str) and tid else ('no id', b['name'])] = b['name']
                 if m.get('model') == '<synthetic>':
                     if not aid:
                         synth[key] = (t, sid)
@@ -562,8 +564,6 @@ def report(args, now, emit=True, data=None):
 
     listed = []
     only = None
-    if args.turns == '':
-        raise ValueError('--turns: give a session id or its start, or no value for every session')
     if isinstance(args.turns, str):
         found = sorted({sid for sid, _ in turns if sid.startswith(args.turns)})
         if len(found) != 1:
@@ -734,6 +734,11 @@ def main(argv=None):
                     help='write the last two closed weeks that DIR lacks, totals only '
                          '(default DIR ~/.claude/state/spend-weeks); --since and --until are ignored')
     args = ap.parse_args(argv)
+    # Before any transcript is read.
+    if args.turns == '':
+        ap.error('--turns: give a session id or its start, or no value for every session')
+    if args.tick_prompt == '':
+        ap.error('--tick-prompt: give words from the tick prompt')
     now = dt.datetime.now().astimezone()
     try:
         if args.snapshot:
