@@ -313,6 +313,9 @@ PY
 )
 [[ "$OUT" == 'Week over week: the weekly snapshots could not be read (ZeroDivisionError).' ]] \
   && pass "any other failure reading the weeks is a note, and the checkup goes on" || fail "weeks catch-all" "$OUT"
+rm -rf "$W"; mkdir -p "$W"; echo '{}' > "$W/0001-W01.json"; check "$H/.claude/harness-checkup.py"
+[[ $RC -eq 0 && "$OUT" == *'Week over week: the weekly snapshots could not be read (OverflowError).'* && "$OUT" != *Traceback* ]] \
+  && pass "through the entry point, a week with none before it (0001-W01) is a note; exit 0" || fail "0001-W01 (rc=$RC)" "$OUT"
 put_weeks 2026-W49=v2 2026-W50=w50; wow
 [[ "$OUT" == *'Week over week: the two weeks were written by different spend-report versions (2 and 1), so a count whose definition changed between them compares two definitions.'* ]] \
   && pass "two versions are named" || fail "versions" "$OUT"

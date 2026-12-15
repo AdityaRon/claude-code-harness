@@ -435,6 +435,10 @@ wk() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["wee
 [[ "$(wk "$OLDW")" == "$OLDW 1 20.00 1 1 2 0.00 0 0" && "$(wk "$NEWW")" == "$NEWW 2 15.10 1 0 2 0.00 1 10000" ]] \
   && pass "a week holds Monday 00:00 and not the next Monday 00:00, its snapshot version and advisor calls" || fail "week bounds" "$(wk "$OLDW") / $(wk "$NEWW")"
 ! grep -rqE 'secret|CANARY|fix the build' "$D" && pass "a snapshot names no session, project or prompt" || fail "names in a snapshot" "$(cat "$D"/*)"
+K=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))
+need = ["total", "advisor", "away", "subagent_total", "rewrite_causes", "restarts", "turns_ttl_gap_first", "priced", "unpriced", "version"]
+print([k for k in need if k not in d] or sorted(d["total"]), d["restarts"]["bursts"]["count"], sorted(d["rewrite_causes"]))' "$D/$NEWW.json" 2>&1)
+[[ "$K" == "['input', 'output', 'read', 'write'] 0 ['main', 'subagents']" ]] && pass "a snapshot holds every field the checkup reads" || fail "snapshot fields" "$K"
 SUM=$(cat "$D"/* | cksum)
 snap
 [[ $RC -eq 0 && -z "$OUT" && "$(cat "$D"/* | cksum)" == "$SUM" ]] && pass "both there: nothing printed, nothing rewritten" || fail "second run (rc=$RC)" "$OUT"
@@ -459,6 +463,11 @@ rm "$D/$OLDW.json"; echo '{"week": "kept"}' > "$D/$NEWW.json"; snap
 OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot "$TMP/weeks/out3" --turns nope 2>&1); RC2=$?
 [[ $RC2 -eq 0 && "$OUT2" == "spend-weeks: wrote $OLDW "*"spend-weeks: wrote $NEWW "* ]] && pass "--turns SESSION does not narrow a snapshot" \
   || fail "snapshot with --turns (rc=$RC2)" "$OUT2"
+RO="$TMP/weeks/readonly"; mkdir -p "$RO"; chmod 555 "$RO"
+OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot "$RO" 2>&1); RC2=$?
+chmod 755 "$RO"
+[[ $RC2 -eq 2 && "$OUT2" == *"$RO is not writable, so no week was read"* ]] && pass "a folder it cannot write: exit 2 before any transcript is read" \
+  || fail "read-only folder (rc=$RC2)" "$OUT2"
 OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot /dev/null/x 2>&1); RC2=$?
 [[ $RC2 -eq 2 && "$OUT2" == 'spend-report: '* && "$OUT2" != *Traceback* ]] && pass "a folder it cannot make: exit 2, named, no traceback" \
   || fail "unwritable (rc=$RC2)" "$OUT2"
@@ -480,6 +489,7 @@ T.write(os.path.join(sys.argv[1], 'proj', 'sess-b.jsonl'), [
     T.boundary(mon - 4 * day + 60 * s, preTokens=100_000),
     T.user(mon - 4 * day + 120 * s, 'four', 'human'), T.asst(mon - 4 * day + 121 * s, 'p5', w1=100_000),  # compaction first
     T.user(mon - 3 * day, 'five', 'human'), T.asst(mon - 3 * day + s, 'p6', w1=100_000),            # ttl-gap first
+    T.user(mon - 2 * day, 'failed', 'human'), T.asst(mon - 2 * day + s, 'p8', model='<synthetic>'),  # an API error: no turn
     T.user(mon - 10 * s, 'six', 'human'), T.asst(mon + 5 * s, 'p7', out=1000)])                      # typed Sunday, answered Monday
 name = lambda m: '%d-W%02d' % m.isocalendar()[:2]
 print(name(mon - 14 * day), name(mon - 7 * day))
