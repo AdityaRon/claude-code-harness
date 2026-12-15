@@ -30,6 +30,23 @@ that file; its cost is still counted once.
 Away spend is what ran when no prompt had been typed in any session for --away
 minutes, such as a loop's ticks overnight or a subagent still running after you left.
 
+Restarts: what a cold cache cost when work resumed. Each ttl-gap rewrite is put in a
+bucket by its idle gap (to 1 h, 1-3 h, 3-10 h, 10 h+; each up to and including its top)
+and priced over reading the same tokens warm: its cache write less a cache read of them.
+A burst is a run of main-session ttl-gap rewrites each within 20 min of the one before,
+from two sessions or more, as when several sessions are resumed together. A compaction
+in a main session after its TTL lapsed re-reads the history uncached in a call no
+transcript records: counted from compactMetadata.preTokens and estimated at the input
+price and speed of the call before it. It is timed from its boundary's timestamp, which
+does not say whether that is when the compaction began or ended. A boundary is counted in
+its own transcript file, on that file's TTL: one copied into a forked or resumed
+transcript counts once per copy, and a copy can count where its original did not. Ones with precomputed: true, and ones with no
+preTokens or an unpriced model, are counted apart. The cost over warm is an upper bound:
+tokens new to a turn are written even with a warm cache. In --json, `restarts` holds the
+same: `gaps` by main/subagents and bucket (calls, tokens, excess), `bursts` (count,
+sessions in each, excess) and `idle_compactions` (count, tokens, estimate, precomputed,
+unsized).
+
 --max-rewrites counts only the rewrites a compact window does not explain (ttl-gap
 and other: the cache went cold or broke); compactions still show in each row's split.
 In --json a session's or subagent's `rewrites` is every rewrite, `rewrite_causes`
@@ -58,6 +75,9 @@ BUCKETS = ('input', 'output', 'read', 'write')
 REWRITE_MIN = 20_000
 CAUSES = ('ttl-gap', 'compaction', 'other')
 TTL_1H, TTL_5M = dt.timedelta(hours=1), dt.timedelta(minutes=5)
+# Idle-gap buckets of a ttl-gap rewrite: name, top (inclusive); the last has none.
+GAPS = (('to 1 h', TTL_1H), ('1-3 h', dt.timedelta(hours=3)), ('3-10 h', dt.timedelta(hours=10)), ('10 h+', None))
+BURST = dt.timedelta(minutes=20)
 
 
 def when(s, now):
@@ -142,9 +162,9 @@ def prompt_of(d):
 
 
 def load(root, oldest):
-    """Every transcript written since `oldest`: calls, prompts, agent types, and the
-    times of each file's compact_boundary records."""
-    chain, synth = {}, {}
+    """Every transcript written since `oldest`: calls, prompts, agent types, the times of
+    each file's compact_boundary records, and those records' time, file and metadata."""
+    chain, synth, compacts = {}, {}, []
     prompts, agents, bounds = collections.defaultdict(list), {}, collections.defaultdict(list)
     for path in sorted(glob.glob(os.path.join(root, '**', '*.jsonl'), recursive=True)):
         try:
@@ -170,6 +190,11 @@ def load(root, oldest):
                     continue
                 if d.get('type') == 'system' and d.get('subtype') == 'compact_boundary':
                     bounds[path].append(t)
+                    cm = d.get('compactMetadata') if isinstance(d.get('compactMetadata'), dict) else {}
+                    pre = cm.get('preTokens')
+                    compacts.append({'t': t, 'path': path, 'aid': aid,
+                                     'pre': pre if type(pre) is int and pre > 0 else 0,
+                                     'precomputed': cm.get('precomputed') is True})
                     continue
                 if d.get('type') == 'user' and not aid:
                     p = prompt_of(d)
@@ -207,7 +232,7 @@ def load(root, oldest):
         c['counted'] = False
     for c in best.values():
         c['counted'] = True
-    return list(chain.values()), list(synth.values()), prompts, agents, bounds
+    return list(chain.values()), list(synth.values()), prompts, agents, bounds, compacts
 
 
 def written(u):
@@ -232,6 +257,60 @@ def cause(prev_t, t, ttl, bounds):
     if i < len(bounds) and bounds[i] <= t:
         return 'compaction'
     return 'ttl-gap' if t - prev_t > ttl else 'other'
+
+
+def gap_bucket(gap):
+    for name, top in GAPS:
+        if top is None or gap <= top:
+            return name
+
+
+def over_warm(c, prices):
+    """A rewrite's cache write less a warm read of the same tokens, at its model's prices and
+    the tier of its whole context. An upper bound: tokens new to the turn are written warm too."""
+    warm = price(c['model'], {'cache_read_input_tokens': c['ctx'], 'speed': c['usage'].get('speed')}, prices)
+    return c['own']['write'] - warm['read'] * c['written'] / c['ctx'] if warm else 0.0
+
+
+def bursts(rewrites):
+    """Runs of (time, session, cost) each within BURST of the one before, from two sessions or more."""
+    runs, run = [], []
+    for r in sorted(rewrites, key=lambda r: r[0]):
+        if run and r[0] - run[-1][0] > BURST:
+            runs.append(run)
+            run = []
+        run.append(r)
+    runs.append(run)
+    return [r for r in runs if len({s for _, s, _ in r}) >= 2]
+
+
+def idle_compactions(compacts, calls, ttls, since, until, prices):
+    """Compactions in main sessions after the file's TTL lapsed: count, history tokens and
+    their estimated uncached cost; those precomputed, and those with no preTokens or no price
+    for the call before, apart. Each file's boundaries are its own, judged on its TTL: one
+    copied into a fork counts once per copy."""
+    by_path = collections.defaultdict(list)
+    for c in calls:
+        by_path[c['path']].append(c)
+    out = {'count': 0, 'tokens': 0, 'estimate': 0.0, 'precomputed': 0, 'unsized': 0}
+    for b in compacts:
+        if b['aid'] or not since <= b['t'] < until:
+            continue
+        chain = by_path.get(b['path'], [])
+        i = bisect.bisect_left([c['t'] for c in chain], b['t'])
+        if i == 0 or b['t'] - chain[i - 1]['t'] <= ttls[b['path']]:
+            continue
+        prev = chain[i - 1]
+        p = price(prev['model'], {'input_tokens': b['pre'], 'speed': prev['usage'].get('speed')}, prices)
+        if b['precomputed']:
+            out['precomputed'] += 1
+        elif not b['pre'] or p is None:
+            out['unsized'] += 1
+        else:
+            out['count'] += 1
+            out['tokens'] += b['pre']
+            out['estimate'] += p['input']
+    return out
 
 
 def toks(n):
@@ -272,7 +351,7 @@ def first_cause(turn):
 def report(args, now):
     since, until = when(args.since, now), when(args.until, now) if args.until else now
     away = dt.timedelta(minutes=args.away)
-    calls, synth, prompts, agents, bounds = load(args.root, since - away)
+    calls, synth, prompts, agents, bounds, compacts = load(args.root, since - away)
     prices = dict(PRICES)
     if args.prices:
         prices.update({k: tuple(v) for k, v in json.load(open(args.prices)).items()})
@@ -309,12 +388,21 @@ def report(args, now):
     turns = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'ctx': 0, 'first': None, 'synthetic': 0})
     # Cache-write tokens, and each cause's rewrite calls and tokens, main sessions and subagents apart.
     causes = {g: {'written': 0, **{k: {'calls': 0, 'tokens': 0} for k in CAUSES}} for g in ('main', 'subagents')}
+    gaps = {g: {b: {'calls': 0, 'tokens': 0, 'excess': 0.0} for b, _ in GAPS} for g in ('main', 'subagents')}
+    cold_main = []
     for c in rows:
         g = causes['subagents' if c['aid'] else 'main']
         g['written'] += c['written']
         if c['cause']:
             g[c['cause']]['calls'] += 1
             g[c['cause']]['tokens'] += c['written']
+        if c['cause'] == 'ttl-gap':
+            b = gaps['subagents' if c['aid'] else 'main'][gap_bucket(c['gap'])]
+            b['calls'] += 1
+            b['tokens'] += c['written']
+            b['excess'] += over_warm(c, prices)
+            if not c['aid']:
+                cold_main.append((c['t'], c['sid'], over_warm(c, prices)))
         both = {k: c['own'][k] + c['adv'][k] for k in BUCKETS}
         add(tot, c['own'])
         add(adv, c['adv'])
@@ -366,6 +454,23 @@ def report(args, now):
         out.append(f"  {name + ':':14s} {toks(g['written'])} written; " + ', '.join(
             f"{k} {g[k]['calls']} calls {toks(g[k]['tokens'])} "
             f"({100 * g[k]['tokens'] / g['written'] if g['written'] else 0:.0f}%)" for k in CAUSES))
+    runs = bursts(cold_main)
+    restarts = {'gaps': gaps,
+                'bursts': {'count': len(runs), 'sessions': sorted(len({s for _, s, _ in r}) for r in runs),
+                           'excess': sum(x for r in runs for _, _, x in r)},
+                'idle_compactions': idle_compactions(compacts, calls, ttls, since, until, prices)}
+    out.append('restarts: ttl-gap rewrites by idle gap: calls, cache-write tokens, cost over reading them warm')
+    for name, g in (('main sessions', gaps['main']), ('subagents', gaps['subagents'])):
+        out.append(f"  {name + ':':14s} " + ', '.join(
+            f"{b} {g[b]['calls']} calls {toks(g[b]['tokens'])} ${g[b]['excess']:.2f}" for b, _ in GAPS))
+    rb = restarts['bursts']
+    out.append(f"  bursts (main-session ttl-gap rewrites each within {BURST.seconds // 60} min of the one before, "
+               f"from 2 sessions or more): {rb['count']}"
+               + (f", up to {max(rb['sessions'])} sessions, ${rb['excess']:.2f} over warm" if rb['count'] else ''))
+    ic = restarts['idle_compactions']
+    out.append(f"  compactions in main sessions after the TTL lapsed: {ic['count']}, {toks(ic['tokens'])} tokens of "
+               f"history read uncached, est. ${ic['estimate']:.2f} at input prices, in no transcript call; "
+               f"{ic['precomputed']} more precomputed, {ic['unsized']} more with no preTokens or an unpriced model")
 
     out.append('\nsessions: cost, calls, write share, rewrites, spent away, session, project')
     for sid, s in sorted(sessions.items(), key=lambda kv: -total(kv[1]['cost']))[:args.top]:
@@ -427,6 +532,7 @@ def report(args, now):
         print(json.dumps({'since': since.isoformat(), 'until': until.isoformat(), 'priced': PRICED,
                           'calls': len(rows), 'total': grand, 'advisor': adv, 'away': away_acc,
                           'unpriced': dict(unpriced), 'alerts': alerts, 'rewrite_causes': causes,
+                          'restarts': restarts,
                           'sessions': sessions,
                           'subagents': {'/'.join(k): {**v, 'first': v['first'] and v['first'].isoformat()}
                                         for k, v in subs.items()},
