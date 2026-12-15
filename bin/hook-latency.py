@@ -28,8 +28,18 @@ guard's own cost.
 A week whose hook records fall under a tenth of the prior weeks' median is flagged: one machine's
 went from about 8,000 a week to about 200 from 2026-10-19, and the transcript table undercounts
 from such a week on.
+
+session-start moves the timing log past 10 MB to .1, replacing the last one, and both are read. When
+the oldest call they hold is after the window's start, the report says so: the guard table covers
+only from that call on.
+
+--by-release groups the timing log's calls by the harness release installed when each was made, from
+install.sh's ~/.claude/state/install-history (one line an install: epoch, version, commit). A call
+waits for its slowest guard, so a call's time here is its slowest guard's seconds; each release gets
+n, p50, p95 and the share of calls over 1 s. Calls from before the first recorded install are one row.
 """
 import argparse
+import bisect
 import collections
 import datetime as dt
 import glob
@@ -48,6 +58,8 @@ WEEK_MIN_DAYS = 2  # a week with fewer days in the window is neither judged nor 
 # Claude Code starts a call's hooks together and waits for all of them: two PreToolUse
 # command hooks on one Bash call started 15 us apart and both ended 2.07 s later, each
 # sleeping 2 s (headless probe, Claude Code 2.1.327, the maintainer's Mac).
+SLOW_CALL_MS = 1000   # --by-release: the share of calls whose slowest guard took longer
+INSTALLS = os.path.join(HOME, ".claude", "state", "install-history")
 TOGETHER = ("A tool call's hooks run together, so it waits for its slowest hook: on Bash, bash-guards' "
             "fixed start plus its slowest guard, or subagent-cache-guard, which runs alongside.")
 
@@ -105,6 +117,36 @@ def output_hook(at, tool, reasons, bg):
     return f"{next(iter(gs))}.sh" if len(gs) == 1 else None
 
 
+def installs(path):
+    """[(epoch, version)] from install.sh's history, oldest first; [] when there is none."""
+    out = []
+    try:
+        with open(path, errors="replace") as f:
+            for ln in f:
+                cols = ln.rstrip("\n").split("\t")
+                if len(cols) >= 2 and cols[0].isdigit() and cols[1]:
+                    out.append((int(cols[0]), cols[1]))
+    except OSError:
+        pass
+    return sorted(out)
+
+
+def by_release(calls, hist):
+    """calls: [(epoch, slowest guard ms)]. One row per release they ran under, oldest first."""
+    epochs = [e for e, _ in hist]
+    per = collections.defaultdict(list)
+    for at, ms in calls:
+        per[bisect.bisect_right(epochs, at) - 1].append(ms)
+    rows = []
+    for i in sorted(per):
+        xs = sorted(per[i])
+        rows.append(dict(release=hist[i][1] if i >= 0 else None,
+                         installed=dt.datetime.fromtimestamp(hist[i][0], dt.timezone.utc).strftime("%Y-%m-%d %H:%M") if i >= 0 else None,
+                         n=len(xs), p50=pct(xs, 50), p95=pct(xs, 95),
+                         over_1s=sum(x > SLOW_CALL_MS for x in xs) / len(xs)))
+    return rows
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     add_window(ap, 30)
@@ -114,6 +156,8 @@ def main():
     ap.add_argument("--hook", default="", help="only hooks whose event or name contains this")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--timing-log", default=None, help="bash-guards' timing log (default $CLAUDE_GUARD_TIMING_LOG or ~/.claude/logs/guard-timing.log)")
+    ap.add_argument("--by-release", action="store_true", help="each call's slowest guard, by the release installed then")
+    ap.add_argument("--installs", default=INSTALLS, help="install.sh's history (default ~/.claude/state/install-history)")
     a = ap.parse_args()
 
     now = dt.datetime.now(dt.timezone.utc)
@@ -195,12 +239,19 @@ def main():
     failed = collections.Counter()
     in_window = 0
     by_at = 0
+    oldest = None      # the oldest dated call the log holds, in the window or not
+    slowest = []       # (at= epoch, the call's slowest guard in ms), for --by-release
     for uid, guards in timing.items():
         t = dt.datetime.fromtimestamp(stamps[uid], dt.timezone.utc) if uid in stamps else called.get(uid)
+        if t is not None:
+            oldest = min(oldest or t, t)
         if t is None or t < cut:
             continue
         by_at += uid in stamps
         in_window += 1
+        secs = [x for _, x, _, _ in guards if x is not None]
+        if uid in stamps and secs:
+            slowest.append((stamps[uid], max(secs) * 1000))
         for g, secs, status, _ in guards:
             if a.hook and a.hook not in g and a.hook not in "bash-guards":
                 continue
@@ -220,12 +271,17 @@ def main():
     grows.sort(key=lambda r: (r["day"], -(r["p95"] or 0)) if not a.total else (-(r["p95"] or 0), r["guard"]))
     undated = sum(1 for uid in timing if uid not in stamps and uid not in called)
     wks = weeks(per_week, cut, now)
+    log = os.path.expanduser(a.timing_log or os.environ.get("CLAUDE_GUARD_TIMING_LOG") or "~/.claude/logs/guard-timing.log")
+    short = bool(timing) and oldest is not None and oldest > cut
+    releases = by_release(slowest, installs(a.installs))
 
     if a.json:
         json.dump(dict(transcripts=len(files), counted=counted, not_counted=dict(skipped),
                        numbered=dict(from_output=named["output"], from_map=named["map"]), rows=rows,
-                       timing=dict(lines=len(timing), in_window=in_window, no_call_found=undated, dated_by_at=by_at),
-                       guards=grows, weeks=wks), sys.stdout, indent=1)
+                       timing=dict(lines=len(timing), in_window=in_window, no_call_found=undated, dated_by_at=by_at,
+                                   oldest=oldest and oldest.strftime("%Y-%m-%dT%H:%M:%SZ"), starts_after_window=short,
+                                   rotated=os.path.exists(log + ".1")),
+                       guards=grows, weeks=wks, by_release=releases), sys.stdout, indent=1)
         print()
         return 0
     if timing:
@@ -238,6 +294,20 @@ def main():
             print(("" if a.total else f"{'day':<11} ") + f"{'guard':<{w}}  {'n':>5}  {'p50':>7}  {'p95':>7}  {'max':>7}  {'not 0':>5}")
             for r in grows:
                 print(("" if a.total else f"{r['day']:<11} ") + f"{r['guard']:<{w}}  {r['n']:>5}  {fmt(r['p50']):>7}  {fmt(r['p95']):>7}  {fmt(r['max']):>7}  {r['not_zero']:>5}")
+        if short:
+            print(f"The timing log's oldest dated call is {oldest:%Y-%m-%d %H:%M} UTC, after the window's start ({cut:%Y-%m-%d %H:%M} UTC), "
+                  "so this table covers only from then"
+                  + (": session-start moved the log to .1 past 10 MB, replacing the one before, which held the older calls." if os.path.exists(log + ".1") else "."))
+        if a.by_release:
+            print()
+            print(f"By release (install.sh's history), each call's slowest guard, the calls dated by at= in the window:")
+            if releases:
+                print(f"{'release':<18}  {'installed (UTC)':<16}  {'n':>6}  {'p50':>7}  {'p95':>7}  {'over 1 s':>8}")
+                for r in releases:
+                    print(f"{r['release'] or 'before the first':<18}  {r['installed'] or 'recorded install':<16}  {r['n']:>6}  "
+                          f"{fmt(r['p50']):>7}  {fmt(r['p95']):>7}  {r['over_1s']:>8.1%}")
+            else:
+                print("none: no call in the window carries an at= column.")
         print()
     print(TOGETHER)
     print()

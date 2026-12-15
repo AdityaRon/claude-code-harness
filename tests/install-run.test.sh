@@ -95,6 +95,9 @@ fi
 grep -qE '^version=.+' "$V" && grep -qE '^commit=[0-9a-f]{40}$' "$V" \
   && pass "version= and commit= written" || fail "version/commit" "$(cat "$V" 2>/dev/null)"
 [ -x "$HOME/.claude/harness-update.sh" ] && pass "harness-update.sh installed executable" || fail "harness-update.sh" "missing"
+IH="$HOME/.claude/state/install-history"
+[[ "$(tail -1 "$IH" 2>/dev/null)" =~ ^[0-9]{10}$'\t'.+$'\t'[0-9a-f]{40}$ && "$(tail -1 "$IH" | cut -f2)" == "$(sed -n 's/^version=//p' "$V")" ]] \
+  && pass "install-history gains the install: epoch, version, commit" || fail "install-history" "$(cat "$IH" 2>/dev/null)"
 
 echo ""
 echo "=== bin/ installs flat into ~/.claude, every file of it; tools/ never does ==="

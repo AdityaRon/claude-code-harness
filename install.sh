@@ -286,6 +286,9 @@ ORIGIN=$(git -C "$REPO" remote get-url origin 2>/dev/null || true)
   echo "installed=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } > ~/.claude/harness.version
 echo "  ✓ harness.version ($VER)"
+# One line an install, for hook-latency.py --by-release: when each release began.
+mkdir -p ~/.claude/state && printf '%s\t%s\t%s\n' "$(date +%s)" "$VER" \
+  "$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)" >> ~/.claude/state/install-history
 echo ""
 echo "Done. Open Claude Code and run /hooks to verify."
 echo "Audit log:   ~/.claude/logs/audit.log"
