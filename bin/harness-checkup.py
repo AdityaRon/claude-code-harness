@@ -38,7 +38,7 @@ seconds. A prune after the stamp shows at the next stamp; the window says how ol
 Exit status: 0; 2 on a bad argument. A tool that fails is named, with its exit status, and its
 cost is left out of the ranking.
 """
-import argparse, datetime as dt, json, os, re, shutil, subprocess, sys, time
+import argparse, datetime as dt, json, math, os, re, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.expanduser('~')
@@ -135,6 +135,8 @@ def spend_costs(d, window, errors):
     out = [ttl_gap(d, window)]
     try:
         spend, adv, sub = (sum(d[k].values()) for k in ('total', 'advisor', 'subagent_total'))
+        if not all(math.isfinite(x) for x in (spend, adv, sub)):   # a transcript's 1e400 reads as inf
+            raise OverflowError
         unpriced = sum((d.get('unpriced') or {}).values())
         calls, fresh = int(d.get('advisor_calls') or 0), int(d.get('advisor_fresh_tokens') or 0)
         n_calls, n_subs = int(d['calls']), len(d.get('subagents') or {})
