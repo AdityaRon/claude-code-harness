@@ -26,17 +26,15 @@
   not too small a window.
 - Use the cheapest model that can do the step.
 - Watch what a change costs to run repeatedly: CI time, test count, context.
-- In a session that has been compacted, the context is large, and an advisor
-  call forwards all of it (about 145k fresh tokens a call over 7 days, the
-  checkup's advisor line). There, call it once per task, before committing to
-  an approach, or when stuck. For the done-check, this rule wins over the
-  advisor's own advice: brief a fresh subagent with the diff, the claim and how
-  to check it (cheaper only while the brief is small), unless the verdict needs
-  this session's history.
-- In such a session, each background finish wakes a turn that reads the whole
-  context. Run a command that finishes inside the foreground timeout in the
-  foreground. Wait on several background jobs with one loop or Monitor over all
-  of them, not a notification each.
+- An advisor call forwards the whole transcript, so its cost grows with the
+  session (about 145k fresh tokens a call over 7 days, the checkup's advisor
+  line). Call it before committing to an approach and when stuck. For the
+  done-check, when the diff, the claim and how to check it fit a short brief,
+  brief a fresh subagent instead: this rule wins over the advisor's own advice.
+- Each background finish wakes a turn that reads the whole context. Run a
+  command expected to finish in under 2 minutes in the foreground. Wait on
+  several background jobs with one background loop that exits when all are
+  done, not a notification each.
 
 ## Finish the loop
 
