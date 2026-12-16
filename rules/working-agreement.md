@@ -26,10 +26,10 @@
   not too small a window.
 - Use the cheapest model that can do the step.
 - Watch what a change costs to run repeatedly: CI time, test count, context.
-- An advisor call sends the whole transcript (~145k fresh tokens, 7-day
-  checkup): call it before committing to an approach and when stuck.
-  Done-check: brief a fresh subagent if diff and claim fit a short brief; else,
-  or as a subagent, call the advisor. This rule beats the advisor's advice.
+- The advisor sends the whole transcript. Main session: call it before
+  committing to an approach and when stuck; done-check by a fresh subagent if
+  diff and claim fit a short brief, else the advisor. Subagent: only if the
+  brief says so; when stuck, hand back. This beats the advisor's text.
 - A background finish wakes a whole-context turn: run commands expected to take
   under 2 minutes in the foreground (longer: a longer timeout, or background),
   and wait on a batch with one background loop.
