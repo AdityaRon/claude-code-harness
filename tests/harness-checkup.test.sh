@@ -205,6 +205,8 @@ one = lambda v: {'input': v, 'output': 0.0, 'read': 0.0, 'write': 0.0}
 g = {'written': 1000, 'ttl-gap': {'calls': 1, 'tokens': 100}, 'compaction': {'calls': 0, 'tokens': 0}, 'other': {'calls': 0, 'tokens': 0}}
 d = {'total': one(200.0), 'advisor': one(50.0), 'away': one(10.0), 'subagent_total': one(120.0), 'calls': 40,
      'advisor_calls': 4, 'advisor_fresh_tokens': 600_000, 'subagents': {'a': {}, 'b': {}, 'c': {}},
+     'advisor_by': {'main': {'calls': 1, 'fresh_tokens': 240_000, 'cost': one(20.0)},
+                    'subagents': {'calls': 3, 'fresh_tokens': 360_000, 'cost': one(30.0)}},
      'rewrite_causes': {'main': g, 'subagents': g}}
 c = {x['key']: x for x in m.spend_costs(d, 'w', [])}
 print(json.dumps([round(c['advisor']['value'], 1), c['advisor']['n'], c['advisor']['detail'], round(c['subagents']['value'], 1), c['subagents']['n']]))
@@ -220,14 +222,18 @@ for k in ('total', 'advisor', 'subagent_total'):
 e = []; print('inf', [x['key'] for x in m.spend_costs(dict(d, advisor_calls=float('inf')), 'w', e)], e)
 for k in ('total', 'advisor', 'subagent_total'):
     e = []; print(k, 'inf', [x['key'] for x in m.spend_costs(dict(d, **{k: {'claude-x': float('inf')}}), 'w', e)], e)
+by = d['advisor_by']
+e = []; print([x['key'] for x in m.spend_costs(dict(d, advisor_by=dict(by, main=dict(by['main'], cost=one(float('inf'))))), 'w', e)], e)
+none = {'calls': 0, 'fresh_tokens': 0, 'cost': one(0.0)}
+print(m.spend_costs(dict(d, advisor_by=dict(by, subagents=none)), 'w', [])[1]['detail'])
 r = {'generated': 'x', 'costs': [c['advisor'], c['subagents']], 'findings': [], 'errors': [], 'weeks': {'lines': [], 'notes': []}}
 print([l for l in m.text(r).splitlines() if l.startswith('Only')])
 PY
 )
-WANT='[25.0, "4 advisor calls in 40 calls", "150,000 fresh tokens a call (input and cache writes)", 60.0, "3 subagents"]
+WANT='[25.0, "4 advisor calls in 40 calls", "150,000 fresh tokens a call (input and cache writes); called from main sessions 10% of spend (1 calls, 240,000 each), subagents 15% of spend (3 calls, 120,000 each)", 60.0, "3 subagents"]
 ['"'"'ttl-gap'"'"'] ['"'"'spend-report: no priced spend in the window, so the advisor and subagents shares were not measured'"'"']
 ['"'"'ttl-gap'"'"'] ['"'"'spend-report: no priced spend in the window, so the advisor and subagents shares were not measured (5 unpriced calls, as spend-report counts them, are left out of every total)'"'"']
-150,000 fresh tokens a call (input and cache writes) | a subagent'"'"'s cost includes its advisor'"'"'s, so the two shares overlap | ['"'"'spend-report: the advisor and subagents shares are of priced spend only (4 unpriced calls, as spend-report counts them, are left out of every total)'"'"']
+150,000 fresh tokens a call (input and cache writes); called from main sessions 10% of spend (1 calls, 240,000 each), subagents 15% of spend (3 calls, 120,000 each) | a subagent'"'"'s cost includes its advisor'"'"'s, so the two shares overlap | ['"'"'spend-report: the advisor and subagents shares are of priced spend only (4 unpriced calls, as spend-report counts them, are left out of every total)'"'"']
 ['"'"'Not measured: spend-report: the advisor and subagents shares are of priced spend only (4 unpriced calls, as spend-report counts them, are left out of every total).'"'"']
 total ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
 advisor ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (AttributeError)'"'"']
@@ -236,8 +242,10 @@ inf ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, it
 total inf ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (OverflowError)'"'"']
 advisor inf ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (OverflowError)'"'"']
 subagent_total inf ['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (OverflowError)'"'"']
+['"'"'ttl-gap'"'"'] ['"'"'spend-report: the advisor and subagents shares, its JSON is not the shape this reads (OverflowError)'"'"']
+150,000 fresh tokens a call (input and cache writes); called from main sessions 10% of spend (1 calls, 240,000 each), subagents 0% of spend
 ['"'"'Only 2 of 7 costs could be measured.'"'"']'
-[[ "$OUT" == "$WANT" ]] && pass "advisor 25% and subagents 60% of spend, fresh tokens per call; no priced spend, a null field, an infinite count or sum: only the ttl-gap cost, said; unpriced calls named on a line printed at any rank; only 2 of 7" \
+[[ "$OUT" == "$WANT" ]] && pass "advisor 25% and subagents 60% of spend, fresh tokens per call, and both by caller; no priced spend, a null field, an infinite count or sum: only the ttl-gap cost, said; unpriced calls named on a line printed at any rank; only 2 of 7" \
   || fail "spend costs" "$(diff <(echo "$WANT") <(echo "$OUT"))"
 
 echo "=== week over week, from spend-report's weekly snapshots ==="

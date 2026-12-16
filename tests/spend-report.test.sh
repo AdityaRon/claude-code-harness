@@ -69,9 +69,16 @@ T.write(sys.argv[1], [
 # A fork's copy of the first call: counted once, as its cost is.
 T.write(sys.argv[1][:-len('.jsonl')] + '/subagents/agent-f.jsonl', [{**T.asst('2026-10-20T09:00:05Z', 'v1', out=10,
         iterations=[{'type': 'message', 'input_tokens': 0, 'output_tokens': 10}, adv(10_000, 5_000, 50_000)]), 'isSidechain': True}])
+# A subagent's own call, 20k fresh at $10: $0.20.
+T.write(sys.argv[1][:-len('.jsonl')] + '/subagents/agent-g.jsonl', [{**T.asst('2026-10-20T09:02:05Z', 'v3', out=10,
+        iterations=[{'type': 'message', 'input_tokens': 0, 'output_tokens': 10}, adv(20_000, 0, 0)]), 'isSidechain': True}])
 PY
-A=$(TZ=UTC python3 "$SR" --root "$TMP/adv" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 --json | jq -c '[.advisor_calls, .advisor_fresh_tokens]')
-[ "$A" = '[2,45000]' ] && pass "two advisor calls, 45k fresh: input and cache writes, not cache reads; a fork's copy counted once" || fail "advisor fresh tokens" "$A"
+A=$(TZ=UTC python3 "$SR" --root "$TMP/adv" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 --json | jq -c '[.advisor_calls, .advisor_fresh_tokens,
+  (.advisor_by | .main, .subagents | .calls, .fresh_tokens), (.advisor_by.subagents.cost | add * 100 | round),
+  (([.advisor_by[].cost | add] | add) - (.advisor | add) | fabs < 1e-9)]')
+[ "$A" = '[3,65000,2,45000,1,20000,20,true]' ] && pass "advisor calls from the main session (2, 45k fresh: input and cache writes, not cache reads; a fork's copy counted once) and a subagent (1, 20k, \$0.20), which sum to the advisor's cost" || fail "advisor fresh tokens" "$A"
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/adv" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00)
+has ' 2 calls, 22k fresh tokens each; subagents $0.20, 1 calls, 20k fresh tokens each' "the advisor line by caller"
 
 echo "=== totals ==="
 run
@@ -79,6 +86,7 @@ run
 has 'total $27.06' "a streamed message counts once, at its final output, and every price applies"
 has 'output $24.00' "fast mode doubles the output price"
 has 'advisor $1.00 (1 calls, 100k fresh tokens each)' "the advisor iteration is priced at its own model, and its fresh tokens counted"
+has 'advisor called from: main sessions $1.00, 1 calls, 100k fresh tokens each; subagents $0.00' "no subagent called it: \$0.00, no tokens a call"
 has 'claude-unknown-9 (1 calls)' "an unpriced model is named, not dropped silently"
 has '8 calls' "eight distinct calls in the window, the streamed one once, the unpriced one too"
 [[ $RC -eq 0 ]] && pass "no limit set, exit 0" || fail "exit $RC with no limit"
