@@ -37,6 +37,7 @@ g "$x" | grep a >/dev/null  # bad
 g "$x" 2>"$log" | grep -q a  # bad
 g "$(h 2>/dev/null)" | grep -q a  # bad
 g "$((1 + 2))" ${x#*|} | grep -q a  # bad
+y=${x:-$(g "$x" | head -1)}  # bad
 g "$x" |
   grep -q a  # bad
 herestr "$x" grep -q 'a|b'

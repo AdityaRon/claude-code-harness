@@ -13,8 +13,8 @@ prints an error instead of dying quietly. Two rules:
 
 Not seen: jq, which stops early only on JSON it cannot parse; a `| while read`
 loop that leaves early; `read x < <(...)`; a function other than head_utf8, deny
-and block that stops reading or exits; an early reader inside { }, ( ) or ${ }, or
-after another word (command, env); an awk or sed program not in single quotes.
+and block that stops reading or exits; an early reader inside { } or ( ), or after
+another word (command, env); an awk or sed program not in single quotes.
 
 usage: hook-pipes.py FILE...    prints FILE:LINE: RULE: text; exit 1 if any
 """
@@ -90,17 +90,6 @@ def blank(s):
                     out[k] = JOIN if docs else '\n'
                 j = k + 1
             i = j - 1
-        elif s.startswith('$((', i) or s.startswith('${', i):
-            pair, depth, j = ('()' if s[i + 1] == '(' else '{}'), 0, i + 1
-            while j < n:
-                depth += (s[j] == pair[0]) - (s[j] == pair[1])
-                if s[j] == '\\':
-                    j += 1
-                elif depth == 0:
-                    break
-                j += 1
-            wipe(i, j + 1)
-            i = j
         elif c == '(':
             stack.append('(')
         elif c == ')':
