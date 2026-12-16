@@ -8,6 +8,54 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.53 (2026-12-16)
+
+Merged since v1.4.52: 1 PR.
+
+### Other
+- hooks: a reader that stops early leaves no Broken pipe on stderr (#423)
+
+### Benchmark vs v1.4.52
+
+Gate script and corpus from `02a9242` (v1.4.52): 515 payloads, 0 of them new in this change.
+
+
+
+2026-12-16T08:18:28Z, Linux 7.0.0-1020-azure x86_64, AMD EPYC 9V45 96-Core Processor, python 3.14.4. Corpus ../../_temp/bench-gate.ZBTO3z/corpus.jsonl: 515 payloads (395 Bash, 36 Write, 31 Read, 23 Edit, 11 WebFetch, 10 Grep, 5 Monitor, 2 NotebookEdit, 2 MultiEdit), each run through both sides, alternating which side goes first. Hooks: the PreToolUse command hooks each side registers in config/settings.json, launched together as Claude Code does. Wait is from the first launch to the last exit, so hooks that share the cores pay for it; CPU is the sum of each hook's own. The per-hook table runs each hook alone. Process start here: `true` 0.5 ms, `bash -c :` 1.1 ms, `jq -n 1` 1.8 ms (p50 of 20), so only same-run comparisons are meaningful. A machine whose process start is slower pays it again for each process a hook starts: the last column is a hook's p50 past one `bash -c :`.
+
+| Tool class | calls | wait p50 | wait mean | wait p95 | CPU mean |
+|---|---:|---|---|---|---|
+| Bash | 395 | 42.6 → 43.1 ms (+1%) | 44.6 → 43.8 ms (-2%) | 94.3 → 93.7 ms (-1%) | 74.6 → 72.9 ms (-2%) |
+| WebFetch | 11 | 3.1 → 3.1 ms (+0%) | 3.1 → 3.1 ms (-0%) | 3.1 → 3.1 ms (-0%) | 2.9 → 2.9 ms (-0%) |
+| Read/Grep | 41 | 35.3 → 34.4 ms (-3%) | 40.5 → 39.4 ms (-3%) | 60.8 → 56.8 ms (-7%) | 48.2 → 46.0 ms (-5%) |
+| Write/Edit | 63 | 40.9 → 40.0 ms (-2%) | 43.8 → 42.8 ms (-2%) | 67.0 → 66.9 ms (-0%) | 96.5 → 93.9 ms (-3%) |
+| Monitor | 5 | 26.6 → 27.2 ms (+2%) | 36.8 → 35.5 ms (-4%) | 75.9 → 70.2 ms (-8%) | 62.1 → 60.4 ms (-3%) |
+| All | 515 | 40.4 → 39.7 ms (-2%) | 43.2 → 42.4 ms (-2%) | 92.0 → 92.3 ms (+0%) | 73.5 → 71.7 ms (-2%) |
+
+| Hook | runs | wall p50 | wall p95 | CPU mean | p50 past bash start |
+|---|---:|---|---|---|---|
+| bash-guards.sh | 400 | 42.7 → 43.2 ms (+1%) | 94.3 → 93.3 ms (-1%) | 71.5 → 69.7 ms (-3%) | 41.7 → 42.1 ms |
+| config-guard.sh | 63 | 11.8 → 11.9 ms (+0%) | 32.5 → 31.9 ms (-2%) | 18.4 → 18.4 ms (-0%) | 10.8 → 10.8 ms |
+| mod-gate.sh | 63 | 1.4 → 1.3 ms (-1%) | 8.4 → 8.3 ms (-1%) | 1.7 → 1.7 ms (-2%) | 0.3 → 0.3 ms |
+| secret-scanner.sh | 63 | 16.8 → 16.7 ms (-1%) | 60.0 → 59.7 ms (-1%) | 22.0 → 22.0 ms (-0%) | 15.8 → 15.7 ms |
+| sensitive-file-guard.sh | 104 | 34.7 → 33.7 ms (-3%) | 54.7 → 52.4 ms (-4%) | 40.6 → 38.3 ms (-6%) | 33.6 → 32.6 ms |
+| subagent-cache-guard.sh | 515 | 3.1 → 3.1 ms (-0%) | 4.1 → 4.1 ms (-0%) | 3.0 → 3.0 ms (-0%) | 2.1 → 2.1 ms |
+
+Processes started: each hook run alone once per payload under `strace -f`. Execs are execve calls past the hook's own bash; forks are new processes (clone, clone3, fork or vfork without CLONE_THREAD), a `$( )` among them. A machine that pays for each process start pays for both.
+
+| Hook | payloads | execs per payload | forks per payload | in all | payloads with more / fewer | not counted |
+|---|---:|---|---|---|---|---:|
+| bash-guards.sh | 400 | 17.92 → 17.79 | 55.11 → 51.84 | 29213 → 27850 | 0 / 220 | 0 |
+| config-guard.sh | 63 | 4.10 → 4.10 | 14.24 → 14.24 | 1155 → 1155 | 0 / 0 | 0 |
+| mod-gate.sh | 63 | 0.13 → 0.13 | 0.38 → 0.38 | 32 → 32 | 0 / 0 | 0 |
+| secret-scanner.sh | 63 | 6.65 → 6.65 | 18.95 → 18.95 | 1613 → 1613 | 0 / 0 | 0 |
+| sensitive-file-guard.sh | 104 | 12.10 → 12.10 | 29.25 → 24.55 | 4300 → 3811 | 0 / 104 | 0 |
+| subagent-cache-guard.sh | 515 | 0.00 → 0.00 | 0.00 → 0.00 | 0 → 0 | 0 / 0 | 0 |
+
+Decisions: 515 of 515 payloads got the same answer on both sides.
+
+Gate: passed (p50 and p95 wait may not grow more than 20% and 5 ms, per class with at least 20 calls; every decision change must be intended; no payload's hooks may start more processes unless intended).
+
 ## v1.4.52 (2026-12-15)
 
 Merged since v1.4.51: 1 PR.
