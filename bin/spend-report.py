@@ -10,7 +10,9 @@ Every assistant record in ~/.claude/projects/**/*.jsonl (subagents' included) is
 counted once, by message id and request id, and priced at PRICES below: API list
 prices in USD. On a subscription they are what the usage would have cost at those
 prices, not a bill. An advisor consulted inside a call is priced at its own model,
-from the call's `usage.iterations`; the call's top-level usage leaves it out.
+from the call's `usage.iterations`; the call's top-level usage leaves it out. Its
+calls, fresh tokens and cost are also given by caller, main sessions and subagents
+apart (`advisor_by` in --json).
 
 Each call splits into input, output, cache read and cache write. A rewrite is a
 call, after a transcript's first, that wrote at least half of a context of 20k
@@ -149,8 +151,9 @@ def where(path, root):
     """(session id, agent id or '', project dir) of a transcript."""
     rel = os.path.relpath(path, root).split(os.sep)
     stem = os.path.basename(path)[:-len('.jsonl')]
-    if len(rel) >= 4 and rel[-2] == 'subagents':
-        return rel[-3], stem[len('agent-'):] if stem.startswith('agent-') else stem, rel[0]
+    if 'subagents' in rel[2:-1]:   # in it, or in a folder below it
+        sid = rel[rel.index('subagents', 2) - 1]
+        return sid, stem[len('agent-'):] if stem.startswith('agent-') else stem, rel[0]
     return stem, '', rel[0]
 
 
@@ -444,7 +447,7 @@ def report(args, now, emit=True, data=None):
 
     tot, adv, away_acc = acc(), acc(), acc()
     # Advisor consultations and the tokens each sent fresh (input and cache writes, not cache reads).
-    adv_calls = adv_fresh = 0
+    adv_by = {g: {'calls': 0, 'fresh_tokens': 0, 'cost': acc()} for g in ('main', 'subagents')}
     sessions = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'project': ''})
     subs = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'rewrites': 0, 'rewrite_causes': dict.fromkeys(CAUSES, 0), 'away': 0.0, 'first': None})
     turns = collections.defaultdict(lambda: {'cost': acc(), 'calls': 0, 'ctx': 0, 'first': None, 'synthetic': 0,
@@ -469,10 +472,12 @@ def report(args, now, emit=True, data=None):
         both = {k: c['own'][k] + c['adv'][k] for k in BUCKETS}
         add(tot, c['own'])
         add(adv, c['adv'])
+        a = adv_by['subagents' if c['aid'] else 'main']
+        add(a['cost'], c['adv'])
         for it in c['usage'].get('iterations') or []:
             if isinstance(it, dict) and it.get('type') == 'advisor_message':
-                adv_calls += 1
-                adv_fresh += (it.get('input_tokens') or 0) + (it.get('cache_creation_input_tokens') or 0)
+                a['calls'] += 1
+                a['fresh_tokens'] += (it.get('input_tokens') or 0) + (it.get('cache_creation_input_tokens') or 0)
         if c['away']:
             add(away_acc, both)
         s = sessions[c['sid']]
@@ -508,6 +513,7 @@ def report(args, now, emit=True, data=None):
         if j >= 0 and since <= t < until:
             turns[(sid, j)]['synthetic'] += 1
     alerts, out = [], []
+    adv_calls, adv_fresh = (sum(a[k] for a in adv_by.values()) for k in ('calls', 'fresh_tokens'))
     grand = {k: tot[k] + adv[k] for k in BUCKETS}
     loc = lambda t: t.astimezone().strftime('%Y-%m-%d %H:%M')
     out.append(f"window {loc(since)} to {loc(until)} (local); {len({c['path'] for c in rows})} transcripts, "
@@ -516,6 +522,10 @@ def report(args, now, emit=True, data=None):
                f"cache read ${tot['read']:.2f}, cache write ${tot['write']:.2f} ({share(grand)}% writes), "
                f"advisor ${total(adv):.2f}"
                + (f" ({adv_calls} calls, {toks(adv_fresh // adv_calls)} fresh tokens each)" if adv_calls else ''))
+    if adv_calls:
+        out.append('  advisor called from: ' + '; '.join(
+            f"{name} ${total(a['cost']):.2f}" + (f", {a['calls']} calls, {toks(a['fresh_tokens'] // a['calls'])} fresh tokens each" if a['calls'] else '')
+            for name, a in (('main sessions', adv_by['main']), ('subagents', adv_by['subagents']))))
     if unpriced:
         out.append('unpriced, so left out of every total: ' + ', '.join(f'{m} ({n} calls)' for m, n in unpriced.most_common()))
     out.append(f"away (no prompt typed in the {args.away} min before): ${total(away_acc):.2f} "
@@ -647,7 +657,7 @@ def report(args, now, emit=True, data=None):
     payload = {'since': since.isoformat(), 'until': until.isoformat(), 'priced': PRICED,
                'calls': len(rows), 'total': grand, 'advisor': adv, 'away': away_acc, 'subagent_total': sub_total,
                'unpriced': dict(unpriced), 'alerts': alerts, 'rewrite_causes': causes,
-               'advisor_calls': adv_calls, 'advisor_fresh_tokens': adv_fresh,
+               'advisor_calls': adv_calls, 'advisor_fresh_tokens': adv_fresh, 'advisor_by': adv_by,
                'restarts': restarts, 'origins': origins, 'act_tools': dict(act_tools),
                'sessions': sessions,
                'subagents': {'/'.join(k): {**v, 'first': v['first'] and v['first'].isoformat()}

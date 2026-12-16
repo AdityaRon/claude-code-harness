@@ -140,6 +140,10 @@ def spend_costs(d, window, errors):
         unpriced = sum((d.get('unpriced') or {}).values())
         calls, fresh = int(d.get('advisor_calls') or 0), int(d.get('advisor_fresh_tokens') or 0)
         n_calls, n_subs = int(d['calls']), len(d.get('subagents') or {})
+        by = [(name, sum(a['cost'].values()), int(a['calls']), int(a['fresh_tokens']))
+              for name, a in (('main sessions', d['advisor_by']['main']), ('subagents', d['advisor_by']['subagents']))]
+        if not all(math.isfinite(x[1]) for x in by):
+            raise OverflowError
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as e:
         errors.append(f'spend-report: the advisor and subagents shares, its JSON is not the shape this reads ({type(e).__name__})')
         return out
@@ -152,7 +156,10 @@ def spend_costs(d, window, errors):
     return out + [
         cost('advisor', 'the advisor, share of spend', 100.0 * adv / spend,
              f"{calls:,} advisor calls in {n_calls:,} calls", window, 'spend-report.py',
-             f"{fresh // calls:,} fresh tokens a call (input and cache writes)" if calls else 'no advisor call'),
+             f"{fresh // calls:,} fresh tokens a call (input and cache writes); called from "
+             + ', '.join(f"{name} {100.0 * usd / spend:.0f}% of spend"
+                         + (f" ({n:,} calls, {f // n:,} each)" if n else '') for name, usd, n, f in by)
+             if calls else 'no advisor call'),
         cost('subagents', 'subagents, share of spend', 100.0 * sub / spend, f"{n_subs:,} subagents", window,
              'spend-report.py', "a subagent's cost includes its advisor's, so the two shares overlap")]
 
