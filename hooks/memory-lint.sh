@@ -48,6 +48,22 @@ pend() {
   printf '%s %s\n' "$t" "$2" >> "$PEND_ROOT/$SID" 2>/dev/null || true
 }
 
+# record_handoff PATH: which handoff this session wrote last, for session-start.sh to
+# name after a /clear or in a fresh session. Keyed by job folder (/clear keeps it) and
+# by session name, whose exact text is line 2: two names can share a file name.
+record_handoff() {
+  local dir=${PEND_ROOT%/*}/handoffs name="" f
+  { [ -d "$dir" ] || mkdir -p "$dir"; } 2>/dev/null || return 0
+  f=${CLAUDE_JOB_DIR:-}; f=${f%/}; f=${f##*/}
+  [[ "$f" =~ ^[A-Za-z0-9_-]+$ ]] && { printf '%s\n' "$1" > "$dir/job-$f"; } 2>/dev/null
+  # The hook input has no name; Claude Code's record of the running session does.
+  name=$(jq -r --arg s "$SID" 'select(.sessionId == $s) | .name // empty' "$HOME"/.claude/sessions/*.json 2>/dev/null)
+  name=${name%%$'\n'*}
+  [ -n "$name" ] || return 0
+  f=${name//[^A-Za-z0-9._-]/_}
+  { printf '%s\n%s\n' "$1" "$name" > "$dir/name-${f:0:100}"; } 2>/dev/null || true
+}
+
 [ -n "$FILE" ] || exit 0
 TRACKER=""
 case "$FILE" in
@@ -120,6 +136,7 @@ if [ -n "$TRACKER" ]; then
   TMAX=${TRACKER_MAX_BYTES:-5000}
   [ "$TB" -le "$TMAX" ] || tadd "it is $TB bytes, past $TMAX. Move what a restart does not need into a memory, the PR or a ledger; never delete what has no other copy."
   pend handoff "$FILE"
+  record_handoff "$FILE"
   STAMP=$(sed -n 's/^STATE:[[:space:]]*//p' "$FILE" | sed 's/[[:space:]]*$//' | sed -n 1p)
   if [ -z "$STAMP" ]; then
     tadd "no \`STATE:\` line. Take it from \`date -u +%Y-%m-%dT%H:%MZ\`, not from the conversation."

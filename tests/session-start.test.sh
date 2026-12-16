@@ -815,5 +815,52 @@ check_eq "and it is not JSON" "no" "$(printf '%s' "$OUT" | "$JQ_REAL" -e . >/dev
 rm -f "$DSTAMP"
 
 echo ""
+echo "=== A handoff is named to the session that wrote it, and to no other ==="
+# End to end: memory-lint.sh records the write, session-start.sh names the file.
+# A scratch HOME, for Claude Code's record of running sessions, which has the name.
+HH="$TMP/hh"; mkdir -p "$HH/.claude/sessions" "$TMP/trackers"
+TRK="$TMP/trackers/work.md"
+mktrk() { printf '# t\n\nSTATE: 2026-12-16T08:18Z\n\n## Scope\nx\n\n## Open\nx\n\n## Owed\nx\n\n## Settled\nx\n\n## Next on restart\nx\n\nCrons: none\n' > "$1"; }
+wrote() {  # wrote <sid> <file> [job dir]: what memory-lint.sh is told after a Write
+  jq -nc --arg s "$1" --arg f "$2" '{tool_name:"Write",session_id:$s,tool_input:{file_path:$f}}' \
+    | env HOME="$HH" CLAUDE_JOB_DIR="${3:-}" bash hooks/memory-lint.sh >/dev/null 2>&1
+}
+begin() {  # begin <source> <title> [job dir]
+  jq -nc --arg s "$1" --arg t "$2" '{source:$s,session_id:"new-id",session_title:$t,hook_event_name:"SessionStart"}' \
+    | env HOME="$HH" CLAUDE_JOB_DIR="${3:-}" bash "$HOOK" 2>/dev/null
+}
+live() { jq -nc --arg s "$1" --arg n "$2" '{sessionId:$s,name:$n}' > "$HH/.claude/sessions/$3.json"; }
+mktrk "$TRK"; live sid-a "my work" 1; live sid-b "other" 2
+check_not_contains "nothing recorded: nothing said" "Handoff:" "$(begin startup "my work")"
+wrote sid-a "$TRK"
+OUT=$(begin startup "my work")
+check_contains "a fresh session of the same name is given the path" "Handoff: $TRK" "$OUT"
+check_contains "with its STATE stamp" "(STATE: 2026-12-16T08:18Z)" "$OUT"
+check_not_contains "not its contents" "## Next on restart" "$OUT"
+for s in clear compact; do check_contains "source $s too" "Handoff: $TRK" "$(begin "$s" "my work")"; done
+for s in resume fork; do check_not_contains "source $s still has its conversation: not said" "Handoff:" "$(begin "$s" "my work")"; done
+check_not_contains "another name" "Handoff:" "$(begin startup "other")"
+check_not_contains "a name that differs only where the file name does not" "Handoff:" "$(begin startup "my_work")"
+check_not_contains "a name in another case" "Handoff:" "$(begin startup "My work")"
+check_not_contains "no name" "Handoff:" "$(begin startup "")"
+mktrk "$TMP/trackers/b.md"; wrote sid-b "$TMP/trackers/b.md"
+check_contains "each session's own: the second one's" "Handoff: $TMP/trackers/b.md" "$(begin startup "other")"
+check_contains "and the first one's is unchanged" "Handoff: $TRK" "$(begin startup "my work")"
+LONG=$(printf 'long name %.0s' 1 2 3 4 5 6 7 8 9 10 11 12); live sid-long "$LONG" 3; wrote sid-long "$TRK"
+check_contains "a name longer than the record's file name" "Handoff: $TRK" "$(begin clear "$LONG")"
+check_not_contains "a longer name with the same first 100 characters" "Handoff:" "$(begin clear "${LONG}x")"
+mktrk "$TMP/trackers/bg.md"
+wrote sid-none "$TMP/trackers/bg.md" "/x/jobs/ab12cd34"
+check_contains "a background session is matched by its job folder after /clear" "Handoff: $TMP/trackers/bg.md" "$(begin clear "renamed since" "/x/jobs/ab12cd34/")"
+check_not_contains "another job folder is not" "Handoff:" "$(begin clear "renamed since" "/x/jobs/ffffffff")"
+check_contains "the job folder outranks the name" "Handoff: $TMP/trackers/bg.md" "$(begin clear "my work" "/x/jobs/ab12cd34")"
+mktrk "$TMP/trackers/second.md"; wrote sid-a "$TMP/trackers/second.md"
+check_contains "the last handoff written wins" "Handoff: $TMP/trackers/second.md" "$(begin startup "my work")"
+printf '# ledger\n\nrows\n' > "$TMP/trackers/ledger.md"; wrote sid-a "$TMP/trackers/ledger.md"
+check_contains "a ledger is not a handoff and records nothing" "Handoff: $TMP/trackers/second.md" "$(begin startup "my work")"
+rm -f "$TMP/trackers/second.md"
+check_not_contains "a handoff since deleted: nothing said" "Handoff:" "$(begin startup "my work")"
+
+echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
