@@ -8,6 +8,21 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.57 (2026-12-16)
+
+Merged since v1.4.56: 3 PRs.
+
+### Other
+- Pin claude-code-skills v1.4.22 (#433)
+- Working agreement: a subagent calls the advisor only if its brief says so (#432)
+- spend-report, checkup: the advisor's cost by caller (#431)
+
+### Benchmark vs v1.4.56
+
+Gate script and corpus from `7ea0505` (v1.4.56): 515 payloads, 0 of them new in this change.
+
+hooks/ and config/settings.json match v1.4.56; benchmark skipped (both sides would run the same files).
+
 ## v1.4.56 (2026-12-16)
 
 Merged since v1.4.55: 1 PR.
