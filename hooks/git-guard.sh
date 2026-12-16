@@ -186,7 +186,7 @@ GG_TEXT=$CMD
 [[ "$MSG_FREE" == *'`'* ]] && GG_TEXT=$GG_TEXT$'\n'$MSG_FREE
 [[ "$HOOKS_TEXT" == *.git/hooks* ]] && GG_TEXT=$GG_TEXT$'\n'$HOOKS_TEXT
 [[ "$INLINE_TEXT" == *.git/hooks* ]] && GG_TEXT=$GG_TEXT$'\n'$INLINE_TEXT
-sed -nE "p; h; s/[\"'\\\\]//g; /push/p; g; s/[\"']//g; /add/p" <<< "$GG_TEXT" | grep -qiE "$GG_UNION"; [[ "${PIPESTATUS[*]}" != "0 1" ]] || exit 0
+sed -nE "p; h; s/[\"'\\\\]//g; /push/p; g; s/[\"']//g; /add/p" <<< "$GG_TEXT" 2>/dev/null | grep -qiE "$GG_UNION"; [[ "${PIPESTATUS[*]}" != "0 1" ]] || exit 0
 
 # Committed template files (.env.example / .sample / .template / .dist / .tpl)
 # are safe to stage; neutralize them so `git add .env.example` isn't blocked.
@@ -199,22 +199,22 @@ SCAN=$(printf '%s' "$CMD" | sed -E 's/\.env\.(example|sample|template|dist|tpl)/
 # normalized one spaces backticks out, so a Markdown code span naming git in a
 # heredoc read as git running one. Most git commands hold neither character,
 # and the globs skip both greps for them.
-if { [[ "$CMD" == *'$'* ]] && printf '%s\n' "$CMD" | grep -qE "$RE_SUB_VAR"; } \
-   || { [[ "$MSG_FREE" == *'`'* ]] && printf '%s\n' "$MSG_FREE" | grep -qE "$RE_SUB_TICK"; }; then
+if { [[ "$CMD" == *'$'* ]] && herestr "$CMD" grep -qE "$RE_SUB_VAR"; } \
+   || { [[ "$MSG_FREE" == *'`'* ]] && herestr "$MSG_FREE" grep -qE "$RE_SUB_TICK"; }; then
   emit_ask "git's subcommand here comes from a variable or a function's arguments, so this guard cannot tell which git command runs. Confirm what it expands to."
   exit 0
 fi
 
 # Each check below contains one of these, so one grep stands in for all of them
 # when none is present: git status, log, diff, show and commit skip the rest.
-printf '%s\n%s\n' "$CMD" "$SCAN" | grep -qiE "core\.hookspath|\.git/hooks|${GIT}(push|reset|clean|branch|checkout|restore|stash|worktree|add|config|remote|filter-branch|filter-repo|update-ref|reflog)" \
-  || printf '%s\n%s\n' "$HOOKS_TEXT" "$INLINE_TEXT" | grep -qE '\.git/hooks' || exit 0
+herestr "$CMD"$'\n'"$SCAN" grep -qiE "core\.hookspath|\.git/hooks|${GIT}(push|reset|clean|branch|checkout|restore|stash|worktree|add|config|remote|filter-branch|filter-repo|update-ref|reflog)" \
+  || herestr "$HOOKS_TEXT"$'\n'"$INLINE_TEXT" grep -qE '\.git/hooks' || exit 0
 
 # --- core.hooksPath via -c on ANY subcommand ----------------------------
 # `git -c core.hooksPath=/tmp/evil <anything>` points hooks at an attacker
 # dir for that invocation, running arbitrary code on the next hook trigger.
 # Config keys are case-insensitive, so match case-insensitively.
-if printf '%s\n' "$CMD" | grep -qiE "$RE_HOOKSPATH_OPT"; then
+if herestr "$CMD" grep -qiE "$RE_HOOKSPATH_OPT"; then
   emit_deny "Blocked: -c core.hooksPath redirects git hooks to an arbitrary directory (code-execution vector). Not permitted."
   exit 0
 fi
@@ -227,7 +227,7 @@ fi
 # while the bare form was denied. A separator, the ) closing a $( ) or the quote
 # closing a shell's -c string bounds it too: `git push origin main -f; ls`,
 # "$(git push origin main -f)" and `bash -c "git push origin main -f"` ran.
-if printf '%s\n' "$CMD" | grep -qE "$RE_FORCE_PUSH"; then
+if herestr "$CMD" grep -qE "$RE_FORCE_PUSH"; then
   emit_deny "Blocked: force-push is not allowed. Use regular git push, or ask the user to run this manually."
   exit 0
 fi
@@ -239,7 +239,7 @@ fi
 # allow. Quoted forms count; a branch name containing + (feature-c++) does not,
 # because the + has to open the token.
 # git takes any prefix of --mirror down to --m.
-if printf '%s\n' "$CMD" | grep -qE "$RE_FORCE_REF"; then
+if herestr "$CMD" grep -qE "$RE_FORCE_REF"; then
   emit_deny "Blocked: this push rewrites remote history without saying --force. A + on a refspec forces that ref, and --mirror force-updates every ref and deletes the ones missing locally. Push the refs you mean by name, or ask the user to run this manually."
   exit 0
 fi
@@ -251,13 +251,13 @@ fi
 # above DOES see it, which makes this hook the layer that closes the gap.
 # Kept deliberately in lockstep with permissions.deny — relaxing one without
 # the other leaves a rule that reads as protection but is not.
-if printf '%s\n' "$CMD" | grep -qE "$RE_RESET_HARD"; then
+if herestr "$CMD" grep -qE "$RE_RESET_HARD"; then
   emit_deny "Blocked: git reset --hard discards committed and uncommitted work with no recovery path. Use git checkout <file> or git revert, or ask the user to run this manually."
   exit 0
 fi
 # -[a-zA-Z]*f catches -f, -fd, -df, -xdf and --force; --dry-run has no f after
 # a hyphen and so does not trip it.
-if printf '%s\n' "$CMD" | grep -qE "$RE_CLEAN_F"; then
+if herestr "$CMD" grep -qE "$RE_CLEAN_F"; then
   emit_deny "Blocked: git clean -f permanently deletes untracked files. Remove the files you mean by name instead."
   exit 0
 fi
@@ -304,16 +304,16 @@ tree_segment() {
   local t
   t=$(printf '%s\n' "$CMD" | grep -oE "$RE_TREE_SEG" | grep -E "$TREEQ")
   [[ -n "$t" ]] || return 1
-  printf '%s\n' "$t" | grep -vqE "restore\s[^|;&]*(--staged|-S)\b" || printf '%s\n' "$t" | grep -qE "restore\s[^|;&]*(--worktree|-W)\b"
+  herestr "$t" grep -vqE "restore\s[^|;&]*(--staged|-S)\b" || herestr "$t" grep -qE "restore\s[^|;&]*(--worktree|-W)\b"
 }
-if { printf '%s\n' "$TYPED" | grep -qE "$RE_TREE_TYPED" \
-     && ! { printf '%s\n' "$TYPED" | grep -qE "${A0}${GIT0}restore\s[^|;&]*(--staged|-S)\b" \
-            && ! printf '%s\n' "$TYPED" | grep -qE "${A0}${GIT0}restore\s[^|;&]*(--worktree|-W)\b"; }; } \
+if { herestr "$TYPED" grep -qE "$RE_TREE_TYPED" \
+     && ! { herestr "$TYPED" grep -qE "${A0}${GIT0}restore\s[^|;&]*(--staged|-S)\b" \
+            && ! herestr "$TYPED" grep -qE "${A0}${GIT0}restore\s[^|;&]*(--worktree|-W)\b"; }; } \
    || tree_segment; then
   emit_deny "Blocked: this discards every uncommitted change in the tree with no recovery path. Restore the files you mean by name, or ask the user to run this manually."
   exit 0
 fi
-if printf '%s\n' "$CMD" | grep -qE "$RE_STASH_DROP"; then
+if herestr "$CMD" grep -qE "$RE_STASH_DROP"; then
   emit_ask "This deletes a stash with its uncommitted changes. Confirm nothing in it is needed."
   exit 0
 fi
@@ -325,11 +325,11 @@ fi
 cd_dir() {   # RAW CWD SEGS: RAW as separate_groups then normalize_wrappers read it
   local raw=$1 w rest last pre
   CD_DIR=$2
-  printf '%s\n' "$raw" | grep -qE "${A}(cd|pushd|popd|chdir)\b" || return 0
+  herestr "$raw" grep -qE "${A}(cd|pushd|popd|chdir)\b" || return 0
   [[ "$raw" != *$'\n'* ]] || return 1
   [[ "$raw" =~ ^[[:space:]]*cd[[:space:]]+([^[:space:]]+)[[:space:]]*'&&'(.*)$ ]] || return 1
   w=${BASH_REMATCH[1]} rest=${BASH_REMATCH[2]}
-  printf '%s\n' "$rest" | grep -qE "${A}(cd|pushd|popd|chdir)\b" && return 1
+  herestr "$rest" grep -qE "${A}(cd|pushd|popd|chdir)\b" && return 1
   [[ "$w" =~ ^[A-Za-z0-9._/~+@%:=,-]+$ && "/$w/" != */../* ]] || return 1
   # shellcheck disable=SC2088  # '~/' is the tilde as typed; it is expanded here
   case "$w" in
@@ -365,7 +365,7 @@ remote_tips_held() {   # $1 repo  $2 remote  $3 refs to leave out, one per line 
     sha=$(printf '%s\n' "$out" | awk -v r="refs/heads/$b" '$1!="ref:" && $2==r {print $1}')
     [[ "$sha" =~ ^[0-9a-f]{40,64}$ ]] || return 1
     held=$(git -C "$repo" for-each-ref --contains "$sha" --format='%(refname)' refs/heads refs/tags refs/remotes 2>/dev/null) || return 1
-    printf '%s\n' "$held" | grep -vxF "${skip[@]}" | grep -q . || return 1
+    herestr "$held" grep -vxF "${skip[@]}" 2>/dev/null | grep -q . || return 1
   done
 }
 push_delete_safe() {
@@ -373,7 +373,7 @@ push_delete_safe() {
   local -a refs names s_repo=() s_remote=() s_names=()
   jq_set cwd .cwd
   raw=$(separate_groups "$PROOF_TEXT")
-  printf '%s\n' "$raw" | grep -qiE '(^|[^A-Za-z0-9_])xargs([^A-Za-z0-9_]|$)' && return 1
+  herestr "$raw" grep -qiE '(^|[^A-Za-z0-9_])xargs([^A-Za-z0-9_]|$)' && return 1
   raw=$(normalize_wrappers "$raw")
   # A local delete in the same call: each check would count the ref the other removes.
   [[ $(gate_segments branch "\s${BRANCH_DEL}") -eq 0 ]] || return 1
@@ -381,7 +381,7 @@ push_delete_safe() {
   cd_dir "$raw" "$cwd" "$segs" || return 1
   cwd=$CD_DIR
   while IFS= read -r seg; do
-    printf '%s\n' "$seg" | grep -qE "\s${PUSH_DEL}" || continue
+    herestr "$seg" grep -qE "\s${PUSH_DEL}" || continue
     read -ra t <<<"$seg"
     [[ "${t[0]}" == git ]] || return 1
     repo="$cwd"; i=1
@@ -437,8 +437,8 @@ push_delete_safe() {
     remote_tips_held "${s_repo[k]}" "${s_remote[k]}" "${gone%$'\n'}" "${names[@]}" || return 1
   done
 }
-if { printf '%s\n' "$CMD" | tr -d '"'\''\\' | grep -qE "$RE_PUSH_DELETE" \
-     || printf '%s\n' "$CMD" | grep -qE "$RE_PUSH_DELETE"; } && ! proved_in_each_reading push_delete_safe; then
+if { herestr "$CMD" tr -d '"'\''\\' 2>/dev/null | grep -qE "$RE_PUSH_DELETE" \
+     || herestr "$CMD" grep -qE "$RE_PUSH_DELETE"; } && ! proved_in_each_reading push_delete_safe; then
   emit_ask "This deletes a remote branch whose tip no other ref holds (a local branch, a tag, or another remote-tracking ref), or one this guard could not check. Confirm the work is merged or no longer needed."
   exit 0
 fi
@@ -467,13 +467,13 @@ broad_add_safe() {
   jq_set cwd .cwd
   raw=$(separate_groups "$PROOF_TEXT")
   # xargs appends stdin, which can hold -f; normalize_wrappers would hide it.
-  printf '%s\n' "$raw" | grep -qiE '(^|[^A-Za-z0-9_])xargs([^A-Za-z0-9_]|$)' && return 1
+  herestr "$raw" grep -qiE '(^|[^A-Za-z0-9_])xargs([^A-Za-z0-9_]|$)' && return 1
   raw=$(normalize_wrappers "$raw")
   segs=$(printf '%s\n' "$raw" | grep -oE "${A}${GIT}add\s+[^|;&]*" | sed -E 's/^[|&;`$( ]*//')
   cd_dir "$raw" "$cwd" "$segs" || return 1
   cwd=$CD_DIR
   while IFS= read -r seg; do
-    printf '%s\n' "$seg" | grep -qE "\s(--\s+)?${BROAD}([[:space:]]|$)" || continue
+    herestr "$seg" grep -qE "\s(--\s+)?${BROAD}([[:space:]]|$)" || continue
     read -ra t <<<"$seg"
     [[ "${t[0]}" == git ]] || return 1
     repo="$cwd"; i=1
@@ -519,7 +519,7 @@ broad_add_safe() {
     while IFS= read -r p; do
       [[ -n "$p" ]] || continue
       p=${p:3}; p=${p#* -> }; p=${p%\"}; p=${p#\"}
-      if printf '%s\n' "$p" | grep -qiE "$SENSITIVE_PATH" && ! printf '%s\n' "$p" | grep -qE '\.(example|sample|template|dist|tpl)$'; then
+      if herestr "$p" grep -qiE "$SENSITIVE_PATH" && ! herestr "$p" grep -qE '\.(example|sample|template|dist|tpl)$'; then
         FOUND=$p; return 1
       fi
     done <<<"$out"
@@ -528,7 +528,7 @@ broad_add_safe() {
   PROOF_N=$n
   [[ $n -eq $(gate_segments add "\s(--\s+)?${BROAD}([[:space:]]|$)") ]]
 }
-if printf '%s\n' "$CMD" | grep -qE "$RE_BROAD_ADD" && ! proved_in_each_reading broad_add_safe; then
+if herestr "$CMD" grep -qE "$RE_BROAD_ADD" && ! proved_in_each_reading broad_add_safe; then
   if [[ -n "$FOUND" ]]; then
     emit_deny "Blocked: this broad git add would stage $FOUND, a credential file. Stage files by name instead."
   else
@@ -538,7 +538,7 @@ if printf '%s\n' "$CMD" | grep -qE "$RE_BROAD_ADD" && ! proved_in_each_reading b
 fi
 
 # --- Glob staging ('*', '*.env', etc.) ---------------------------------
-if printf '%s\n' "$CMD" | grep -qE "$RE_GLOB_ADD"; then
+if herestr "$CMD" grep -qE "$RE_GLOB_ADD"; then
   emit_ask "git add uses a glob pattern. This may unintentionally stage secrets — confirm the expanded file list first."
   exit 0
 fi
@@ -546,24 +546,24 @@ fi
 # --- Sensitive file staging --------------------------------------------
 # SENSITIVE_RE, above, with its quotes taken out too: `git add "<name>"` and a shell's -c string ended the
 # name at a quote, where each pattern wants a blank or the line's end.
-if printf '%s\n%s\n' "$SCAN" "$(printf '%s\n' "$SCAN" | tr -d '"'\')" | grep -qE "$RE_SENSITIVE_ADD"; then
+if herestr "$SCAN"$'\n'"$(herestr "$SCAN" tr -d '"'\')" grep -qE "$RE_SENSITIVE_ADD"; then
   emit_deny "Blocked: git add targets a sensitive file. Do not stage credentials or secret files."
   exit 0
 fi
 
 # --- Git config tampering ----------------------------------------------
 # core.hooksPath redirection and ! aliases.
-if printf '%s\n' "$CMD" | grep -qE "$RE_CONFIG_HOOKSPATH"; then
+if herestr "$CMD" grep -qE "$RE_CONFIG_HOOKSPATH"; then
   emit_deny "Blocked: changing core.hooksPath disables or redirects git hooks. Not permitted."
   exit 0
 fi
 # Malicious alias: a `!`-prefixed alias value is arbitrary shell run on the
 # next `git <alias>` — a persistence/exec vector as dangerous as .git/hooks.
-if printf '%s\n' "$CMD" | grep -qE "$RE_ALIAS_BANG"; then
+if herestr "$CMD" grep -qE "$RE_ALIAS_BANG"; then
   emit_deny "Blocked: git alias defined with a shell-command (!) body executes arbitrary code on the next git invocation. Not permitted."
   exit 0
 fi
-if printf '%s\n' "$CMD" | grep -qE "$RE_ALIAS"; then
+if herestr "$CMD" grep -qE "$RE_ALIAS"; then
   emit_ask "git config is defining an alias. Confirm the alias body is safe (a leading '!' would run a shell command)."
   exit 0
 fi
@@ -575,19 +575,19 @@ fi
 # old pattern never saw it. This check is deliberately unanchored (it fires
 # wherever the path appears, a commit message included) — dropping the
 # required slash widens that, it does not change its shape.
-if printf '%s\n%s\n%s\n' "$CMD" "$HOOKS_TEXT" "$INLINE_TEXT" | grep -qE "$RE_HOOKS_DIR"; then
+if herestr "$CMD"$'\n'"$HOOKS_TEXT"$'\n'"$INLINE_TEXT" grep -qE "$RE_HOOKS_DIR"; then
   emit_deny "Blocked: writing into .git/hooks can install a persistent payload. Not permitted."
   exit 0
 fi
 
 # --- Remote redirection ------------------------------------------------
-if printf '%s\n' "$CMD" | grep -qE "$RE_REMOTE_SET"; then
+if herestr "$CMD" grep -qE "$RE_REMOTE_SET"; then
   emit_ask "git remote is being set or added. Confirm the URL points where you expect — redirecting origin is a common exfiltration vector."
   exit 0
 fi
 
 # --- History rewrites --------------------------------------------------
-if printf '%s\n' "$CMD" | grep -qE "$RE_HISTORY"; then
+if herestr "$CMD" grep -qE "$RE_HISTORY"; then
   emit_deny "Blocked: history-rewriting or ref-deleting commands. Run manually if truly needed."
   exit 0
 fi

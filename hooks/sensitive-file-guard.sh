@@ -37,7 +37,7 @@ CRED_DIRS=(
 # Committed template files (.env.example, credentials.json.sample, …) are safe
 # to read/edit/commit — never a real secret.
 is_template() {
-  printf '%s\n' "$1" | grep -qE '\.(example|sample|template|dist|tpl)$'
+  herestr "$1" grep -qE '\.(example|sample|template|dist|tpl)$'
 }
 
 # Without case: `.ENV` opens `.env` on the default macOS filesystem. is_template
@@ -47,7 +47,7 @@ is_template() {
 matches_any() {
   local target="$1"; shift
   local IFS='|'
-  printf '%s\n' "$target" | grep -qiE "($*)"
+  herestr "$target" grep -qiE "($*)"
 }
 
 # --- The path (file_path / path / notebook_path) ------------------------

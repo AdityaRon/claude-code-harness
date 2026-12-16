@@ -3,7 +3,8 @@
 
 # CMD with TEXT and a newline on its stdin, as `printf '%s\n' TEXT | CMD` gives
 # it, a fork fewer. bash 3.2, and 5.2 past 64 KB, write the text to a temp file
-# first; where none can be made the body does not run, and the pipe does.
+# first; where none can be made the body does not run, and the pipe does. Its
+# printf is quiet: a CMD that stops reading early (grep -q) breaks the pipe.
 # shift, not "${@:2}": bash 3.2 joins that into one word under IFS=';'.
 herestr() {   # TEXT CMD...
   local _hs="" _ht=$1
@@ -11,7 +12,7 @@ herestr() {   # TEXT CMD...
   { _hs=1; "$@" 2>&9 9>&-; } 9>&2 2>/dev/null <<< "$_ht"
   local _hs_st=$?
   [[ -n "$_hs" ]] && return "$_hs_st"
-  printf '%s\n' "$_ht" | "$@"
+  printf '%s\n' "$_ht" 2>/dev/null | "$@"
 }
 
 # NAME=$(printf '%s\n%s' A B) with no fork: the newlines the capture dropped
@@ -408,7 +409,7 @@ function hd_join_kind() { return hcont ? 1 : (hq == "\"" || hq == "\047" || hq =
 strip_message_heredocs() {
   local out
   case "$1" in *'<<'*) ;; *) printf '%s' "$1"; return ;; esac
-  out=$(printf '%s\n' "$1" | awk "$HEREDOC_AWK"'
+  out=$(herestr "$1" awk "$HEREDOC_AWK"'
     body && hd_bad_end($0) { bad = 1; exit }
     body { if (hd_end($0)) { if (buf ~ /[$`]/) printf "%s", buf; body = 0; buf = ""; print; next }
            if (keep) print; else if (!lit) buf = buf $0 "\n"
@@ -492,7 +493,7 @@ INERT_SEG='^((cat|tee|cd|mkdir|echo|printf|true|wc|ls|head|tail|stat|file|du|gre
 # terminator kept, so the command stays more than one line. Each code line
 # before it must be plain, or a function, alias or PATH could make the name a shell.
 inert_rest() {   # TEXT [interp]
-  printf '%s\n' "$1" | awk -v interp="${2:-}" "$HEREDOC_AWK"'
+  herestr "$1" awk -v interp="${2:-}" "$HEREDOC_AWK"'
     function out(s) { if (interp) r1 = r1 s; else printf "%s", s }
     function hd_reader(p) { return p ~ /^[ \t]*(python[0-9.]*([ \t]+(-[IBEsSuOqbR]+|-))*|perl([ \t]+(-[wWTtX]+|-))*|ruby([ \t]+(-[wW]+|-))*|node([ \t]+-)?)[ \t]*$/ }
     function hd_plain(s) { return s ~ /^[ \t]*(#.*)?$/ || s ~ /^[ \t]*(cd|ls|pwd|mkdir|echo|true|cat|head|tail|wc)([ \t]+[^$`()<>;&|=\\{}]*)?$/ }
@@ -521,7 +522,7 @@ inert_split() {   # READING
   # A segment a line, split by one awk. Its blank test and leading-blank trim stay
   # in grep: the awk runs under LC_ALL=C, where [[:space:]] misses the U+00A0 and
   # U+2003 that sed and grep in a UTF-8 locale strip.
-  if printf '%s\n' "$1" | awk '{ n = split($0, s, /[|;&]/); for (i = 1; i <= n; i++) print s[i] }' \
+  if herestr "$1" awk '{ n = split($0, s, /[|;&]/); for (i = 1; i <= n; i++) print s[i] }' 2>/dev/null \
        | grep -qvE "^[[:space:]]*\$|^[[:space:]]*${INERT_SEG#^}"; then
     return 1
   fi
@@ -532,12 +533,12 @@ inert_split() {   # READING
   if { printf '%s\n' "$1" | grep -oE '>>?[[:space:]]*[^[:space:];&|<]+' | sed -E 's/^>>?[[:space:]]*//'
        printf '%s\n' "$1" | tr '\n' ';' | sed -E 's/\|\||&&/;/g; s/[|;&]/\n/g; s/>>?[[:space:]]*[^[:space:];&|<]+//g' \
          | sed -E 's/^[[:space:]]+//' | grep -E '^tee([[:space:]]|$)' | tr -s ' \t' '\n' | grep -vxE 'tee|-.*|<<.*'
-     } | grep -v '^$' | awk '
+     } 2>/dev/null | grep -v '^$' 2>/dev/null | awk '
        function unq(t) { if (t ~ /^".*"$/ || t ~ /^\047.*\047$/) t = substr(t, 2, length(t) - 2); return t }
        NR == FNR { if (match($0, /^[A-Za-z_][A-Za-z0-9_]*=/)) { k = substr($0, 1, RLENGTH - 1); n[k]++; v[k] = unq(substr($0, RLENGTH + 1)) } next }
        { t = unq($0); k = t; gsub(/^\$[{]?|[}]$/, "", k)
          if (t ~ /^\$[{]?[A-Za-z_][A-Za-z0-9_]*[}]?$/ && n[k] == 1) t = v[k]
-         print t }' <(printf '%s\n' "$1" | tr '\n' ';' | sed -E 's/\|\||&&/;/g; s/[|;&]/\n/g' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//') - \
+         print t }' <(printf '%s\n' "$1" | tr '\n' ';' | sed -E 's/\|\||&&/;/g; s/[|;&]/\n/g' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//') - 2>/dev/null \
        | grep -qvE '\.(md|txt|rst|log|csv)$'; then
     return 1
   fi
@@ -578,7 +579,7 @@ strip_inert_heredocs() {   # TEXT [interp]
 drop_data_heredocs() {   # TEXT [all]
   local out
   case "$1" in *'<<'*) ;; *) printf '%s' "$1"; return ;; esac
-  out=$(printf '%s\n' "$1" | awk -v all="${2:-}" "$HEREDOC_AWK"'
+  out=$(herestr "$1" awk -v all="${2:-}" "$HEREDOC_AWK"'
     body && hd_bad_end($0) { bad = 1; exit }
     body { if (hd_end($0)) { if (runs && all == "") printf "%s", buf; body = 0; buf = ""; print; next }
            if (shell) print
@@ -597,7 +598,7 @@ drop_data_heredocs() {   # TEXT [all]
 # and returns 3 at a line hd_scan cannot read; a guard's unreadable_check asks there.
 expanded_heredoc_bodies() {   # TEXT
   case "$1" in *'<<'*) ;; *) return 0 ;; esac
-  printf '%s\n' "$1" | awk "$HEREDOC_AWK"'
+  herestr "$1" awk "$HEREDOC_AWK"'
     body && hd_bad_end($0) { exit 3 }
     body { if (hd_end($0)) body = 0; else if (!lit) print; next }
     { hd_scan($0); if (HD_BAD) exit 3

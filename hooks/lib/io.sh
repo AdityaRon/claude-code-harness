@@ -115,7 +115,7 @@ word_filter() {   # ERE TEXT
     shopt -u nocasematch
     return $rc
   fi
-  printf '%s\n' "$2" | tr -d '"'\''\\' | grep -qiE "$1"
+  herestr "$2" tr -d '"'\''\\' 2>/dev/null | grep -qiE "$1"
 }
 
 # First N bytes of stdin, minus a character the cut split. head -c and GNU
@@ -131,9 +131,9 @@ head_utf8() {
 log_decision() {
   local target=""
   [[ -n "${JOINED_PASS:-}" ]] && return 0   # the run that reads the lines joined: the first run logs
-  command -v jq &>/dev/null && target=$(printf '%s' "$INPUT" \
+  command -v jq &>/dev/null && target=$(printf '%s' "$INPUT" 2>/dev/null \
     | jq -j '.tool_input | .command // .file_path // .path // .notebook_path // .url // .ws.url // ""' 2>/dev/null \
-    | tr '\n\t' '  ' | head_utf8 200)
+    | tr '\n\t' '  ' 2>/dev/null | head_utf8 200)
   # Under the dispatcher $0 is bash-guards.sh; GUARD_NAME names the guard.
   log_audit "$(date -u +%Y-%m-%dT%H:%M:%SZ) | GUARD | $1 | ${GUARD_NAME:-$(basename "$0" .sh)} | ${target:-unknown} | $PWD"
 }

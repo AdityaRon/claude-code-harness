@@ -88,9 +88,9 @@ elif [[ -n "$HOOKS$CALLS" ]]; then
   MSG="Mod '$NAME' will hook: $(printf '%s' "$HOOKS" | paste -sd, - | sed 's/,/, /g')."
   [[ -n "$CALLS" ]] && MSG="$MSG It calls: $(printf '%s' "$CALLS" | paste -sd, - | sed 's/,/, /g')."
   [[ -n "$RISKY" ]] && MSG="$MSG Outside the guards: $RISKY run with your permissions and no PreToolUse check."
-  printf '%s\n' "$HOOKS" | grep -qx 'tool\.call' && MSG="$MSG It hooks tool.call, which can answer a call itself so the guards never run; read that hook before enabling."
-  printf '%s\n' "$HOOKS" | grep -qx 'settings\.read' && MSG="$MSG It hooks settings.read, which can rewrite the merged settings, permissions.deny and hooks included; read that hook before enabling."
-  printf '%s\n' "$HOOKS" | grep -qx 'agent\.spawn' && MSG="$MSG It hooks agent.spawn, which can rewrite a spawned agent's prompt and model; read that hook before enabling."
+  herestr "$HOOKS" grep -qx 'tool\.call' && MSG="$MSG It hooks tool.call, which can answer a call itself so the guards never run; read that hook before enabling."
+  herestr "$HOOKS" grep -qx 'settings\.read' && MSG="$MSG It hooks settings.read, which can rewrite the merged settings, permissions.deny and hooks included; read that hook before enabling."
+  herestr "$HOOKS" grep -qx 'agent\.spawn' && MSG="$MSG It hooks agent.spawn, which can rewrite a spawned agent's prompt and model; read that hook before enabling."
   # A notice, not an ask, even for what runs outside the guards: that ask was
   # approved every time in 30 days (#237).
 else

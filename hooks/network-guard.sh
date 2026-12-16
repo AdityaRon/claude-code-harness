@@ -80,7 +80,7 @@ local_admin_url() {
   path=$(printf '%s' "$1" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#^[^/?#]*##')
   port=$(printf '%s' "$auth" | sed -nE 's#^.*\]:([0-9]+)$#\1#p; s#^[^][]*:([0-9]+)$#\1#p')
   [[ "$port" =~ ^(8001|2375|2376|8200)$ ]] && return 0
-  printf '%s' "$path" | grep -qiE '^/(api/v1/(namespaces|secrets|configmaps|serviceaccounts|nodes)|apis/[a-z0-9.-]+/v[0-9][a-z0-9]*)(/|\?|$)|/secrets(/|\?|$)'
+  herestr "$path" grep -qiE '^/(api/v1/(namespaces|secrets|configmaps|serviceaccounts|nodes)|apis/[a-z0-9.-]+/v[0-9][a-z0-9]*)(/|\?|$)|/secrets(/|\?|$)'
 }
 
 host_allowed() {
@@ -99,7 +99,7 @@ host_allowed() {
   fi
   while IFS= read -r h; do
     [[ "$host" = "$h" || "$host" = *".$h" ]] && return 0
-  done < <(local_net_hosts netAllowlist netAllowBody)
+  done < <(exec 2>/dev/null; local_net_hosts netAllowlist netAllowBody)
   return 1
 }
 
@@ -108,14 +108,14 @@ host_allowed() {
 # to a host opted in with `net-allowlist.sh add --body`. DELETE always asks.
 body_allowed() {
   local u h b
-  printf '%s\n' "$CMD" | grep -qE '(-X|--request)[[:space:]=]*DELETE|-[a-zA-Z]*XDELETE' && return 1
+  herestr "$CMD" grep -qE '(-X|--request)[[:space:]=]*DELETE|-[a-zA-Z]*XDELETE' && return 1
   [[ -n "$URLS" ]] || return 1
   while IFS= read -r u; do
     [[ -z "$u" ]] && continue
     h=$(extract_host "$u")
     if is_loopback "$h"; then
       local_admin_url "$u" && return 1
-      printf '%s\n' "$CMD" | grep -qE 'port-forward|\bssh\b[^|;&]*[[:space:]]-[a-zA-Z]*[LRD]' && return 1
+      herestr "$CMD" grep -qE 'port-forward|\bssh\b[^|;&]*[[:space:]]-[a-zA-Z]*[LRD]' && return 1
       pgrep -f "${CLAUDE_NET_TUNNEL_RE:-port-forward|ssh .*-[LRD]|socat |cloudflared|ngrok}" >/dev/null 2>&1 && return 1
       continue
     fi
@@ -171,10 +171,10 @@ case "$TOOL" in
 
     # Other egress channels beyond curl/wget. scp/rsync/sftp copy files to a
     # remote host; a local HTTP server exposes the working tree. All → ask.
-    if printf '%s\n' "$CMD" | grep -qE '\b(scp|rsync|sftp)\b[^|;&]*([A-Za-z0-9._-]+@[A-Za-z0-9._-]+:|[A-Za-z0-9._-]+\.[A-Za-z]{2,}:)'; then
+    if herestr "$CMD" grep -qE '\b(scp|rsync|sftp)\b[^|;&]*([A-Za-z0-9._-]+@[A-Za-z0-9._-]+:|[A-Za-z0-9._-]+\.[A-Za-z]{2,}:)'; then
       decide ask remote-copy "scp/rsync/sftp transfers files to a remote host. Confirm the destination is trusted and the files contain no secrets."
     fi
-    if printf '%s\n' "$CMD" | grep -qE '(python3?\s+-m\s+http\.server|php\s+-S|ruby\s+-run\s+-e\s+httpd|npx\s+http-server)'; then
+    if herestr "$CMD" grep -qE '(python3?\s+-m\s+http\.server|php\s+-S|ruby\s+-run\s+-e\s+httpd|npx\s+http-server)'; then
       decide ask http-server "This starts a local HTTP server exposing files on the network. Confirm this is intended and scoped."
     fi
 
@@ -188,17 +188,17 @@ case "$TOOL" in
     RUN="^[[:space:]]*((then|do|else|elif|!)[[:space:]]+)*((bash|sh|zsh|source|\.|xargs)([[:space:]]+-[^[:space:]]+)*[[:space:]]+)?${NAME}([[:space:]]|\$)"
     SAFE="^[[:space:]]*((then|do|else|elif|!)[[:space:]]+)*((bash|sh|zsh|source|\.)([[:space:]]+-[^[:space:]]+)*[[:space:]]+)?${NAME}[[:space:]]+(list|candidates([[:space:]]+[0-9]+)?|remove([[:space:]]+${Q}[a-z0-9.-]+${Q})+)([[:space:]]+[12]?>>?[[:space:]]*[^[:space:]|;&]*)*[[:space:]]*${Q}\$"
     if [[ "$CMD" == *net-allowlist* || "$CMD" == *local-settings* ]] && {
-       printf '%s\n' "$CMD" | grep -qE "net-allowlist(\.sh)?${Q}[[:space:]]+[^|;&]*\badd\b" \
-       || printf '%s\n' "$CMD" | tr '|;&`(){}' '\n' | grep -E "$RUN" | grep -qvE "$SAFE" \
-       || { printf '%s\n' "$CMD" | grep -q 'local-settings' \
-            && { printf '%s\n' "$CMD" | sed -E 's#[0-9]*>&[0-9-]##g; s#[0-9&]*>>?[[:space:]]*/dev/null##g' | grep -q '>' \
-                 || printf '%s\n' "$CMD" | tr '|;&`(){}' '\n' \
+       herestr "$CMD" grep -qE "net-allowlist(\.sh)?${Q}[[:space:]]+[^|;&]*\badd\b" \
+       || herestr "$CMD" tr '|;&`(){}' '\n' 2>/dev/null | grep -E "$RUN" 2>/dev/null | grep -qvE "$SAFE" \
+       || { herestr "$CMD" grep -q 'local-settings' \
+            && { herestr "$CMD" sed -E 's#[0-9]*>&[0-9-]##g; s#[0-9&]*>>?[[:space:]]*/dev/null##g' 2>/dev/null | grep -q '>' \
+                 || herestr "$CMD" tr '|;&`(){}' '\n' 2>/dev/null \
                     | grep -qE '^[[:space:]]*((then|do|else|elif|!)[[:space:]]+)*((tee|cp|mv|ln|rsync|dd|install|sponge|tar|unzip|curl|wget|mkfifo|mknod|find|python3?|node|ruby|perl|php|ex|ed|vim?|nvim)([[:space:]]|$)|(sed|g?awk)[[:space:]]+-[a-zA-Z]*i)'; }; }; }; then
       decide ask allowlist-edit "This can change the machine-local network allowlist (~/.claude/local-settings); requests to a host it adds stop asking. Confirm the host."
     fi
 
     # Beyond this point we only concern ourselves with curl/wget invocations.
-    if ! printf '%s\n' "$CMD" | grep -qE '\b(curl|wget)\b'; then
+    if ! herestr "$CMD" grep -qE '\b(curl|wget)\b'; then
       exit 0
     fi
 
@@ -209,17 +209,17 @@ case "$TOOL" in
     # (-c, -s, -) keeps the deny.
     INTERP='(bash|sh|zsh|ksh|dash|fish|python3?|perl|ruby|node|php)'
     DATA_ONLY="\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}[[:space:]]+([^[:space:]-][^[:space:]]*\.(sh|bash|py|pl|rb|js|mjs|cjs|php)|-m[[:space:]]+json\.tool)([[:space:])]|\$)"
-    if printf '%s\n' "$CMD" | grep -oE "\b(curl|wget)\b[^|]*\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}\b[^|;&]*" | grep -qvE "$DATA_ONLY"; then
+    if herestr "$CMD" grep -oE "\b(curl|wget)\b[^|]*\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}\b[^|;&]*" 2>/dev/null | grep -qvE "$DATA_ONLY"; then
       emit_deny "Blocked: piping curl/wget output into a shell/interpreter (remote code execution). Download to a file, inspect it, then run."
       exit 0
     fi
     #   bash <(curl …)   sh <(wget …)   — process substitution
-    if printf '%s\n' "$CMD" | grep -qE '\b(bash|sh|zsh|ksh|dash|python3?|perl|ruby|node)\b[^<]*<\([[:space:]]*(curl|wget)\b'; then
+    if herestr "$CMD" grep -qE '\b(bash|sh|zsh|ksh|dash|python3?|perl|ruby|node)\b[^<]*<\([[:space:]]*(curl|wget)\b'; then
       emit_deny "Blocked: executing curl/wget output via process substitution (remote code execution). Download to a file, inspect it, then run."
       exit 0
     fi
     #   bash -c "$(curl …)"   eval "$(wget …)"   eval `curl …`  — command substitution
-    if printf '%s\n' "$CMD" | grep -qE '\b(eval|bash|sh|zsh)\b[^;&]*(\$\(|`)[[:space:]]*(curl|wget)\b'; then
+    if herestr "$CMD" grep -qE '\b(eval|bash|sh|zsh)\b[^;&]*(\$\(|`)[[:space:]]*(curl|wget)\b'; then
       emit_deny "Blocked: executing curl/wget output via command substitution (remote code execution). Download to a file, inspect it, then run."
       exit 0
     fi
@@ -231,15 +231,15 @@ case "$TOOL" in
     #   -F key=@file   -F @file   --form key=@file
     #   -T /local/path   --upload-file /local/path
     # --data-urlencode also reads a file in its name@file form; name=value@x is literal content.
-    if printf '%s\n' "$CMD" | grep -qE '\b(curl|wget)\b[^|;&]*((-d|--data|--data-binary|--data-urlencode|--data-raw)(\s+|=)?@|--data-urlencode(\s+|=)["'"'"']?[^=@"'"'"'[:space:]]*@)'; then
+    if herestr "$CMD" grep -qE '\b(curl|wget)\b[^|;&]*((-d|--data|--data-binary|--data-urlencode|--data-raw)(\s+|=)?@|--data-urlencode(\s+|=)["'"'"']?[^=@"'"'"'[:space:]]*@)'; then
       emit_deny "Blocked: curl/wget uploading a local file as request body (@file). Move data into code, or run manually if legitimate."
       exit 0
     fi
-    if printf '%s\n' "$CMD" | grep -qE '\bcurl\b[^|;&]*(-F|--form)\s+[^|;&]*@'; then
+    if herestr "$CMD" grep -qE '\bcurl\b[^|;&]*(-F|--form)\s+[^|;&]*@'; then
       emit_deny "Blocked: curl -F form upload with @file reference. Move data into code, or run manually if legitimate."
       exit 0
     fi
-    if printf '%s\n' "$CMD" | grep -qE '\bcurl\b[^|;&]*(-T|--upload-file)\s+[^|;&]+'; then
+    if herestr "$CMD" grep -qE '\bcurl\b[^|;&]*(-T|--upload-file)\s+[^|;&]+'; then
       emit_deny "Blocked: curl -T / --upload-file uploads a local file. Move data into code, or run manually if legitimate."
       exit 0
     fi
@@ -249,7 +249,7 @@ case "$TOOL" in
     # or on a list is a hop and the URL still decides; any other proxy asks, and
     # so does every flag that reroutes the request or reads options from a file.
     CURLS=$(printf '%s\n' "$CMD" | grep -oE '\bcurl\b[^|;&]*')
-    if printf '%s\n' "$CURLS" | grep -qE '\s(--connect-to|--resolve|--config|--unix-socket|--abstract-unix-socket|-[a-zA-Z]*K)(\s|=|$)'; then
+    if herestr "$CURLS" grep -qE '\s(--connect-to|--resolve|--config|--unix-socket|--abstract-unix-socket|-[a-zA-Z]*K)(\s|=|$)'; then
       decide ask curl-reroute "curl --connect-to, --resolve, --unix-socket or -K/--config decides where this request really goes, which the URL check cannot see. Confirm it."
     fi
     PROXIES=$( { printf '%s\n' "$CURLS" | grep -oE '\s(-[a-zA-Z]*x|--proxy|--preproxy|--socks4a?|--socks5(-hostname)?)(\s+|=)?[^[:space:]-][^[:space:]]*' \
@@ -269,7 +269,7 @@ case "$TOOL" in
     # of the token: curl 8.7 reads 'https://github.com\@evil.example/' as user
     # `github.com\` at evil.example, and a token cut at the backslash said github.
     URLS=$(printf '%s\n' "$CMD" | grep -oE 'https?://[^[:space:]"'\''`]+' | awk '!seen[$0]++')
-    URL=$(printf '%s\n' "$URLS" | head -1)
+    URL=${URLS%%$'\n'*}
     HOST=$(extract_host "$URL")
 
     # Any request that sends a body → ask regardless of host. A body flag is a
@@ -284,16 +284,16 @@ case "$TOOL" in
     SENDS=0
     while IFS= read -r seg; do
       [[ -z "$seg" ]] && continue
-      printf '%s\n' "$seg" | grep -qE "$BODY_RE" || continue
-      if printf '%s\n' "$seg" | grep -qE '\s(-[a-zA-Z]*G[a-zA-Z]*|--get)(\s|$)' \
-         && ! printf '%s\n' "$seg" | grep -qE '\s(-[a-zA-Z]*X[a-zA-Z]*|--request)(\s|=|[A-Z])|\s(--json|-F|--form[a-z-]*|-T|--upload-file)(\s|=|$)'; then
+      herestr "$seg" grep -qE "$BODY_RE" || continue
+      if herestr "$seg" grep -qE '\s(-[a-zA-Z]*G[a-zA-Z]*|--get)(\s|$)' \
+         && ! herestr "$seg" grep -qE '\s(-[a-zA-Z]*X[a-zA-Z]*|--request)(\s|=|[A-Z])|\s(--json|-F|--form[a-z-]*|-T|--upload-file)(\s|=|$)'; then
         continue
       fi
       SENDS=1; break
-    done < <(printf '%s\n' "$CMD" | grep -oE '\bcurl\b[^|;&]*')
+    done < <(exec 2>/dev/null; printf '%s\n' "$CMD" | grep -oE '\bcurl\b[^|;&]*')
     [[ $SENDS -eq 1 ]] && body_allowed && SENDS=0
     if [[ $SENDS -eq 1 ]] \
-       || printf '%s\n' "$CMD" | grep -qE '\bwget\b[^|;&]*--(post-data|post-file|body-data|body-file|method)\b'; then
+       || herestr "$CMD" grep -qE '\bwget\b[^|;&]*--(post-data|post-file|body-data|body-file|method)\b'; then
       decide ask sends-body "curl/wget is sending data (POST/PUT/PATCH/DELETE or a request body) to ${HOST:-a host without a scheme}. Confirm the target and payload."
     fi
 
@@ -301,7 +301,7 @@ case "$TOOL" in
       # No scheme to parse. A bare host argument (`curl example.com/x`) still
       # makes a request, so ask; flags alone (`curl --version`) do not.
       # Anchored to a command boundary so `grep curl notes.md` is not a request.
-      if printf '%s\n' "$CMD" | grep -qE '(^|[|&;`]|\$\()\s*(curl|wget)\s([^|;&]*\s)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]+)?(/|\s|$)'; then
+      if herestr "$CMD" grep -qE '(^|[|&;`]|\$\()\s*(curl|wget)\s([^|;&]*\s)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]+)?(/|\s|$)'; then
         # `curl 127.0.0.1:8090/x` is this machine too; every other bare host asks.
         BARE=$(printf '%s\n' "$CMD" | grep -oE '(^|\s)[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]+)?(/[^[:space:]]*)?' | sed -E 's/^[[:space:]]+//')
         ALL_LOCAL=1

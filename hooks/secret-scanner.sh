@@ -62,7 +62,7 @@ for entry in "${PATTERNS[@]}"; do r=${entry#*::}; ALL="${ALL:+$ALL|}${r%%::*}"; 
 hit() {   # hit TEXT: print the first label TEXT matches outside its exemption
   local entry label rest regex exempt m
   # One grep for the usual case, where nothing matches: twenty cost ~60 ms.
-  printf '%s' "$1" | grep -qE -- "$ALL" || return 1
+  herestr "$1" grep -qE -- "$ALL" || return 1
   for entry in "${PATTERNS[@]}"; do
     label=${entry%%::*}; rest=${entry#*::}; regex=${rest%%::*}; exempt=""
     [[ "$rest" == *::* ]] && exempt=${rest#*::}
@@ -86,7 +86,7 @@ L=$(hit "$CONTENT") && deny "$L"
 if [[ "$TOOL" == Edit || "$TOOL" == MultiEdit ]] && [[ -f "$FILE" ]]; then
   while IFS= read -r -d '' was && IFS= read -r -d '' will; do
     L=$(hit "$will") && ! hit "$was" >/dev/null && deny "$L"
-  done < <(printf '%s' "$INPUT" | jq -j --rawfile f "$FILE" '
+  done < <(exec 2>/dev/null; printf '%s' "$INPUT" | jq -j --rawfile f "$FILE" '
       .tool_input | (if .edits then .edits[] else . end) | select((.old_string // "") != "")
       | .old_string as $o | (.new_string // "") as $n | ($f | split($o)) as $p | select(($p | length) > 1)
       | ($p[0][-120:]) as $pre | (($p[1:] | join($o))[:120]) as $post

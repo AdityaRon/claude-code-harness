@@ -59,7 +59,7 @@ names() {   # does the line $1 name a path in a protected folder, absolute or fr
   done
   while IFS= read -r t; do
     for b in "${BASES[@]}"; do under "$(resolve "$t" "$b")" && return 0; done
-  done < <(printf '%s\n' "$1" | grep -oE "[^[:space:]'\"\`]*($ALT)[^[:space:]'\"\`:]*")
+  done < <(exec 2>/dev/null; printf '%s\n' "$1" | grep -oE "[^[:space:]'\"\`]*($ALT)[^[:space:]'\"\`:]*")
   return 1
 }
 HIT=""
@@ -73,7 +73,7 @@ done <<< "$LINES"
 
 {
   echo "tcc-check: 'Operation not permitted' under ~/Desktop, ~/Documents, ~/Downloads or iCloud Drive is macOS privacy control (TCC), not file modes and not the harness sandbox."
-  echo "From: $(printf '%s' "$HIT" | head_utf8 300)"
+  echo "From: $(printf '%s' "$HIT" 2>/dev/null | head_utf8 300)"
   if ! host_binary_check; then :
   else
     echo "This session's host binary exists, so the folder was never granted to it, or the grant was revoked: System Settings > Privacy & Security > Files and Folders, or run the command from a terminal session. A clone outside those folders is unaffected: ~/.claude/relocate-clones.sh moves one."

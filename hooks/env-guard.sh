@@ -336,7 +336,7 @@ WORD_APOS=$'[[:alnum:]]\\\\?\'[[:alnum:]]'
 block() {   # block WHY MATCH [RULE] [HINT]: a shadowed RULE returns, and the scan goes on
   local m hint=${4:-}
   # A leading $( is a boundary; a lone $ starts the match (`${SECRET}`).
-  m=$(printf '%s' "$2" | head -1 | sed -E 's/^([|&;`([:space:]]|\$\()+//; s/[|&;`)>[:space:]]+$//' | cut -c1-80)
+  m=$(herestr "${2%%$'\n'*}" sed -E 's/^([|&;`([:space:]]|\$\()+//; s/[|&;`)>[:space:]]+$//' | cut -c1-80)
   [[ -z "$hint" && "$CMD" =~ $HEREDOC_INTERP && "$CMD" =~ $WORD_APOS ]] \
     && hint=" If \`$m\` is not a line your script runs (an apostrophe in a heredoc body can make this guard misread a later line), start the command with the interpreter alone on its line (\`python3 - <<'EOF'\`, nothing before it or after the <<), whose quoted body this guard does not read, or write it to a file and run it (\`python3 -I f.py\`)."
   decide deny "${3:-}" "Blocked: \`$m\` $1. Reference variables by name in code; do not print, dump, or transmit their values.$hint"
@@ -352,7 +352,7 @@ if [[ "$RAW" == *'<<'* ]] && [[ "$RAW" =~ $SECRET_VAR_CONTAINS || "$RAW" =~ $SEC
   B=$(expanded_heredoc_bodies "$RAW")
   B=${B//\\\\/}; B=${B//\\\$/}   # \\ is a backslash, and \$ a literal $
   while [[ "$B" =~ $ISSET_RE ]]; do B="${BASH_REMATCH[1]} ISSET ${BASH_REMATCH[2]}"; done
-  M=$(printf '%s\n' "$B" | grep -m1 -E "$SECRET_VAR_CONTAINS|$SECRET_VAR_SUFFIX") \
+  M=$(herestr "$B" grep -m1 -E "$SECRET_VAR_CONTAINS|$SECRET_VAR_SUFFIX") \
     && block "expands a secret variable in an unquoted heredoc's body" "$M" "" \
        " The shell puts its value in the body before the command reads it. If the body is meant as literal text, quote the delimiter (\`<<'EOF'\`)."
 fi
@@ -421,9 +421,9 @@ case "$SCAN" in *jq*|*yq*)
     for w in "${W[@]:$i}"; do
       # Spaces plus filter syntax: a nested filter, as in <(jq '… ["~/.ssh"]'), not a path.
       case "$w" in *[[:space:]]*) case "$w" in *'{'*|*'['*|*'('*|*'='*|*'|'*|*%7C*) continue ;; esac ;; esac
-      printf '%s\n' "$w" | grep -qE "$DOTFILES" && block "reads a credential file" "jq … $w"
+      herestr "$w" grep -qE "$DOTFILES" && block "reads a credential file" "jq … $w"
     done
-  done < <(printf '%s\n' "$SCAN" | grep -oE "${A}(jq|yq)\s[^|;&]*")
+  done < <(exec 2>/dev/null; printf '%s\n' "$SCAN" | grep -oE "${A}(jq|yq)\s[^|;&]*")
 esac
 
 exit 0

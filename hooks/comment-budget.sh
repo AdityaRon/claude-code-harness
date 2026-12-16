@@ -105,7 +105,7 @@ case "$TOOL" in
       [ -z "$ob$nb" ] && continue
       check_pair "$ob" "$nb"
       [ -n "$FOUND" ] && break
-    done < <(printf '%s' "$INPUT" | jq -r '.tool_input.edits[]? | [(.old_string // "" | @base64), (.new_string // "" | @base64)] | @tsv')
+    done < <(exec 2>/dev/null; printf '%s' "$INPUT" | jq -r '.tool_input.edits[]? | [(.old_string // "" | @base64), (.new_string // "" | @base64)] | @tsv')
     ;;
 esac
 
