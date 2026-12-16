@@ -23,6 +23,22 @@ cat "$f" | sed -n '/a/{p;q;}'  # bad
 { echo a; echo b; } | grep -q a  # bad
 while read -r l; do [[ $l ]] && break; done < <(printf '%s\n' "$x" | sort)  # bad
 while read -r l; do f "$l" || deny "$l"; done < <(g "$x")  # bad
+while read -r l; do f "$l" && block "$l"; done < <(g "$x")  # bad
+while read -r l; do f "$l" && return 0; done < <(g "$x")  # bad
+while read -r l; do f "$l" && exit 0; done < <(g "$x")  # bad
+for a in 1 2; do while read -r l; do f "$l" && continue 2; done < <(g "$x"); done  # bad
+until ! read -r l; do f "$l" && break; done < <(g "$x")  # bad
+g "$x" | read -r l  # bad
+g "$x" | grep -l a  # bad
+g "$x" | grep -L a  # bad
+g "$x" | grep --quiet a  # bad
+g "$x" | grep --max-count=1 a  # bad
+g "$x" | grep a >/dev/null  # bad
+g "$x" 2>"$log" | grep -q a  # bad
+g "$(h 2>/dev/null)" | grep -q a  # bad
+g "$((1 + 2))" ${x#*|} | grep -q a  # bad
+g "$x" |
+  grep -q a  # bad
 herestr "$x" grep -q 'a|b'
 sed -n p "$f" 2>/dev/null | grep -q a
 { echo a; echo b; } 2>/dev/null | head -1
@@ -30,6 +46,8 @@ printf '%s\n' "$x" | grep -E '-q|head'
 printf '%s\n' "$x" | awk '{ n++ } END { exit n }'
 while read -r l; do [[ $l ]] && break; done < <(exec 2>/dev/null; printf '%s\n' "$x" | sort)
 while read -r l; do n=$l; done < <(printf '%s\n' "$x" | sort)
+while read -r l; do f "$l" || continue; done < <(g "$x")
+printf '%s\n' "$x" | grep a 2>/dev/null
 case $w in grep|head) : ;; esac
 [[ -n "$x" ]] || head -1 "$f"
 # printf x | grep -q y
@@ -40,7 +58,7 @@ SH
 WANT=$(grep -n '# bad$' "$TMP/shapes.sh" | cut -d: -f1 | tr '\n' ' ')
 GOT=$(python3 tools/hook-pipes.py "$TMP/shapes.sh"); RC=$?
 LINES=$(printf '%s\n' "$GOT" | sed -E 's/^[^:]*:([0-9]+):.*/\1/' | sort -n | tr '\n' ' ')
-[[ "$LINES" == "$WANT" && $RC -eq 1 ]] && pass "reports the 11 bad shapes and nothing else, exit 1" \
+[[ "$LINES" == "$WANT" && $RC -eq 1 ]] && pass "reports the bad shapes, each by its line, and nothing else, exit 1" \
   || fail "shapes" "rc=$RC want=$WANT got=$LINES"
 
 echo ""

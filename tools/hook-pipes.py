@@ -8,11 +8,13 @@ prints an error instead of dying quietly. Two rules:
   pipe  every stage before a reader that can stop early sends its stderr to
         /dev/null. One value into one command needs no pipe: `herestr "$x" grep -q re`
         (hooks/lib/command.sh).
-  loop  a `while ... done < <(...)` that can leave early (break, return, exit,
-        deny, block) opens its list with `exec 2>/dev/null;`.
+  loop  a `while ... done < <(...)` that can leave early (break, continue 2,
+        return, exit, deny, block) opens its list with `exec 2>/dev/null;`.
 
-Not seen: a `| while read` loop that leaves early, and a function other than
-head_utf8, deny and block that stops reading or exits.
+Not seen: jq, which stops early only on JSON it cannot parse; a `| while read`
+loop that leaves early; `read x < <(...)`; a function other than head_utf8, deny
+and block that stops reading or exits; an early reader inside { }, ( ) or ${ }, or
+after another word (command, env); an awk or sed program not in single quotes.
 
 usage: hook-pipes.py FILE...    prints FILE:LINE: RULE: text; exit 1 if any
 """
@@ -22,9 +24,10 @@ import sys
 JOIN, CASE = '\x01', '\x02'   # a newline that ends no command; the ) of a case pattern
 LEAD = re.compile(r'^(?:\s*(?:!|if|then|else|elif|do|time|[A-Za-z_]\w*=\S*)(?=\s))*\s*')
 EARLY = re.compile(r'(?:[ef]?grep\b.*?\s(?:-[A-Za-z0-9]*[qmlL]|--(?:quiet|silent|max-count|files-with))'
+                   r'|grep\b.*(?:&|(?<![\d&]))>\s*/dev/null'   # GNU grep then stops at its first match
                    r'|head\b|head_utf8\b|read\b)')
 QUIET = re.compile(r'2>\s*/dev/null')
-LEAVES = re.compile(r'(?<![\w$-])(?:break|return|exit|deny|block)(?![\w-])')
+LEAVES = re.compile(r'(?<![\w$-])(?:break|continue\s+[2-9]|return|exit|deny|block)(?![\w-])')
 WORD = re.compile(r'(?<![\w$-])(while|for|until|select|done)(?![\w-])')
 
 
@@ -151,6 +154,13 @@ def pipelines(t):
     return found
 
 
+def outer(stage):
+    """stage without its ( ) groups: a redirect inside one quiets only that."""
+    while (less := re.sub(r'\([^()]*\)', '', stage)) != stage:
+        stage = less
+    return stage
+
+
 def findings(src):
     t, stops = blank(src)
     line = lambda at: src.count('\n', 0, at) + 1
@@ -163,7 +173,8 @@ def findings(src):
             program = re.match(r'(?:LC_ALL=C\s+)?(?:awk|sed)\b', reader) and any(a <= p < b for p in stops)
             if not (program or EARLY.match(reader)):
                 continue
-            if any(not QUIET.search(t[x:y]) for x, y in stages[:k]):
+            if any(not QUIET.search(outer(t[x:y])) for x, y in stages[:k]):
+                a += re.match(r'\s*', src[a:b]).end()   # `cmd |` and the reader on the next line
                 out.append((line(a), 'pipe', text(stages[0][0], b)))
                 break
     loops = []
@@ -173,7 +184,7 @@ def findings(src):
         elif loops:
             top = loops.pop()
             feed = re.match(r'[ \t]*<[ \t]*<\(\s*(exec 2>/dev/null;)?', t[m.end():])
-            if feed and top.group(1) == 'while' and not feed.group(1) and LEAVES.search(t[top.end():m.start()]):
+            if feed and top.group(1) in ('while', 'until') and not feed.group(1) and LEAVES.search(t[top.end():m.start()]):
                 out.append((line(m.start()), 'loop', text(m.start(), m.start() + 110)))
     return sorted(set(out))
 

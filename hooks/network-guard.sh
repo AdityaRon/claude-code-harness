@@ -121,7 +121,7 @@ body_allowed() {
     fi
     while IFS= read -r b; do
       [[ "$h" = "$b" || "$h" = *".$b" ]] && continue 2
-    done < <(local_net_hosts netAllowBody)
+    done < <(exec 2>/dev/null; local_net_hosts netAllowBody)
     return 1
   done <<<"$URLS"
   return 0

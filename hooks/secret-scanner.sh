@@ -62,7 +62,8 @@ for entry in "${PATTERNS[@]}"; do r=${entry#*::}; ALL="${ALL:+$ALL|}${r%%::*}"; 
 hit() {   # hit TEXT: print the first label TEXT matches outside its exemption
   local entry label rest regex exempt m
   # One grep for the usual case, where nothing matches: twenty cost ~60 ms.
-  herestr "$1" grep -qE -- "$ALL" || return 1
+  # A pipe, not herestr: bash 3.2 would put the content in a temp file.
+  printf '%s' "$1" 2>/dev/null | grep -qE -- "$ALL" || return 1
   for entry in "${PATTERNS[@]}"; do
     label=${entry%%::*}; rest=${entry#*::}; regex=${rest%%::*}; exempt=""
     [[ "$rest" == *::* ]] && exempt=${rest#*::}
