@@ -10,11 +10,11 @@
 if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   # dirname "$0", with no process
 
 read_input
-# One jq for the three fields, where jq_get would start one each. @sh quotes
+# One jq for the four fields, where jq_get would start one each. @sh quotes
 # every value for the eval; with no jq, or input that is not an object, all stay empty.
-SOURCE="" SESSION_ID="" LAUNCH_DIR=""
+SOURCE="" SESSION_ID="" LAUNCH_DIR="" TITLE=""
 if command -v jq &>/dev/null; then
-  eval "$(printf '%s\n' "$INPUT" | jq -r '@sh "SOURCE=\(.source // "") SESSION_ID=\(.session_id // "") LAUNCH_DIR=\(.cwd // "")"' 2>/dev/null)"
+  eval "$(printf '%s\n' "$INPUT" | jq -r '@sh "SOURCE=\(.source // "") SESSION_ID=\(.session_id // "") LAUNCH_DIR=\(.cwd // "") TITLE=\(.session_title // "")"' 2>/dev/null)"
 fi
 
 # zsh's NOMATCH and EQUALS abort bash-shaped commands. $CLAUDE_ENV_FILE is sourced
@@ -113,6 +113,28 @@ if [[ "$SOURCE" != "startup" && "$SOURCE" != "clear" ]] && in_budget git-context
 fi
 
 STATE_DIR=$(expand_tilde "${CLAUDE_STATE_DIR:-$HOME/.claude/state/sessions}")
+
+# --- the handoff this session should pick up --------------------------------
+# memory-lint.sh records the last handoff a session wrote, by job folder and by
+# session name. Both match exactly or nothing is said. Only its path: the session
+# has to Read the file before it can edit it. Builtins only. A resumed or forked
+# session still has its conversation.
+if [[ "$SOURCE" == startup || "$SOURCE" == clear || "$SOURCE" == compact ]]; then
+  H_FILE="" H_NAME="" H_STATE="" _j=${CLAUDE_JOB_DIR:-}; _j=${_j%/}; _j=${_j##*/}
+  if [[ "$_j" =~ ^[A-Za-z0-9_-]+$ && -f "$STATE_DIR/handoffs/job-$_j" ]]; then
+    IFS= read -r H_FILE < "$STATE_DIR/handoffs/job-$_j" || true
+  elif [[ -n "$TITLE" ]]; then
+    _j=${TITLE//[^A-Za-z0-9._-]/_}; _j="$STATE_DIR/handoffs/name-${_j:0:100}"
+    if [[ -f "$_j" ]]; then
+      { IFS= read -r H_FILE; IFS= read -r H_NAME; } < "$_j" || true
+      [[ "$H_NAME" == "$TITLE" ]] || H_FILE=""
+    fi
+  fi
+  if [[ -n "$H_FILE" && -f "$H_FILE" && -r "$H_FILE" ]]; then
+    while IFS= read -r _j; do [[ "$_j" == STATE:* ]] && { H_STATE=" ($_j)"; break; }; done < "$H_FILE"
+    out "Handoff: $H_FILE$H_STATE, the last one written by this session or an earlier one of the same name. Read it before continuing that work. If it lists Crons, run CronList before recreating any."
+  fi
+fi
 
 # --- keep the memory index in tier order, when that can matter --------------
 # MEMORY.md is cut tail-first at 200 lines and the memory writer appends at the
@@ -287,7 +309,8 @@ if [[ -f "$DISK_STAMP" ]] && in_budget disk-warning; then
   # turn that ended by interrupt never reaches Stop, so its list stays: once per
   # measurement, one detached find removes the ones a day old.
   if (( D_AT > 0 )) && [[ -d "$STATE_DIR/lint-pending" ]] && claim "$STATE_DIR/lint-pending-prune" "$D_AT"; then
-    ( find "$STATE_DIR/lint-pending" -type f -mtime +0 -delete ) >/dev/null 2>&1 &
+    ( find "$STATE_DIR/lint-pending" -type f -mtime +0 -delete
+      find "$STATE_DIR/handoffs" -type f -mtime +90 -delete ) >/dev/null 2>&1 &
   fi
   D_GL=${CLAUDE_GUARD_P90_WARN_MS:-1000}
   [[ "$D_GL" =~ ^[0-9]{1,7}$ ]] || D_GL=1000

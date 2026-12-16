@@ -32,7 +32,8 @@ What worked: each long session keeps a short handoff file, and is replaced by a 
 - **memory-lint** checks a file under `trackers/` once it is marked as a handoff by a `STATE:` or `Crons:` line or a `## Next on restart` heading. A file named `*-handoff*.md` without a marker gets one finding asking for one (v1.4.15). A ledger with its own `STATE:` stamp is left alone once the handoff beside it names it by its filename; otherwise it gets one finding, asking to rename the stamp to `Updated:` and never to shrink it.
 - **Keep the same session name.** Other sessions and your own routing reach a session by name ([session-routing.md](session-routing.md)).
 - **Point at big ledgers** instead of copying them, and read a ledger by slice (`grep`, `sed -n`). `tracker-prune.py FILE` lists the settled rows it would move to `<name>-archive.md`. It moves table rows with a Status column, `- [x]` items and `DONE:` bullets, never headings, prose or anything in a code fence.
-- **`/clear` in the old session does the same in place:** a new transcript under the same name, flags and job folder, with nothing to delete. It needs someone to type it, and then a prompt to read the handoff.
+- **`/clear` in the old session does the same in place:** a new transcript under the same name, flags and job folder, with nothing to delete. It needs someone to type it.
+- **A fresh or cleared session is told which handoff to read.** `memory-lint` records the last handoff a session wrote, and `session-start` names it to the next session with the same name or job folder. Write the handoff while the cache is warm (an hour after the last turn, writing one first re-caches the whole conversation).
 
 Traps we hit:
 - Until the old session is deleted, two sessions share the name. A send by bare name fails and asks for the `[ref]`. Refs change when sessions restart, so read them from `ListAgents` each time.

@@ -325,7 +325,10 @@
     "PreCompact": [
       {
         "matcher": "",
-        "hooks": [{ "type": "command", "command": "~/.claude/hooks/pre-compact.sh", "async": true }]
+        "hooks": [
+          { "type": "command", "command": "~/.claude/hooks/pre-compact.sh", "async": true },
+          { "type": "command", "command": "~/.claude/hooks/compact-keep.sh", "timeout": 10 }
+        ]
       }
     ],
     "Notification": [

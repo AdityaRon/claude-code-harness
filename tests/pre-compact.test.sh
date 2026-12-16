@@ -88,5 +88,20 @@ for i in 1 2 3; do head -c 900000 /dev/zero > "$D/transcript_auto_2026010${i}_00
 runs "$TMP/s3.jsonl" ffffffff-0006
 [ "$(ls "$D" | wc -l | tr -d ' ')" = 4 ] && pass "the default cap (1000 MB) leaves 3 MB alone" || fail "default cap" "$(ls "$D")"
 
+echo ""
+echo "=== compact-keep.sh: the summary keeps what a handoff keeps ==="
+KEEP="hooks/compact-keep.sh"
+OUT=$(printf '{"hook_event_name":"PreCompact","trigger":"auto"}' | bash "$KEEP" 2>&1); RC=$?
+[ "$RC" = 0 ] && pass "exit 0: it never blocks a compaction" || fail "exit 0" "$RC"
+MISS=""; for h in Open Owed Settled "Next on restart" "handoff file"; do case "$OUT" in *"$h"*) ;; *) MISS="$MISS $h" ;; esac; done
+[ -z "$MISS" ] && pass "it asks for each heading and the handoff's path" || fail "headings" "missing:$MISS"
+# A broken install must not block: copied alone, with no lib.sh beside it.
+mkdir -p "$TMP/alone"; cp "$KEEP" "$TMP/alone/"
+(cd "$TMP/alone" && printf '{}' | bash ./compact-keep.sh >/dev/null 2>&1) && pass "it runs with no lib.sh" || fail "no lib.sh" "exit $?"
+# Its stdout counts only when Claude Code waits for it; the backup must stay async,
+# since lib.sh's exit 2 on a broken install would block the compaction.
+W=$(jq -r '[.hooks.PreCompact[].hooks[] | "\(.command | sub(".*/"; "")):\(.async // false)"] | sort | join(" ")' config/settings.json)
+[ "$W" = "compact-keep.sh:false pre-compact.sh:true" ] && pass "wired sync, and the backup async" || fail "wiring" "$W"
+
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
