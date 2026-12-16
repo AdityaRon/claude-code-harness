@@ -151,8 +151,9 @@ def where(path, root):
     """(session id, agent id or '', project dir) of a transcript."""
     rel = os.path.relpath(path, root).split(os.sep)
     stem = os.path.basename(path)[:-len('.jsonl')]
-    if len(rel) >= 4 and rel[-2] == 'subagents':
-        return rel[-3], stem[len('agent-'):] if stem.startswith('agent-') else stem, rel[0]
+    if 'subagents' in rel[2:-1]:   # in it, or in a folder below it
+        sid = rel[rel.index('subagents', 2) - 1]
+        return sid, stem[len('agent-'):] if stem.startswith('agent-') else stem, rel[0]
     return stem, '', rel[0]
 
 
