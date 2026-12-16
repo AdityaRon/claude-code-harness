@@ -521,7 +521,7 @@ fi
 BLANK=$(printf '%s' "$CMD" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")
 if [[ "$CMD" != *$'\n'* && "$CMD" == *[\;\&\|]* && "$CMD" != *'$('* && "$CMD" != *'`'* \
       && "$CMD" != *[\<\>]'('* && "$CMD" != *"\$'"* && "$CMD" != *\\[\"\']* && "$BLANK" != *[\(\)\{\}]* ]] \
-   && ! printf '%s\n' "$CMD" | grep -qE '(^|[^[:alnum:]_])(fi|done|esac)([^[:alnum:]_]|$)'; then
+   && ! herestr "$CMD" grep -qE '(^|[^[:alnum:]_])(fi|done|esac)([^[:alnum:]_]|$)'; then
   # A literal %7C must not come back as a `|`, so % is escaped first.
   PCMD=$CMD; [[ "$CMD" == *%* ]] && PCMD=$(printf '%s' "$CMD" | sed 's/%/%25/g')
   IFS=';' read -ra PIPES < <(neutralize_quoted_separators "$PCMD" | sed -E 's/\|&/|/g; s/\|\||&&/;/g; s/&([[:space:]]|$)/;\1/g; s/(^|[^<>&|\\])&([^>&[:space:]])/\1;\2/g; s/(^|[^<>&|\\])&([^>&[:space:]])/\1;\2/g')
@@ -566,7 +566,7 @@ while IFS= read -r seg; do
   [[ "$w" == kubectl ]] || text_cmd "$w" "${2:-}" || { TEXT_ONLY=0; break; }
 # Raw CMD, not SCAN: normalize_binaries strips a quote off a segment's first word,
 # which unbalances the quote blanking. A wrapper first word just loses the exemption.
-done < <(printf '%s\n' "$CMD" | tr '\n' ';' | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g" | sed -E 's/\$\(/;/g; s/`/;/g; s/\|\||&&/;/g; s/[|;]/\n/g; s/&([[:space:]]|$)/\n/g; s/(^|[^<>&|\\])&([^>&[:space:]])/\1\n\2/g; s/(^|[^<>&|\\])&([^>&[:space:]])/\1\n\2/g')
+done < <(exec 2>/dev/null; printf '%s\n' "$CMD" | tr '\n' ';' | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g" | sed -E 's/\$\(/;/g; s/`/;/g; s/\|\||&&/;/g; s/[|;]/\n/g; s/&([[:space:]]|$)/\n/g; s/(^|[^<>&|\\])&([^>&[:space:]])/\1\n\2/g; s/(^|[^<>&|\\])&([^>&[:space:]])/\1\n\2/g')
 
 # When only text commands and kubectl run, a quoted `|` or `;` is text (lib.sh).
 # Not with a substitution: the `;` in "$(a; b)" is real.
@@ -593,7 +593,7 @@ SCAN=$(normalize_command "$SRC" | tr '\n' ';' | sed -E 's/\$\(/ $( /g; s/`/ ` /g
 # sit on either side (`'kubectl' delete …`), and requiring whitespace after the
 # binary let that form skip the scan. `.` and `-` stay in the word class so
 # this does not fire on `kubectl-guard.sh` or a `kubectl.exe`-style name.
-printf '%s\n' "$SCAN" | grep -qE '(^|[^A-Za-z0-9_.-])kubectl([^A-Za-z0-9_.-]|$)' || exit 0
+herestr "$SCAN" grep -qE '(^|[^A-Za-z0-9_.-])kubectl([^A-Za-z0-9_.-]|$)' || exit 0
 
 # Tokenize on whitespace. Quoting is not honoured, deliberately: a quoted flag
 # value that splits into several tokens yields an unrecognised verb, which

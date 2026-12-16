@@ -31,7 +31,7 @@ out="$outdir/plan-$ts.html"
 # those verbatim: otherwise marked renders an HTML page *inside* our HTML page
 # (duplicate <html>/<head>/<style>/<body>), and the plan's own body{margin:0}
 # clobbers our centered layout.
-if printf '%s' "$plan" | head -c 256 | grep -iqE '^[[:space:]]*<(!doctype[[:space:]]+html|html([[:space:]>]|$))'; then
+if herestr "$plan" head -c 256 2>/dev/null | grep -iqE '^[[:space:]]*<(!doctype[[:space:]]+html|html([[:space:]>]|$))'; then
   printf '%s' "$plan" > "$out"
 else
 # Base64-embed the markdown so no quoting/escaping can ever break the HTML, then

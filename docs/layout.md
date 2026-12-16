@@ -40,6 +40,7 @@ tools/                   ← run from the clone only, by CI, releases and whoeve
   fork-setup.sh          ← what a fork's GitHub settings need before the workflows run
   hook-bench.py  release-notes.sh  ← the release benchmark and notes
   guard-props.py         ← property checks: guard fast paths, inert heredocs, count_mark (docs/guards.md)
+  hook-pipes.py          ← pipes in the hooks that can print "Broken pipe" where SIGPIPE is ignored
   shadow-report.py       ← what each shadowed guard or rule would have decided, and what happened instead
   session-census.py      ← claude processes, their memory, and idle background jobs (doctor.sh --census;
                            --sizes adds disk-space.py's report)

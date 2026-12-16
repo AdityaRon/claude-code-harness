@@ -120,7 +120,7 @@ if [ -n "$TRACKER" ]; then
   TMAX=${TRACKER_MAX_BYTES:-5000}
   [ "$TB" -le "$TMAX" ] || tadd "it is $TB bytes, past $TMAX. Move what a restart does not need into a memory, the PR or a ledger; never delete what has no other copy."
   pend handoff "$FILE"
-  STAMP=$(sed -n 's/^STATE:[[:space:]]*//p' "$FILE" | sed 's/[[:space:]]*$//' | head -1)
+  STAMP=$(sed -n 's/^STATE:[[:space:]]*//p' "$FILE" | sed 's/[[:space:]]*$//' | sed -n 1p)
   if [ -z "$STAMP" ]; then
     tadd "no \`STATE:\` line. Take it from \`date -u +%Y-%m-%dT%H:%MZ\`, not from the conversation."
   else
@@ -145,8 +145,8 @@ if [ -n "$TRACKER" ]; then
     elif [ -n "$CH" ] || [ -z "$CL" ]; then
       tadd "\`Crons:\` takes \`none\` or entries on the lines under it, each \`- <five cron fields> <prompt>\`."
     else
-      BAD=$(printf '%s\n' "$CL" | grep -vE '^[[:space:]]*- ([0-9*/,-]+[[:space:]]+){5}[^[:space:]]' | head -3)
-      [ -z "$BAD" ] || tadd "a cron entry without five fields and a prompt: $(printf '%s' "$BAD" | head -1 | sed 's/^[[:space:]]*//')"
+      BAD=$(herestr "$CL" grep -vE '^[[:space:]]*- ([0-9*/,-]+[[:space:]]+){5}[^[:space:]]' | sed -n 1,3p)
+      [ -z "$BAD" ] || tadd "a cron entry without five fields and a prompt: $(herestr "${BAD%%$'\n'*}" sed 's/^[[:space:]]*//')"
     fi
   fi
   # Ledgers beside this handoff, the one check that sees a ledger edited through
@@ -271,7 +271,7 @@ add() { FINDINGS="${FINDINGS}  - $1
 "; }
 
 # --- identity -------------------------------------------------------------
-NAME=$(sed -n '1,20p' "$FILE" | sed -n 's/^name:[[:space:]]*//p' | head -1 | tr -d '"'"'"'' | sed 's/[[:space:]]*$//')
+NAME=$(sed -n '1,20p' "$FILE" | sed -n 's/^name:[[:space:]]*//p' | sed -n 1p | tr -d '"'"'"'' | sed 's/[[:space:]]*$//')
 if [ -z "$NAME" ]; then
   add "no \`name:\` in the frontmatter"
 elif [ "$NAME" != "$STEM" ]; then
@@ -279,7 +279,7 @@ elif [ "$NAME" != "$STEM" ]; then
 fi
 
 # --- type -----------------------------------------------------------------
-TYPE=$(sed -n 's/^[[:space:]]*type:[[:space:]]*//p' "$FILE" | head -1)
+TYPE=$(sed -n 's/^[[:space:]]*type:[[:space:]]*//p' "$FILE" | sed -n 1p)
 case "$TYPE" in
   user|feedback|project|reference) ;;
   "") add "no \`metadata.type\`. One of: user, feedback, project, reference." ;;
@@ -322,14 +322,14 @@ fi
 # into every session. Volatile state in a hook is the drift that no checker can
 # catch: the file says merged, the hook still says open, and nothing disagrees
 # with itself inside the file.
-DESC=$(sed -n 's/^description:[[:space:]]*//p' "$FILE" | head -1 | tr -d '"')
+DESC=$(sed -n 's/^description:[[:space:]]*//p' "$FILE" | sed -n 1p | tr -d '"')
 if [ -z "$DESC" ]; then
   add "no \`description:\`. It becomes the index hook, so the memory is unfindable without it."
 else
   # No length check here on purpose. The description is the fuller summary and
   # runs long by convention (median 167 chars in a real store); it is the INDEX
   # LINE that gets clipped, and that is checked below.
-  if printf '%s' "$DESC" | grep -qiE "$STATE_RE"; then
+  if herestr "$DESC" grep -qiE "$STATE_RE"; then
     add "the description asserts changing state. A hook is a retrieval cue, not a status: say what the memory is ABOUT and keep the state in the body next to a \`verify:\` block."
   fi
 fi
@@ -466,7 +466,7 @@ if [ -f "$DIR/MEMORY.md" ]; then
     # the contradiction lives on GitHub. A live index had a hook reading
     # "3 PRs open (#1938 #1608 #29)" pointing at a memory whose own body already
     # said all three had merged, and it sat in the most-read block of the file.
-    if printf '%s' "$IDX" | grep -qiE "$STATE_RE"; then
+    if herestr "$IDX" grep -qiE "$STATE_RE"; then
       add "its index line asserts changing state. The hook is the one thing loaded into every session and nothing inside the store can ever contradict it — say what the memory is ABOUT and leave the state in the body."
     fi
 

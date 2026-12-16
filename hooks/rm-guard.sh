@@ -38,7 +38,7 @@ check_inline_shellouts rm flat
 jq_set CWD .cwd
 SCRATCH=$(session_scratch "$CMD"$'\n'"$CWD")
 # A command that sets the variables in_scratch trusts gets no scratch allowance.
-if printf '%s\n' "$CMD" | grep -qE '(^|[^A-Za-z0-9_])(CLAUDE_JOB_DIR|HOME|TMPDIR)[[:space:]]*='; then
+if herestr "$CMD" grep -qE '(^|[^A-Za-z0-9_])(CLAUDE_JOB_DIR|HOME|TMPDIR)[[:space:]]*='; then
   SCRATCH=""; TMPDIR=""
 fi
 BASE=""

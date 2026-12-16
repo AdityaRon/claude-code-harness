@@ -858,6 +858,10 @@ if [[ -x /bin/bash ]] && command -v sandbox-exec >/dev/null && sandbox-exec -p "
     [[ "$(dec "$W")" != allow && "$(dec "$G")" == "$(dec "$W")" && ( "$W" == *'"shadow":'* || "$(why "$G")" == "$(why "$W")" ) ]] \
       && pass "no temp file, still $(dec "$G"), same reason: $c" || fail "no temp file: $c" "want $(dec "$W") (not allow), got $(dec "$G"): $(why "$G" | cut -c1-60)"
   done
+  # grep -q leaves a text past the pipe's buffer early: the pipe's printf says nothing of it.
+  G=$(trap '' PIPE; sandbox-exec -p "$SB" /bin/bash -c 'source hooks/lib.sh < /dev/null
+    printf -v t "a%.0s\n" {1..100000}; herestr "$t" grep -q a; echo "rc=$?"' 2>&1)
+  [[ "$G" == rc=0 ]] && pass "no temp file, a long text and a reader that stops early: nothing on stderr" || fail "herestr's pipe" "$G"
 else
   echo "  SKIP: no sandbox-exec, or /bin/bash makes a here-string under it (bash 5 pipes one under 64 KB); macOS only"
 fi

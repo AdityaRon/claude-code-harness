@@ -164,7 +164,7 @@ payload_is_pure_substitution() {
     '^[[:space:]]*(s|tr|y)#([^#\]|\\.)*#([^#\]|\\.)*#[gimsxr]*[[:space:]]*;?[[:space:]]*$' \
     '^[[:space:]]*(s|tr|y),([^,\]|\\.)*,([^,\]|\\.)*,[gimsxr]*[[:space:]]*;?[[:space:]]*$'
   do
-    printf '%s' "$p" | grep -qE "$re" && return 0
+    herestr "$p" grep -qE "$re" && return 0
   done
   return 1
 }
@@ -177,10 +177,10 @@ case "$CMD" in *perl*|*ruby*) ;; *) STREAM_EDIT_CANDIDATE=no ;; esac
 
 # One inline flag only. Two means two payloads, and only the last is extracted.
 if [ "${STREAM_EDIT_CANDIDATE:-yes}" = "yes" ] \
-   && printf '%s\n' "$CMD" | grep -qE "$STREAM_EDIT_RE" \
+   && herestr "$CMD" grep -qE "$STREAM_EDIT_RE" \
    && [ "$(printf '%s\n' "$CMD" | grep -oE "[[:space:]]-[A-Za-z0-9]*e[[:space:]]*'" | wc -l | tr -d ' ')" = "1" ]; then
-  PAYLOAD=$(printf '%s\n' "$CMD" \
-    | sed -n "s/.*[[:space:]]-[A-Za-z0-9]*e[[:space:]]*'\([^']*\)'.*/\1/p" | head -1)
+  PAYLOAD=$(herestr "$CMD" \
+    sed -n "s/.*[[:space:]]-[A-Za-z0-9]*e[[:space:]]*'\([^']*\)'.*/\1/p" | sed -n 1p)
   if [ -n "$PAYLOAD" ] && payload_is_pure_substitution "$PAYLOAD"; then
     # The verdict covers the WHOLE command, so clearing it on one safe segment
     # would exempt anything chained onto the same line: measured, a long
@@ -196,8 +196,8 @@ if [ "${STREAM_EDIT_CANDIDATE:-yes}" = "yes" ] \
     REST=$(printf '%s\n%s\n' "$CMD" "$NQS" \
       | sed "s/[[:space:]]-[A-Za-z0-9]*e[[:space:]]*'[^']*'/ /")
     OTHER_INLINE="${IB}${INTERP}[^|;&]*[[:space:]](-[A-Za-z0-9]*[ce]|--eval|--exec|-r)([[:space:]]|$)"
-    if ! printf '%s\n' "$REST" | grep -qE "$OTHER_INLINE" \
-       && ! printf '%s\n' "$REST" | grep -qE "$INTERP_HEREDOC_RE"; then
+    if ! herestr "$REST" grep -qE "$OTHER_INLINE" \
+       && ! herestr "$REST" grep -qE "$INTERP_HEREDOC_RE"; then
       exit 0
     fi
   fi
@@ -214,7 +214,7 @@ fi
 hidden_lengths() {
   local hs=$'\001' q
   q=$(neutralize_quoted_separators "$(printf '%s' "$CMD" | sed 's/%/%25/g')")
-  printf '%s\n%s\n' "$q" "$(normalize_command "$q")" | sed "s/%3B/$hs/g; s/%7C/$hs/g; s/%26/$hs/g; s/%25/%/g" \
+  herestr "$q"$'\n'"$(normalize_command "$q")" sed "s/%3B/$hs/g; s/%7C/$hs/g; s/%26/$hs/g; s/%25/%/g" 2>/dev/null \
     | grep -qE "${IB}${INTERP}\b[^|;&$hs]{120,}${INLINE}|${IB}${INTERP}\b[^|;&]*${INLINE}[^|;&$hs]{200,}"
 }
 # On the joined lines (joined_pass, lib/io.sh) a quoted newline is the byte \001,
