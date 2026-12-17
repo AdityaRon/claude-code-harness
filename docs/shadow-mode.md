@@ -25,6 +25,7 @@ covers one rule.
 
 | Entry | Cover while it is shadowed |
 |---|---|
+| `rm-guard:rf-elsewhere` | A recursive `rm` that is neither catastrophic nor of a folder near the top of home. `rm` has no allow rule, and auto mode drops `Bash(python3:*)`, so the classifier sees it. |
 | `kubectl-guard:unknown-verb` | A verb on neither list. No kubectl allow rule matches one, and auto mode's classifier sees it. |
 | `kubectl-guard:inline-*` | Auto mode drops interpreter allow wildcards such as `Bash(python3:*)`, so the classifier sees an inline script this guard cannot read. |
 | `network-guard:` each ask but one | No allow rule covers curl, wget, scp, rsync or sftp, so the classifier sees each call. |
@@ -44,7 +45,8 @@ rm-guard's `rf-outside-scratch` left at step 9 too (2026-12-17), and is gone: it
 denied every `rm -rf` outside the session's scratch folder. Over the same days the
 classifier let 314 of 353 such calls on two Macs run, most in job, temp or build
 folders; about 19 touched home, `~/.claude` or another part of the disk. A recursive
-`rm` of a folder near the top of home, or in `~/.claude`, now asks in every mode.
+`rm` of a folder near the top of home, or in `~/.claude`, now asks in every mode. Any
+other asks outside auto mode only (`rf-elsewhere`, on the list above).
 
 interpreter-guard left the list at step 9 (2026-12-01): on its shadow log, the
 classifier allowed 75 of its 99 would-be asks on the personal machine, and a
