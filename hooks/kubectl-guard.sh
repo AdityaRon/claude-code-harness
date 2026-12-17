@@ -21,7 +21,9 @@
 #   • verb absent (bare `kubectl`, --help)   → silent allow (does nothing)
 #   • verb or get's kind from a variable, a substitution or xargs's input that
 #     the command does not spell out          → ask
-#   • anything it cannot classify            → ask (fail closed)
+#   • a command it cannot read               → ask (fail closed)
+#   • a verb on no list (a plugin, a typo)   → silent: no allow rule matches it,
+#     so Claude Code's own prompt or auto mode's classifier sees it (#237 step 9)
 #
 # ASK, not DENY, and the distinction matters. Claude Code's auto-mode classifier
 # already ships ~10 kubectl-specific soft_deny rules (Shared Cluster Mutation,
@@ -33,9 +35,9 @@
 # them — a wall instead of a reviewable decision. Escalating to `ask` hands the
 # command to those rules with the verb named in the reason.
 #
-# The silent-allow path is what the `Bash(kubectl:*)` allow entry buys: reads
-# stay quiet, everything else is escalated here. Unknown verbs ask, so a verb
-# missing from the lists below fails closed rather than riding the allow entry.
+# settings.json allows the read verbs by prefix and asks for the mutating ones, but
+# only where a command starts with `kubectl`. Reached through a variable, a function,
+# `bash -c`, ssh or xargs, a change meets no native rule; this hook asks there too.
 if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   # dirname "$0", with no process
 
 read_input
@@ -73,15 +75,7 @@ is_value_flag() {
   return 1
 }
 
-# Verbs that only read. Anything not listed is mutating or unknown, and both
-# escalate — the list is the allowlist, deliberately.
-READONLY_VERBS=(
-  get describe logs top explain api-resources api-versions version
-  cluster-info events wait diff kustomize port-forward completion
-  options help
-)
-
-# Verbs that change cluster or local state.
+# Verbs that change cluster or local state. A read verb is on no list: nothing asks.
 MUTATING_VERBS=(
   delete apply create replace patch edit scale autoscale expose set
   label annotate taint drain cordon uncordon run exec attach cp debug
@@ -739,15 +733,9 @@ while (( i < n )); do
         ;;
     esac
 
-    if in_list "$verb" "${READONLY_VERBS[@]}"; then
-      continue
-    fi
-
     if in_list "$verb" "${MUTATING_VERBS[@]}"; then
       decide ask mutating-verb "kubectl $verb mutates the cluster. Name the specific target (context, namespace, resource) — a permission rule cannot gate this verb, because kubectl takes its global flags before the verb."
     fi
-
-    decide ask unknown-verb "kubectl subcommand '$verb' is not on the read-only list, so it is treated as potentially mutating. Confirm before running."
   fi
   (( i++ ))
 done

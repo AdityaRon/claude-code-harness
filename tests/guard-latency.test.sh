@@ -88,15 +88,15 @@ if [[ -z "$U8" ]]; then
   echo "  SKIP: no UTF-8 locale in locale -a, for the ${#CMD}-byte shadowed heredoc"
 else
   # interpreter-guard left the shadow list at #237 step 9, so a rule still on it
-  # carries the long command to shadow_note: kubectl-guard's mutating-verb.
-  KCMD="kubectl delete pod web; $CMD"
-  echo "=== a shadowed ask on a ${#KCMD}-byte command with that heredoc under $U8, in under ${LIMIT}s ==="
-  payload=$(jq -nc --arg c "$KCMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test",permission_mode:"auto"}')
-  for g in kubectl-guard bash-guards; do
+  # carries the long command to shadow_note: network-guard's remote-copy.
+  SCMD="scp a.txt u@h.example:/x; $CMD"
+  echo "=== a shadowed ask on a ${#SCMD}-byte command with that heredoc under $U8, in under ${LIMIT}s ==="
+  payload=$(jq -nc --arg c "$SCMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test",permission_mode:"auto"}')
+  for g in network-guard bash-guards; do
     : > "$CLAUDE_SHADOW_LOG"
     LC_ALL=$U8 timed "$g" "$payload" "$g"
     # Not a pass that skipped the slow path: the guard reached shadow_note.
-    jq -r '.guard + ":" + .rule' "$CLAUDE_SHADOW_LOG" 2>/dev/null | grep -qx kubectl-guard:mutating-verb \
+    jq -r '.guard + ":" + .rule' "$CLAUDE_SHADOW_LOG" 2>/dev/null | grep -qx network-guard:remote-copy \
       && { echo "  OK: $g wrote its shadow line"; PASS=$((PASS + 1)); } \
       || { echo "  FAIL: $g wrote no shadow line: $(cat "$CLAUDE_SHADOW_LOG" 2>/dev/null)"; FAIL=$((FAIL + 1)); }
   done

@@ -71,7 +71,7 @@ parallel; a deny beats an ask, and an ask beats an allow.
 | `env-guard` | reading, dumping, copying or sending env values and dotfiles (a bare `env`, `cat .env`, `printenv`, `nc`) | | |
 | `git-guard` | force push in any spelling, `reset --hard`, `clean -f`, hook tampering, a broad `git add` it cannot check | deleting a remote branch no other ref holds, remote changes, stash drop | |
 | `interpreter-guard` | | outside auto mode: inline code (`python -c`, `node -e`, heredocs) that touches env, dotfiles or sockets, and long inline scripts | |
-| `kubectl-guard` | | a Secret read in any spelling, kubeconfig credentials, kubectl behind a function | its verb rules; native ask rules ask before every mutating verb |
+| `kubectl-guard` | | every change to a cluster or kubeconfig and every `exec`, however kubectl is reached; a Secret read in any spelling, kubeconfig credentials | an inline script it cannot read |
 | `network-guard` | file uploads and pipe-to-shell | edits to the network allowlist | request bodies, `DELETE`, hosts off the allowlist, `scp` and `rsync` |
 | `rm-guard` | recursive `rm` of home, root or a top-level folder | `disk-space.py --apply` | `rm -rf` outside the session's scratch folder |
 | `config-guard` | moving or emptying `~/.claude` | writes to installed hooks, settings, shell startup files, `~/.gitconfig`, LaunchAgents and mods | |
