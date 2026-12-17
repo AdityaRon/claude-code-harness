@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Recursive remove guard, replacing the Bash(rm -rf:*) deny rules: those matched
-# one spelling and refused this session's own scratch folder. Catastrophic targets
-# deny; rm -rf runs silently only when every target is in a scratch folder.
+# Recursive remove guard, replacing the Bash(rm -rf:*) deny rules, which matched one
+# spelling. A recursive rm of home, root or a top-level folder denies. One of a folder
+# near the top of home, or in ~/.claude, asks. Any other, and a target this guard cannot
+# read, asks too (rf-elsewhere) except in auto mode, where the classifier sees it (#237 step 9).
 if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   # dirname "$0", with no process
 
 read_input
@@ -35,14 +36,7 @@ fi
 # A script's shell-outs are checked as commands of their own (lib.sh).
 check_inline_shellouts rm flat
 
-jq_set CWD .cwd
-SCRATCH=$(session_scratch "$CMD"$'\n'"$CWD")
-# A command that sets the variables in_scratch trusts gets no scratch allowance.
-if herestr "$CMD" grep -qE '(^|[^A-Za-z0-9_])(CLAUDE_JOB_DIR|HOME|TMPDIR)[[:space:]]*='; then
-  SCRATCH=""; TMPDIR=""
-fi
-BASE=""
-[[ -n "$CWD" ]] && BASE=$(in_scratch "$CWD" "$SCRATCH" "") || BASE=""
+jq_set HERE .cwd   # where a relative target lands; empty once a cd cannot be followed
 
 # One segment per line, quoted separators kept as text. Split before normalizing:
 # normalize_command drops a leading `J=…;`, and the assignment is needed below.
@@ -50,10 +44,11 @@ BASE=""
 # `;;y = 1 << x;;` from `((y = 1 << x))` would read as a heredoc.
 unreadable_check rm-guard "$CMD"
 NQS=$(neutralize_quoted_separators "$CMD")
+CUT=$'\002'   # ends a segment that a substitution cut, so `D=/tmp/$(x)` is no /tmp/
 SEGS=$(separate_groups "$NQS" | tr '\n' ';' \
-  | sed -E 's/\$\(/;/g; s/`/;/g; s/\|\||&&/;/g; s/[|;&]/\n/g'; echo; exec_fn_suffixes "$CMD")
+  | sed -E 's/\$\(/'"$CUT"';/g; s/`/'"$CUT"';/g; s/\|\||&&/;/g; s/[|;&]/\n/g'; echo; exec_fn_suffixes "$CMD")
 # A cd inside ( ) or $( ) does not outlast it, and the split above cannot see
-# where one ends, so with any parenthesis present a cd never widens BASE.
+# where one ends, so with any parenthesis present a cd leaves HERE unknown.
 SUBSHELL=0; [[ "$CMD" == *'('* ]] && SUBSHELL=1
 
 NAMES=(); VALUES=()
@@ -77,39 +72,73 @@ catastrophic() {
   # shellcheck disable=SC2088  # literal targets as typed, not paths to expand
   case "$t" in
     ''|'~'|'$HOME'|'${HOME}'|'.'|'..'|'*'|'./*'|'../*'|'~/*'|'$HOME/*'|'${HOME}/*'|'/*') return 0 ;;
+    '~/.*'|'$HOME/.*'|'${HOME}/.*') return 0 ;;   # every dotfile: .ssh, .claude, .config
   esac
+  [[ "$t" == "$HOME/.*" ]] && return 0          # the same, resolved: `cd ~ && rm -rf .*`
   [[ "$t" =~ ^/[^/]*$ ]] && return 0          # / and every top-level folder
   [[ "$t" == "$HOME" || "$t" == "${HOME%/*}" ]] && return 0
   return 1
 }
 
+# abs_path PATH: sets ABS to PATH, as typed, made absolute; fails on one holding a
+# variable, a substitution or a `..`, on an empty one, and on a relative one with
+# HERE unknown.
+abs_path() {
+  local p="${1//\"/}"; p="${p//\'/}"; ABS=""
+  [[ -n "$p" ]] || return 1
+  # shellcheck disable=SC2088  # the tilde as typed; it is expanded here
+  case "$p" in
+    '~'|'$HOME'|'${HOME}') p=$HOME ;;
+    '~/'*) p="$HOME/${p#\~/}" ;;
+    '$HOME/'*|'${HOME}/'*) p="$HOME/${p#*/}" ;;
+    /*) ;;
+    *) [[ -n "$HERE" ]] || return 1; p="${HERE%/}/${p#./}" ;;
+  esac
+  case "$p" in *'$'*|*'`'*|*..*) return 1 ;; esac
+  ABS=${p%/}; ABS=${ABS:-/}
+}
+
+# near_home PATH: an absolute path one or two levels under home, or in ~/.claude
+# but for what is inside a job's folder or a worktree.
+near_home() {
+  [[ "$1" == "$HOME"/?* ]] || return 1
+  case "${1#"$HOME"/}" in
+    .claude/jobs/?*/*|.claude/worktrees/?*) return 1 ;;
+    .claude/*) return 0 ;;
+    */*/*) return 1 ;;
+  esac
+}
+
+ELSEWHERE=0   # a recursive rm of a target that neither denies nor asks above
 while IFS= read -r seg; do
   seg="${seg#"${seg%%[![:space:]]*}"}"
+  cut=0; [[ "$seg" == *"$CUT" ]] && { cut=1; seg="${seg%"$CUT"}"; }
   [[ -z "$seg" ]] && continue
   set -f; set -- $seg; set +f
   [[ "$1" == export && $# -ge 2 ]] && shift
   if [[ $# -eq 1 && "$1" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
     v="${BASH_REMATCH[2]}"; v="${v//\"/}"; v="${v//\'/}"
-    NAMES+=("${BASH_REMATCH[1]}"); VALUES+=("$(expand_var "$v")")
+    [[ $cut == 1 ]] && v='$' || v=$(expand_var "$v")   # `$` is no path this can read
+    NAMES+=("${BASH_REMATCH[1]}"); VALUES+=("$v")
     continue
   fi
   seg=$(normalize_command "$seg"); set -f; set -- $seg; set +f
   [[ $# -gt 0 ]] || continue
   if [[ "$1" == cd ]]; then
-    [[ $SUBSHELL == 1 ]] && { BASE=""; continue; }
-    BASE=$(in_scratch "$(expand_var "${2:-}")" "$SCRATCH" "$BASE") || BASE=""
+    # shellcheck disable=SC2088  # a bare cd goes home
+    [[ $SUBSHELL == 0 && "${2:-}" != -* ]] && abs_path "$(expand_var "${2:-~}")" && HERE=$ABS || HERE=""
     continue
   fi
   [[ "$1" == rm ]] || continue
   shift
-  rec=0; force=0; targets=(); opts=1
+  rec=0; targets=(); opts=1
   for a in "$@"; do
     if [[ $opts -eq 1 && "$a" == -- ]]; then opts=0; continue; fi
     if [[ $opts -eq 1 && "$a" == --* ]]; then
-      [[ "$a" == --recursive ]] && rec=1; [[ "$a" == --force ]] && force=1; continue
+      [[ "$a" == --recursive ]] && rec=1; continue
     fi
     if [[ $opts -eq 1 && "$a" == -?* ]]; then
-      [[ "$a" == *[rR]* ]] && rec=1; [[ "$a" == *f* ]] && force=1; continue
+      [[ "$a" == *[rR]* ]] && rec=1; continue
     fi
     targets+=("$a")
     # A $( ) in double quotes or a heredoc body keeps its ) on the last word, as
@@ -117,25 +146,27 @@ while IFS= read -r seg; do
     c=${a%%[\);]*}; [[ "$c" != "$a" && -n "$c" ]] && targets+=("$c")
   done
   [[ $rec -eq 1 ]] || continue
+  [[ ${#targets[@]} -gt 0 ]] || ELSEWHERE=1   # `xargs rm -rf`: no target to read
   for t in ${targets[@]+"${targets[@]}"}; do
-    if catastrophic "$t"; then
+    # As typed (`.`, `*`), and as it resolves: `D=~; rm -rf "$D"`, `cd / && rm -rf usr`.
+    abs_path "$(expand_var "$t")"
+    if catastrophic "$t" || { [[ -n "$ABS" ]] && catastrophic "$ABS"; }; then
       emit_deny "Blocked: recursive rm of $t would remove a home, root, top-level or whole-folder tree. Name what to remove, or ask the user to run it.$HEREDOC_HINT"
       exit 0
     fi
-  done
-  [[ $force -eq 1 ]] || continue
-  ok=1
-  [[ ${#targets[@]} -eq 0 ]] && ok=0
-  for t in ${targets[@]+"${targets[@]}"}; do
-    in_scratch "$(expand_var "$t")" "$SCRATCH" "$BASE" >/dev/null || { ok=0; break; }
-  done
-  # Shadowed (lib/shadow.sh): the loop goes on, so a later catastrophic target still denies.
-  if [[ $ok -eq 0 ]]; then
-    if [[ -n "$SCRATCH" ]]; then
-      decide deny rf-outside-scratch "Blocked: rm -rf outside this session's scratch folders (\$CLAUDE_JOB_DIR/tmp, or \$TMPDIR/<job id> under the sandbox), where it runs freely. Remove files by name, or ask the user to run it."
+    # Held to the end, so a catastrophic target later in the command still denies.
+    if near_home "$ABS"; then
+      ask_at_end "This removes $ABS and everything in it. Check that it is the folder you mean and that nothing in it is needed."
     else
-      decide deny rf-outside-scratch "Blocked: rm -rf with no session scratch folder to confine it. Remove files by name, or ask the user to run it."
+      ELSEWHERE=1
     fi
-  fi
+  done
 done <<<"$SEGS"
+# Claude Code's own prompt for rm sees only an rm it parses: not one in an inline script,
+# which Bash(python3:*) allows, and none at all in bypassPermissions. Auto mode drops
+# interpreter allow rules, so there the classifier sees each of these (hooks/lib/shadow.sh).
+if [[ $ELSEWHERE == 1 ]]; then
+  why="A recursive rm this guard cannot place, or of a folder deeper than two levels under home. Check what it removes before approving."
+  shadow_hit ask rf-elsewhere "$why" || ask_at_end "$why"
+fi
 rm_allow

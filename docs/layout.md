@@ -53,7 +53,7 @@ tools/                   ← run from the clone only, by CI, releases and whoeve
 config/                  ← settings.json, merge-settings.jq, retired-rules.json, upstream-contract.json,
                            skills.pin, verify-checklist.tsv, verify.conf
 hooks/                   ← one file per hook, plus lib.sh, which sources lib/: command, paths,
-                           scratch, io, inline, net, host and shadow; bash-guards.sh runs the Bash guards
+                           io, inline, net, host and shadow; bash-guards.sh runs the Bash guards
 rules/                   ← installed to ~/.claude/rules, loaded in every session
   prose-and-comments.md  collaboration.md  working-agreement.md  environment.md
   python-tests.md        ← path-scoped: loads only when Claude opens Python or a file under tests/

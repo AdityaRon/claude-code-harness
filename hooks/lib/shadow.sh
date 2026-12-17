@@ -9,6 +9,7 @@ SHADOW=(
   # kubectl-guard's other verb rules left in #237 step 9: on one Mac, 26 changes and 22
   # execs ran on the classifier's allow with no prompt; docs/shadow-mode.md has the counts.
   kubectl-guard:unknown-verb       # mostly a word that is no verb; the classifier sees it
+  rm-guard:rf-elsewhere            # rm has no allow rule, and auto mode drops Bash(python3:*)
   kubectl-guard:inline-unreadable  # an inline script this guard cannot read matches no allow
   kubectl-guard:inline-opaque      # rule in auto mode, so the classifier sees it
   kubectl-guard:inline-unchecked
@@ -23,7 +24,6 @@ SHADOW=(
   network-guard:local-admin-api
   network-guard:host-unlisted
   network-guard:unreadable
-  rm-guard:rf-outside-scratch      # rm has no allow rule, so the classifier sees it
   peer-redirect:redirect-uds       # the classifier refused 4 of 5 resends to a uds: path
                                    # named only in a deny (docs/permissions.md)
 )

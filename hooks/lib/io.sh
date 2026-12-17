@@ -178,7 +178,19 @@ unreadable_check() {  # guard text
 
 unreadable_floor() { UNREADABLE_GUARD=$1; trap unreadable_exit EXIT; }
 
-# Also the floor joined_pass sets: an ask on the joined lines stands where this run allows.
+# Run a command under a wall-clock cap. perl's alarm is on every macOS and Linux
+# this runs on (tests/guard-latency.test.sh relies on it); without perl the
+# command runs uncapped and Claude Code's own hook timeout applies.
+run_bounded() {
+  local secs="$1"; shift
+  if command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV or exit 127' "$secs" "$@"; else "$@"; fi
+}
+
+# ask_at_end REASON: an ask that stands unless the rest of the run denies, or asks for
+# itself. The first one held is the one said. joined_pass holds one for the joined lines.
+ask_at_end() { JOINED_ASK=${JOINED_ASK:-$1}; trap unreadable_exit EXIT; }
+
+# Also says the ask ask_at_end holds.
 unreadable_exit() {
   [[ $? -eq 0 && -z "${HOOK_DECIDED:-}" ]] || return 0
   if [[ -n "${JOINED_ASK:-}" ]]; then emit_ask "$JOINED_ASK"; return 0; fi
@@ -217,9 +229,8 @@ joined_pass() {   # command
       emit_deny "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null | tail -n 1)"
       exit 0 ;;
     *'"permissionDecision":"ask"'*)
-      JOINED_ASK=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null | tail -n 1)
-      [[ -n "$JOINED_ASK" ]] || JOINED_ASK="This command reads differently once its lines are joined as bash joins them. Check what it runs."
-      trap unreadable_exit EXIT ;;
+      st=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null | tail -n 1)
+      ask_at_end "${st:-This command reads differently once its lines are joined as bash joins them. Check what it runs.}" ;;
   esac
 }
 

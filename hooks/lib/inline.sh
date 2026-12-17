@@ -235,7 +235,7 @@ check_inline_shellouts() {
     reason=$(printf '%s' "$r" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
     case "$d" in
       deny) emit_deny "An inline script runs this through a shell-out: $v. $reason"; exit 0 ;;
-      ask) emit_ask "An inline script runs this through a shell-out: $v. $reason"; exit 0 ;;
+      ask) ask_at_end "An inline script runs this through a shell-out: $v. $reason" ;;
     esac
   done
 }

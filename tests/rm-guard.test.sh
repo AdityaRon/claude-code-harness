@@ -3,26 +3,19 @@
 set -u
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 export CLAUDE_AUDIT_LOG="$TMP/audit.log"
-export CLAUDE_SHADOW_LOG="$TMP/shadow.log"  # shadow mode lines (hooks/lib/shadow.sh), out of the real log too
-# shellcheck source-path=SCRIPTDIR source=lib.sh
-source tests/lib.sh || exit 1
 HOOK="$PWD/hooks/rm-guard.sh"
 export HOME="$TMP/home" TMPDIR="$TMP/t"
-SID="abcd1234-0000-4000-8000-000000000000"
 S="$HOME/.claude/jobs/abcd1234/tmp"
 mkdir -p "$S" "$TMPDIR"
 PASS=0; FAIL=0
 
 check() {
-  local label="$1" expect="$2" cmd="$3" cwd="${4:-$TMP}" sid="${5:-$SID}" got out rc
-  out=$(jq -nc --arg c "$cmd" --arg d "$cwd" --arg s "$sid" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:$s}' \
-    | shadow_run bash "$HOOK" 2>/dev/null); rc=$?
+  local label="$1" expect="$2" cmd="$3" cwd="${4:-$TMP}" mode="${MODE:-auto}" got out rc
+  out=$(jq -nc --arg c "$cmd" --arg d "$cwd" --arg m "$mode" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,permission_mode:$m}' \
+    | bash "$HOOK" 2>/dev/null); rc=$?
   got=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // "allow"' 2>/dev/null)
   [[ -z "$got" ]] && got=allow
   [[ $rc -ne 0 ]] && got="exit $rc"
-  # The scratch rule is in shadow mode (hooks/lib/shadow.sh); a catastrophic target denies live.
-  [[ "$out" == *'"permissionDecisionReason":"Blocked: rm -rf '* && "$out" != *'"shadow":'* ]] && got="live scratch deny"
-  [[ "$out" == *'"shadow":'* && "$out" != *'"shadow":"rf-outside-scratch"'* ]] && got="shadowed $got"
   if [[ "$got" == "$expect" ]]; then echo "  OK ($expect): $label"; PASS=$((PASS+1))
   else echo "  FAIL (expected=$expect got=$got): $label  [cmd: $cmd]"; FAIL=$((FAIL+1)); fi
 }
@@ -37,24 +30,74 @@ check "rm -rf *"                  deny 'rm -rf *'
 check "rm -r /usr, no -f"         deny 'rm -r /usr'
 check "sudo rm -rf /etc"          deny 'sudo rm -rf /etc'
 check "/bin/rm -rf ~/"            deny '/bin/rm -rf ~/'
+check "a variable holding home"   deny 'D=~; rm -rf "$D"'
+check "cd / && rm -rf usr"        deny 'cd / && rm -rf usr'
+check "rm -rf usr, from /"        deny 'rm -rf usr' /
 
 echo ""
-echo "=== rm -rf outside this session's scratch folder denies, every spelling ==="
-check "rm -fr build/"             deny 'rm -fr build/'
-check "rm -r -f build"            deny 'rm -r -f build'
-check "rm -Rf ~/projects"         deny 'rm -Rf ~/projects'
-check "--recursive --force"       deny 'rm --recursive --force out'
-check "after xargs: no target"    deny 'find . -name "*.o" | xargs rm -rf'
-check "cd elsewhere first"        deny 'cd /tmp && rm -rf x'
-check "the job folder itself"     deny 'rm -rf "$CLAUDE_JOB_DIR"'
-check "job state, not scratch"    deny 'rm -rf "$CLAUDE_JOB_DIR/state.json"'
-check "climbs out with .."        deny 'rm -rf "$CLAUDE_JOB_DIR/tmp/../.."'
-check "redefines CLAUDE_JOB_DIR"  deny 'CLAUDE_JOB_DIR=/ rm -rf "$CLAUDE_JOB_DIR/tmp/x"'
-check "unknown variable"          deny 'rm -rf "$X/y"'
-check "second segment"            deny 'echo ok; rm -rf build'
-check "TMPDIR itself"             deny 'rm -rf "$TMPDIR"'
-check "another session's scratch" deny 'rm -rf ~/.claude/jobs/ffffffff/tmp/x'
-check "no scratch: interactive"   deny 'rm -rf "$CLAUDE_JOB_DIR/tmp/x"' "$TMP" "not-a-session-id"
+echo "=== a folder near the top of home, or in ~/.claude, asks ==="
+check "one level down"             ask 'rm -rf ~/Documents'
+check "two levels, a trailing /"   ask 'rm -rf ~/code/repo/'
+check "\$HOME, quoted"             ask 'rm -rf "$HOME/x"'
+check "\${HOME}/x/y"               ask 'rm -rf ${HOME}/x/y'
+check "the whole path"             ask "rm -rf $HOME/code/repo"
+check "a glob two levels down"     ask 'rm -rf ~/code/*'
+check "rm -r, no -f"               ask 'rm -r ~/projects'
+check "--recursive --force"        ask 'rm --recursive --force ~/projects'
+check "the second target"          ask 'rm -rf /tmp/a ~/projects'
+check "cd, then relative"          ask 'cd ~/code && rm -rf repo'
+check "cd dir, cd dir, ./x"        ask 'cd ~ && cd code && rm -rf ./repo'
+check "a bare cd goes home"        ask 'cd; rm -rf projects'
+check "relative, from home"        ask 'rm -rf projects' "$HOME"
+check "relative, one folder down"  ask 'rm -rf build' "$HOME/Desktop"
+check "a variable the command sets" ask 'D=~/code; rm -rf "$D/repo"'
+check "in a { } group"             ask '{ rm -rf ~/x; }'
+check "in a subshell"              ask '(rm -rf ~/x)'
+check "~/.claude/skills"           ask 'rm -rf ~/.claude/skills'
+check "deep in ~/.claude"          ask 'rm -rf ~/.claude/projects/a/b/c'
+check "a job's folder itself"      ask 'rm -rf ~/.claude/jobs/ffffffff'
+check "the worktrees folder"       ask 'rm -rf ~/.claude/worktrees'
+r=$(jq -nc --arg c 'rm -rf ~/code/repo; rm -rf ~/x' '{tool_name:"Bash",tool_input:{command:$c},cwd:"/"}' | bash "$HOOK" 2>/dev/null)
+[[ "$r" == *"This removes $HOME/code/repo and everything in it."* ]] && { echo "  OK: the ask names the first folder"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL: the ask names the first folder  [$r]"; FAIL=$((FAIL+1)); }
+
+echo ""
+echo "=== a deny later in the command, or in a script's later shell-out, beats the ask ==="
+check "~/x, then ~"                deny 'rm -rf ~/x; rm -rf ~'
+check "~/x beside ~"               deny 'rm -rf ~/x ~'
+check "a script's ~/x, then ~"     deny $'python3 -c "import os; os.system(\'rm -rf ~/x\')"; rm -rf ~'
+check "a script's ~/x, then its ~" deny $'python3 - <<\'EOF\'\nimport os\nos.system("rm -rf ~/x")\nos.system("rm -rf ~")\nEOF'
+check "joined lines ask, then ~"   deny $'rm -rf \\\n~/x; rm -rf ~'
+check "the ask, then disk-space"   ask  'rm -rf ~/x; python3 ~/.claude/disk-space.py prune --apply x'
+
+echo ""
+echo "=== any other rm -rf is left to Claude Code ==="
+check "relative, in a repo"        allow 'rm -rf build' "$HOME/code/repo"
+check "three levels down"          allow 'rm -rf ~/code/repo/build'
+check "outside home"               allow 'rm -rf /opt/x /tmp/y'
+check "a sibling of home"          allow "rm -rf ${HOME}x/y"
+check "inside a job's folder"      allow 'rm -rf ~/.claude/jobs/ffffffff/tmp/x'
+check "a worktree"                 allow 'rm -rf ~/.claude/worktrees/x'
+check "\$CLAUDE_JOB_DIR/tmp/x"     allow 'rm -rf "$CLAUDE_JOB_DIR/tmp/x"'
+check "a variable set elsewhere"   allow 'rm -rf "$X/y"' "$HOME"
+check "a .. in the path"           allow 'rm -rf ~/.claude/../x'
+check "cd .. then relative"        allow 'cd .. && rm -rf x' "$HOME"
+check "cd - then relative"         allow 'cd - && rm -rf x' "$HOME"
+# A value a substitution cut is unknown: not empty (the cwd), not /tmp, not home.
+check "D=\$(newdir)"            allow 'D=$(newdir); rm -rf "$D"' "$HOME/Desktop"
+check "D=\"\$(newdir)\""        allow 'D="$(newdir)"; ls; rm -rf "$D"' "$HOME/Desktop"
+check "D=\`newdir\`"            allow 'D=`newdir`; rm -rf "$D"' "$HOME/Desktop"
+check "a file in a newdir"      allow 'D=$(newdir); rm -rf "$D/x"' "$HOME/Desktop"
+check "/tmp/\$(uuidgen)"           allow 'D=/tmp/$(uuidgen); rm -rf "$D"'
+check "\$HOME/\$(basename x)"      allow 'D="$HOME/$(basename x)"; rm -rf "$D"'
+check "home, then a substitution"  allow 'D=~; D=$(newdir); rm -rf "$D"' "$HOME/Desktop"
+check "an empty value"             allow 'D=; rm -rf "$D"' "$HOME/Desktop"
+check "HOME set by the command"    allow 'HOME=/srv/h; rm -rf "$HOME/x"'
+check "no target: xargs"           allow 'find . -name "*.o" | xargs rm -rf' "$HOME"
+check "cd elsewhere, then relative" allow 'cd /tmp && rm -rf x' "$HOME"
+check "cd to a variable, relative" allow 'cd "$X" && rm -rf x' "$HOME"
+# A cd inside ( ) does not outlast it: with one present, a relative target is unknown.
+check "(cd ~) then relative"       allow '(cd ~ && ls); rm -rf x' "/"
 
 echo ""
 echo "=== disk-space.py with --apply asks in every spelling the native rules miss (live) ==="
@@ -81,72 +124,43 @@ check "rm -rf / first: deny"      deny 'rm -rf / && python3 disk-space.py clone 
 check "a scratch rm -rf, then it" ask 'rm -rf "$CLAUDE_JOB_DIR/tmp/x" && python3 ~/.claude/disk-space.py prune --apply x'
 
 echo ""
-echo "=== rm -rf inside this session's scratch folder runs ==="
-check "\$CLAUDE_JOB_DIR/tmp/x"     allow 'rm -rf "$CLAUDE_JOB_DIR/tmp/x"'
-check "\${CLAUDE_JOB_DIR}/tmp/x"   allow 'rm -rf ${CLAUDE_JOB_DIR}/tmp/x'
-check "~/.claude/jobs/<id>/tmp"    allow 'rm -rf ~/.claude/jobs/abcd1234/tmp/wt-1'
-check "literal path"               allow "rm -rf $S/pf-replay"
-check "glob inside scratch"        allow 'rm -rf "$CLAUDE_JOB_DIR/tmp/"pf-*'
-check "J=…; rm -rf \$J/x"          allow 'J=$CLAUDE_JOB_DIR/tmp; rm -rf $J/net/combo'
-check "T=literal; two targets"     allow "T=$S; rm -rf \"\$T/a\" \"\$T/b\""
-check "cd scratch && relative"     allow 'cd "$CLAUDE_JOB_DIR/tmp" && rm -rf old'
-check "cwd is scratch, relative"   allow 'rm -rf old' "$S"
-check "inside TMPDIR"              allow 'rm -rf "$TMPDIR/tmp.abc"'
-check "the scratch folder itself"  allow 'rm -rf "$CLAUDE_JOB_DIR/tmp"'
-check "scratch rm in a subshell"   allow '(rm -rf "$CLAUDE_JOB_DIR/tmp/x")'
+echo "=== outside auto mode the rest asks: no classifier, and an inline script runs on Bash(python3:*) ==="
+for MODE in default acceptEdits bypassPermissions; do
+  check "$MODE: relative, in a repo"          ask 'rm -rf build' "$HOME/code/repo"
+  check "$MODE: a variable set elsewhere"     ask 'rm -rf "$X/y"' "$HOME"
+  check "$MODE: no target: xargs"             ask 'find . -name "*.o" | xargs rm -rf' "$HOME"
+  check "$MODE: an inline script, relative"   ask $'python3 -c "import os; os.chdir(os.path.expanduser(\'~\')); os.system(\'rm -rf Documents\')"' /opt/w
+  check "$MODE: a glob over worktrees"        ask 'rm -rf ~/.claude/worktrees/*'
+  check "$MODE: \$PWD"                         ask 'rm -rf "$PWD"' "$HOME"
+  check "$MODE: still denies home"            deny 'rm -rf ~'
+  check "$MODE: an ask, then home: deny"      deny 'rm -rf build; rm -rf ~' "$HOME/code/repo"
+  check "$MODE: not recursive"                allow 'rm -f ~/notes.txt'
+done
+unset MODE
+r=$(jq -nc '{tool_name:"Bash",tool_input:{command:"rm -rf ~/x; rm -rf /opt/y"},cwd:"/",permission_mode:"default"}' | bash "$HOOK" 2>/dev/null)
+[[ "$r" == *"This removes $HOME/x and everything in it."* ]] && { echo "  OK: a near-home ask's reason comes first"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL: a near-home ask's reason comes first  [$r]"; FAIL=$((FAIL+1)); }
+check "auto: every dotfile in home"         deny 'rm -rf ~/.*'
+check "auto: .* from home"                  deny 'rm -rf .*' "$HOME"
+check "auto: cd ~, then .*"                 deny 'cd ~ && rm -rf .*'
+check "auto: D=~, then \$D/.*"              deny 'D=~; rm -rf "$D"/.*'
+check "auto: home's path, then /.*"         deny "rm -rf $HOME/.*"
+check "auto: .* one folder down asks"       ask 'rm -rf .*' "$HOME/code"
 
 echo ""
-echo "=== the sandbox's folder for this job (/tmp/claude-<uid>/<job id>) runs ==="
-SB="/tmp/claude-$(id -u)/abcd1234"
-check "inside it"                  allow "rm -rf $SB/wt-1"
-check "the folder itself"          allow "rm -rf $SB"
-check "/private/tmp spelling"      allow "rm -rf /private$SB/x"
-check "cd there && relative"       allow "cd $SB && rm -rf old"
-check "the uid folder itself"      deny  "rm -rf /tmp/claude-$(id -u)"
-check "another job's folder"       deny  "rm -rf /tmp/claude-$(id -u)/ffffffff/x"
-check "the CLI's task output"      deny  "rm -rf /tmp/claude-$(id -u)/-Users-x-proj/tasks"
-check "another uid"                deny  "rm -rf /tmp/claude-0/abcd1234/x"
-check "interactive: no job folder" deny  "rm -rf $SB/x" "$TMP" "not-a-session-id"
-
-echo ""
-echo "=== groups, and a cd that does not outlast its subshell ==="
-check "in a { } group"             deny '{ rm -rf build; }'
-check "in a loop body"             deny 'for d in a b; do rm -rf "$d"; done'
-check "(cd scratch) then relative" deny '(cd "$CLAUDE_JOB_DIR/tmp" && ls); rm -rf build'
-check "\$(cd scratch) then relative" deny 'D=$(cd "$CLAUDE_JOB_DIR/tmp" && pwd); rm -rf build'
-# A body's other reading (a quote spanning its lines) is replayed after the
-# command, so its cd does not move the rm that runs before any script would.
-check "a body's cd, read after"    deny $'cat > n.md <<\'EOF\'\nit\'s\n\';cd "$CLAUDE_JOB_DIR/tmp"\nEOF\nrm -rf build'
-
-echo ""
-echo "=== not a recursive force remove: untouched ==="
-check "rm -r build, no -f"         allow 'rm -r build'
-check "rm -f file"                 allow 'rm -f notes.txt'
+echo "=== not a recursive remove: untouched ==="
+check "rm -f file"                 allow 'rm -f ~/notes.txt'
 check "git rm -rf --cached"        allow 'git rm -rf --cached vendor'
 check "grep for the text"          allow 'grep -rn "rm -rf" docs/'
 check "echo the text"              allow "echo 'rm -rf /'"
 check "quoted ; in a commit msg"   allow "git commit -m 'drop rm -rf; use the guard'"
 
 echo ""
-echo "=== a resumed job runs under a new session id; its state.json names it ==="
-printf '{"sessionId":"%s","resumeSessionId":"ffff0000-0000-4000-8000-000000000000"}\n' "$SID" > "$HOME/.claude/jobs/abcd1234/state.json"
-R2="ffff0000-0000-4000-8000-000000000000"
-check "resumed id, the job's scratch"    allow 'rm -rf ~/.claude/jobs/abcd1234/tmp/wt-9' "$TMP" "$R2"
-check "resumed id, \$CLAUDE_JOB_DIR/tmp" allow 'rm -rf "$CLAUDE_JOB_DIR/tmp/build"' "$TMP" "$R2"
-check "resumed id, the sandbox folder"   allow "rm -rf /tmp/claude-$(id -u)/abcd1234/x" "$TMP" "$R2"
-check "resumed id, another job"          deny  'rm -rf ~/.claude/jobs/ffffffff/tmp/x' "$TMP" "$R2"
-check "resumed id, relative in its scratch" allow 'rm -rf build' "$S" "$R2"
-check "unknown id, the job's scratch"    deny  'rm -rf ~/.claude/jobs/abcd1234/tmp/wt-9' "$TMP" "eeee0000-0000-4000-8000-000000000000"
-check "unknown id, a relative path"      deny  'rm -rf build' "$TMP" "eeee0000-0000-4000-8000-000000000000"
-rm -f "$HOME/.claude/jobs/abcd1234/state.json"
-
-echo ""
 echo "=== An inline script: its shell-outs run, its text does not ==="
-check "os.system, rm -rf ~/x"                deny  $'python3 -c "import os; os.system(\'rm -rf ~/x\')"'
+check "os.system, rm -rf ~/x"                ask   $'python3 -c "import os; os.system(\'rm -rf ~/x\')"'
 check "a subprocess list, rm -rf /"          deny  $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'rm\',\'-rf\',\'/\'])\nEOF'
-check "node execSync, rm -rf src"            deny  $'node -e "require(\'child_process\').execSync(\'rm -rf src\')"'
+check "node execSync, rm -rf src"            allow $'node -e "require(\'child_process\').execSync(\'rm -rf src\')"'
 check "printed into sh"                      deny  $'python3 -c "print(\'rm -rf ~\')" | sh'
-check "rm -rf in this session's scratch"     allow "python3 -c \"import os; os.system('rm -rf $S/build')\""
 check "a heredoc string names rm -rf ~"      allow $'python3 - <<\'EOF\'\nprint("do not run rm -rf ~ here")\nEOF'
 check "rm -f of one file, not recursive"     allow $'python3 -c "import os; os.system(\'rm -f notes.tmp\')"'
 check "a script appends a note naming rm -rf" allow $'python3 - <<\'EOF\'\np = \'notes.md\'\ns = open(p).read() + \'- `rm -rf "$(pwd)"` now asks\\n\'\nopen(p, \'w\').write(s)\nEOF'
@@ -156,8 +170,8 @@ echo "=== a \"\$( )\" or heredoc body's \$( ) keeps its ) on the target ==="
 # `*)` and `.)` were no catastrophic target, and in scratch they ran.
 check "* in \"\$( )\", from scratch"          deny  'echo "$(rm -rf *)"' "$S"
 check ". in a body's \$( ), from scratch"     deny  $'cat <<EOF > /dev/null\n$(rm -rf .)\nEOF' "$S"
-check "a scratch folder in \"\$( )\""         allow 'echo "$(rm -rf build)"' "$S"
-check "a blank before the )"                  allow 'echo "$(rm -rf build )"' "$S"
+check "a folder in home, in \"\$( )\""        ask   'echo "$(rm -rf build)"' "$HOME"
+check "a job's folder in \"\$( )\""           allow 'echo "$(rm -rf build)"' "$S"
 
 echo ""
 echo "=== A \\ at a line's end, or a newline in quotes, ends no command ==="
