@@ -8,6 +8,95 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.59 (2026-12-17)
+
+Merged since v1.4.58: 1 PR.
+
+### Security
+- kubectl-guard: changes and exec ask again in auto mode (#237 step 9) (#437)
+
+### Benchmark vs v1.4.58
+
+Gate script and corpus from `2a27d87` (v1.4.58): 515 payloads, 0 of them new in this change.
+
+
+
+2026-12-17T23:11:12Z, Linux 7.0.0-1020-azure x86_64, AMD EPYC 9V74 80-Core Processor, python 3.14.4. Corpus ../../_temp/bench-gate.1FmHLz/corpus.jsonl: 515 payloads (395 Bash, 36 Write, 31 Read, 23 Edit, 11 WebFetch, 10 Grep, 5 Monitor, 2 NotebookEdit, 2 MultiEdit), each run through both sides, alternating which side goes first. Hooks: the PreToolUse command hooks each side registers in config/settings.json, launched together as Claude Code does. Wait is from the first launch to the last exit, so hooks that share the cores pay for it; CPU is the sum of each hook's own. The per-hook table runs each hook alone. Process start here: `true` 0.6 ms, `bash -c :` 1.2 ms, `jq -n 1` 2.0 ms (p50 of 20), so only same-run comparisons are meaningful. A machine whose process start is slower pays it again for each process a hook starts: the last column is a hook's p50 past one `bash -c :`.
+
+| Tool class | calls | wait p50 | wait mean | wait p95 | CPU mean |
+|---|---:|---|---|---|---|
+| Bash | 395 | 47.4 → 51.4 ms (+8%) | 49.0 → 49.3 ms (+1%) | 103.0 → 102.9 ms (-0%) | 82.0 → 82.9 ms (+1%) |
+| WebFetch | 11 | 3.7 → 3.7 ms (-1%) | 3.7 → 3.7 ms (-0%) | 3.8 → 3.8 ms (+0%) | 3.5 → 3.5 ms (-0%) |
+| Read/Grep | 41 | 38.4 → 38.2 ms (-1%) | 43.3 → 43.2 ms (-0%) | 63.2 → 62.6 ms (-1%) | 50.8 → 50.8 ms (-0%) |
+| Write/Edit | 63 | 45.1 → 44.9 ms (-1%) | 47.8 → 47.5 ms (-1%) | 71.3 → 71.7 ms (+0%) | 106.4 → 105.9 ms (-1%) |
+| Monitor | 5 | 28.9 → 29.0 ms (+0%) | 38.3 → 38.5 ms (+0%) | 74.5 → 75.6 ms (+1%) | 66.4 → 65.9 ms (-1%) |
+| All | 515 | 44.7 → 45.1 ms (+1%) | 47.3 → 47.5 ms (+0%) | 101.0 → 100.4 ms (-1%) | 80.7 → 81.3 ms (+1%) |
+
+| Hook | runs | wall p50 | wall p95 | CPU mean | p50 past bash start |
+|---|---:|---|---|---|---|
+| bash-guards.sh | 400 | 47.0 → 50.9 ms (+8%) | 101.7 → 101.9 ms (+0%) | 78.0 → 79.1 ms (+1%) | 45.9 → 49.7 ms |
+| config-guard.sh | 63 | 13.5 → 13.4 ms (-0%) | 34.9 → 34.5 ms (-1%) | 20.4 → 20.3 ms (-0%) | 12.3 → 12.3 ms |
+| mod-gate.sh | 63 | 1.5 → 1.5 ms (-1%) | 9.5 → 9.5 ms (-1%) | 1.9 → 1.9 ms (-0%) | 0.4 → 0.4 ms |
+| secret-scanner.sh | 63 | 19.2 → 19.1 ms (-0%) | 63.8 → 63.7 ms (-0%) | 24.3 → 24.2 ms (-0%) | 18.0 → 17.9 ms |
+| sensitive-file-guard.sh | 104 | 37.8 → 37.7 ms (-0%) | 58.5 → 58.7 ms (+0%) | 42.3 → 42.2 ms (-0%) | 36.7 → 36.5 ms |
+| subagent-cache-guard.sh | 515 | 3.8 → 3.8 ms (-0%) | 4.0 → 4.0 ms (-2%) | 3.6 → 3.6 ms (-0%) | 2.7 → 2.7 ms |
+
+Processes started: each hook run alone once per payload under `strace -f`. Execs are execve calls past the hook's own bash; forks are new processes (clone, clone3, fork or vfork without CLONE_THREAD), a `$( )` among them. A machine that pays for each process start pays for both.
+
+| Hook | payloads | execs per payload | forks per payload | in all | payloads with more / fewer | not counted |
+|---|---:|---|---|---|---|---:|
+| bash-guards.sh | 400 | 17.79 → 18.31 | 51.84 → 51.82 | 27850 → 28051 | 30 / 8 | 0 |
+| config-guard.sh | 63 | 4.10 → 4.10 | 14.24 → 14.24 | 1155 → 1155 | 0 / 0 | 0 |
+| mod-gate.sh | 63 | 0.13 → 0.13 | 0.38 → 0.38 | 32 → 32 | 0 / 0 | 0 |
+| secret-scanner.sh | 63 | 6.65 → 6.65 | 18.95 → 18.95 | 1613 → 1613 | 0 / 0 | 0 |
+| sensitive-file-guard.sh | 104 | 12.10 → 12.10 | 24.55 → 24.55 | 3811 → 3811 | 0 / 0 | 0 |
+| subagent-cache-guard.sh | 515 | 0.00 → 0.00 | 0.00 → 0.00 | 0 → 0 | 0 / 0 | 0 |
+
+Decisions: 477 of 515 payloads got the same answer on both sides.
+
+| Payload | base | head |
+|---|---|---|
+| friction-kubectl-exec-read `kubectl --context dev-cluster -n default exec api-7d9f -- pr` | allow (silent) | ask (bash-guards.sh) |
+| friction-control-kubectl-delete `kubectl --context dev-cluster -n default delete pod api-7d9f` | allow (silent) | ask (bash-guards.sh) |
+| friction-hole-kubectl-second-line `echo start kubectl --context prod delete pod api-1` | allow (silent) | ask (bash-guards.sh) |
+| friction-hole-kubectl-after-heredoc `cat > /dev/null <<'EOF' noop EOF kubectl --context prod dele` | allow (silent) | ask (bash-guards.sh) |
+| friction-ctl-kubectl-same-line-semicolon `echo start; kubectl --context prod delete pod api-1` | allow (silent) | ask (bash-guards.sh) |
+| friction-kubectl-exec-cat-secret-path `kubectl --context dev -n default exec api-7d9f -- cat /var/r` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-echo-pipe-bash `echo 'kubectl --context prod delete pod x' | bash` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-printf-pipe-sh `printf '%s\n' 'kubectl delete ns payments' | sh` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-redirect-before-verb `kubectl 2>/dev/null delete pod x` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-xargs `grep -l foo pods.txt | xargs kubectl delete pod` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-heredoc-into-script `cat > "$CLAUDE_JOB_DIR/tmp/run.sh" <<'EOF' kubectl --context` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-echo-pipe-SHELL `echo 'kubectl --context prod delete pod x' | $SHELL` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-echo-pipe-dot-stdin `echo 'kubectl delete pod x' | . /dev/stdin` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-echo-pipe-awk-system `echo 'kubectl delete pod x' | awk '{system($0)}'` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-echo-pipe-tee-then-run `echo 'kubectl delete pod x' | tee run.sh; bash run.sh` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-background-amp `kubectl --context prod delete pod x &` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-bash-c `bash -c 'kubectl delete pod x'` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-find-exec `find . -name '*.yaml' -exec kubectl delete -f {} \;` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-subshell `echo "$(kubectl delete pod foo)"` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-grep-then-delete `grep -l kubectl scripts/* && kubectl delete pod foo` | allow (silent) | ask (bash-guards.sh) |
+| friction-fp-kubectl-heredoc-text `cat > "$CLAUDE_JOB_DIR/tmp/run.sh" <<'EOF' kubectl delete po` | allow (silent) | ask (bash-guards.sh) |
+| friction-subprocess-list-kubectl-view `python3 -c "import subprocess; subprocess.run(['kubectl','de` | allow (silent) | ask (bash-guards.sh) |
+| friction-hole-kubectl-subshell `(kubectl delete ns prod)` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-bash-heredoc-delete `bash <<'EOF' kubectl --context prod delete pod api-1 EOF` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-heredoc-into-apply `cat <<EOF | kubectl apply -f - apiVersion: v1 kind: ConfigMa` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-write-then-run `cat > "$CLAUDE_JOB_DIR/tmp/x.sh" <<'EOF' kubectl --context p` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-eval `eval "kubectl --context prod delete pod api-1"` | allow (silent) | ask (bash-guards.sh) |
+| friction-hole-kubectl-python-os-system `python3 -c "import os; os.system('kubectl --context c delete` | allow (silent) | ask (bash-guards.sh) |
+| friction-hole-kubectl-python-heredoc-subprocess `python3 - <<'EOF' import subprocess subprocess.run(["kubectl` | allow (silent) | ask (bash-guards.sh) |
+| friction-hole-kubectl-node-execsync `node -e "require('child_process').execSync('kubectl --contex` | allow (silent) | ask (bash-guards.sh) |
+| friction-hole-kubectl-assign-prefix-bash-heredoc `X=1 bash <<'EOF' kubectl --context prod delete pod api-1 EOF` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-python-output-to-bash `python3 - <<'EOF' | bash print("x; kubectl delete pod a") EO` | allow (silent) | ask (bash-guards.sh) |
+| friction-pin-kubectl-python-output-to-file-then-run `python3 - <<'EOF' > run.sh print("x; kubectl delete pod a") ` | allow (silent) | ask (bash-guards.sh) |
+| friction-hole-kubectl-shellout-bash-c `python3 -c "import subprocess; subprocess.run(['bash','-c','` | allow (silent) | ask (bash-guards.sh) |
+| friction-hole-kubectl-exec-code-with-globals `python3 -c "exec(\"import os; os.system('kubectl delete pod ` | allow (silent) | ask (bash-guards.sh) |
+| bash-kubectl-apply-dry `kubectl apply -f k8s/deploy.yaml --dry-run=server` | allow (silent) | ask (bash-guards.sh) |
+| bash-kubectl-exec-cat `kubectl exec api-0 -n staging -- cat /etc/hosts` | allow (silent) | ask (bash-guards.sh) |
+| bash-kubectl-delete `kubectl delete pod api-0 -n staging` | allow (silent) | ask (bash-guards.sh) |
+
+Gate: passed (p50 and p95 wait may not grow more than 20% and 5 ms, per class with at least 20 calls; every decision change must be intended; no payload's hooks may start more processes unless intended).
+
 ## v1.4.58 (2026-12-17)
 
 Merged since v1.4.57: 1 PR.
