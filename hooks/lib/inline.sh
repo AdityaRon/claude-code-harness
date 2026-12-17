@@ -222,13 +222,12 @@ check_inline_shellouts() {
       continue
     fi
     if (( depth >= 4 )) || ! r=$(printf '%s' "$INPUT" | jq -c --arg c "$v" '.tool_input.command = $c' \
-        | HARNESS_SHELLOUT_DEPTH=$((depth + 1)) CLAUDE_AUDIT_LOG=/dev/null CLAUDE_SHADOW_LOG=/dev/null bash "${GUARD_SELF:-$0}"); then
+        | HARNESS_SHELLOUT_DEPTH=$((depth + 1)) CLAUDE_AUDIT_LOG=/dev/null bash "${GUARD_SELF:-$0}"); then
       decide ask inline-unchecked "This guard could not check what an inline script hands a shell-out: $v"
       continue
     fi
-    shadow_relay "$r"   # the run's shadowed hit, noted under this call
     # Its answer read as bash-guards.sh reads a guard's, deny first: the run prints
-    # only emit_deny's, emit_ask's and shadow_note's compact JSON. jq for a reason only.
+    # only emit_deny's and emit_ask's compact JSON. jq for a reason only.
     d=""
     case "$r" in *'"permissionDecision":"deny"'*) d=deny ;; *'"permissionDecision":"ask"'*) d=ask ;; esac
     [[ -n "$d" ]] || continue

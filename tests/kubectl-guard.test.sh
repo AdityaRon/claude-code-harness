@@ -3,7 +3,6 @@
 set -u
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 export CLAUDE_AUDIT_LOG="$TMP/audit.log"  # guard decisions are audited; keep test ones out of the real log
-export CLAUDE_SHADOW_LOG="$TMP/shadow.log"  # shadow mode lines (hooks/lib/shadow.sh), out of the real log too
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source tests/lib.sh || exit 1
 HOOK="hooks/kubectl-guard.sh"
@@ -14,7 +13,7 @@ check() {
   local payload
   payload=$(jq -nc --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}')
   local result got
-  result=$(printf '%s\n' "$payload" | shadow_run bash "$HOOK" 2>/dev/null); rc=$?
+  result=$(printf '%s\n' "$payload" | bash "$HOOK" 2>/dev/null); rc=$?
   if [[ -z "$result" ]]; then
     got="allow"
   else
@@ -22,8 +21,6 @@ check() {
   fi
   # A hook that crashes prints nothing, which would otherwise read as allow.
   [[ $rc -ne 0 ]] && got="exit $rc"
-  # A rule on the SHADOW list (hooks/lib/shadow.sh) answers nothing: its row reads "shadowed ask".
-  [[ "$result" == *'"shadow":'* ]] && got="shadowed $got"
   if [[ "$got" = "$expect" ]]; then
     echo "  OK ($expect): $label"
     PASS=$((PASS+1))
@@ -142,10 +139,10 @@ check "describe CRD is a read"    allow 'kubectl describe secretproviderclass va
 echo ""
 
 echo "=== unknown / absent verbs ==="
-check "unknown subcommand fails closed" 'shadowed ask' 'kubectl frobnicate widgets'
+check "unknown subcommand fails closed" ask   'kubectl frobnicate widgets'
 check "a mutating verb after an unknown one asks" ask 'kubectl frobnicate widgets; kubectl delete pod a'
-check "a flag's value read as the verb" 'shadowed ask' 'kubectl --grace-period 0 delete pod web'
-check "a quoted flag value with a space" 'shadowed ask' "kubectl --kubeconfig '/a b/c' delete pod web"
+check "a flag's value read as the verb" ask   'kubectl --grace-period 0 delete pod web'
+check "a quoted flag value with a space" ask   "kubectl --kubeconfig '/a b/c' delete pod web"
 check "bare kubectl"                    allow 'kubectl'
 check "kubectl --help"                  allow 'kubectl --help'
 check "no kubectl at all"               allow 'git status --short'
@@ -231,7 +228,7 @@ echo "=== mutating verbs are asked about AS mutating ==="
 # the hook, so the test cannot agree with a list it is meant to check.
 for v in delete apply create replace patch edit scale drain cordon cp; do   # exec: own branch, own tests below
   r=$(jq -nc --arg c "kubectl $v pod foo -n vm" '{tool_name:"Bash", tool_input:{command:$c}}' \
-      | shadow_run bash "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
+      | bash "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
   case "$r" in
     *"mutates the cluster"*) echo "  OK (reason): $v is named as mutating"; PASS=$((PASS+1)) ;;
     *) echo "  FAIL (reason): $v is named as mutating  [got: $r]"; FAIL=$((FAIL+1)) ;;
@@ -380,9 +377,9 @@ check "a string + a name for the kind"       ask   $'python3 - <<\'EOF\'\nimport
 check "a string + a name for the pod, a read" allow $'python3 - <<\'EOF\'\nimport os\nos.system("kubectl get pod " + name + " -o json")\nEOF'
 check "a string + a name for the verb"       ask   $'python3 - <<\'EOF\'\nimport os\nos.system("kubectl " + verb + " pod a")\nEOF'
 check "an f-string field for the kind"       ask   $'python3 - <<\'EOF\'\nimport os\nos.system(f"kubectl get {kind}")\nEOF'
-check "format() builds the command"          'shadowed ask' $'python3 - <<\'EOF\'\nimport os\nos.system("kubectl get {}".format(kind))\nEOF'
+check "format() builds the command"          ask   $'python3 - <<\'EOF\'\nimport os\nos.system("kubectl get {}".format(kind))\nEOF'
 check "join of a literal list, a read"       allow $'python3 - <<\'EOF\'\nimport os\nos.system(" ".join([\'kubectl\',\'get\',\'pods\']))\nEOF'
-check "a name supplies the command word"     'shadowed ask' $'python3 - <<\'EOF\'\nimport subprocess\nbase = ["kubectl"]\nsubprocess.run(base + [\'delete\',\'pod\',\'a\'])\nEOF'
+check "a name supplies the command word"     ask   $'python3 - <<\'EOF\'\nimport subprocess\nbase = ["kubectl"]\nsubprocess.run(base + [\'delete\',\'pod\',\'a\'])\nEOF'
 check "exec of code, with globals"           ask   $'python3 -c "exec(\\"import os; os.system(\'kubectl delete pod a\')\\", {})"'
 check "a variable pod name, a read"          allow $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'kubectl\',\'get\',\'pod\',name,\'-o\',\'json\'])\nEOF'
 check "a variable verb"                      ask   $'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'kubectl\',verb,\'pod\',\'a\'])\nEOF'
@@ -392,7 +389,7 @@ check "cd, then delete, in os.system"        ask   $'python3 - <<\'EOF\'\nimport
 check "execSync with options, a read"        allow $'node -e "require(\'child_process\').execSync(\'kubectl get pods\', {stdio: \'inherit\'})"'
 check "ruby system, a read"                  allow $'ruby -e \'system("kubectl", "get", "pods")\''
 check "perl qx"                              ask   $'perl -e \'print qx(kubectl delete pod a)\''
-check "a shell-out running python -c"        'shadowed ask' $'python3 - <<\'EOF\'\nimport os\nos.system("python3 -c \'import os; os.system(\\"kubectl delete pod a\\")\'")\nEOF'
+check "a shell-out running python -c"        ask   $'python3 - <<\'EOF\'\nimport os\nos.system("python3 -c \'import os; os.system(\\"kubectl delete pod a\\")\'")\nEOF'
 check "an unclosed quote, then a delete"     ask   $'python3 - <<\'EOF\'\nimport os\nos.system("echo kubectl it\'s")\nEOF\nkubectl delete pod x'
 check "a shell-out in an expanding heredoc"  ask   $'python3 - <<EOF\nimport os\nos.system(\'kubectl delete pod $NAME\')\nEOF'
 # What a script prints is text only while nothing can run it.
@@ -400,7 +397,7 @@ check "script output piped to bash"          ask   $'python3 - <<\'EOF\' | bash\
 check "script output to a file it then runs" ask   $'python3 - <<\'EOF\' > run.sh\nprint("x; kubectl delete pod a")\nEOF\nbash run.sh'
 check "-c output piped to bash"              ask   $'python3 -c "print(\'x; kubectl delete pod a\')" | bash'
 check "script output to head"                allow $'python3 - <<\'EOF\' | head -5\nprint("x; kubectl delete pod a")\nEOF'
-check "a shell-out of a variable"            'shadowed ask' $'python3 - <<\'EOF\'\nimport os\ncmd = "kubectl delete pod a"\nos.system(cmd)\nEOF'
+check "a shell-out of a variable"            ask   $'python3 - <<\'EOF\'\nimport os\ncmd = "kubectl delete pod a"\nos.system(cmd)\nEOF'
 check "an unquoted heredoc expands \$( )"    ask   $'python3 - <<EOF\nprint("$(kubectl delete pod a)")\nEOF'
 # Known limit: a heredoc piped to an interpreter is still read as shell.
 check "cat heredoc piped to python (limit)"  ask   $'cat <<\'EOF\' | python3\n# kubectl exec is text here\nEOF'

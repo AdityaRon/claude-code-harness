@@ -196,7 +196,7 @@ unreadable_exit() {
   if [[ -n "${JOINED_ASK:-}" ]]; then emit_ask "$JOINED_ASK"; return 0; fi
   [[ -n "${UNREADABLE_GUARD:-}" ]] || return 0
   local why="$UNREADABLE_GUARD: this command's quoting is more than the guard can read for certain (a \${ } holding quotes, a heredoc opener it cannot parse, or a quote inside backticks), so it cannot tell which ; & | separate commands. Check what it runs."
-  shadow_hit ask unreadable "$why" || emit_ask "$why"
+  auto_off unreadable || emit_ask "$why"
 }
 
 # bash joins a line ending in \ to the next, and a newline inside quotes is
@@ -223,7 +223,6 @@ joined_pass() {   # command
   # shellcheck disable=SC1090,SC2030  # the file is the guard; the values are the subshell's own
   out=$(JOINED_PASS=$$; INPUT=$in; PRESET_CMD=$j; . "${GUARD_SELF:-$0}" <<<"$in"); st=$?
   if [[ $st -ne 0 ]]; then printf '%s' "$out"; exit "$st"; fi
-  shadow_relay "$out"
   case "$out" in
     *'"permissionDecision":"deny"'*)
       emit_deny "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null | tail -n 1)"

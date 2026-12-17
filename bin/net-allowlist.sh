@@ -25,13 +25,12 @@ url_host() {
     | tr '[:upper:]' '[:lower:]'
 }
 
-# What network-guard decides for a plain GET to this host right now.
-# In shadow mode (hooks/lib/shadow.sh) the guard's line, sent to stdout here and
-# kept out of the real log, says what it would have decided.
+# What network-guard decides for a plain GET to this host right now. The payload
+# has no permission_mode, so a rule off in auto mode (hooks/lib/auto-off.sh) answers.
 guard_says() {
   jq -nc --arg c "curl -s https://$1/" '{tool_name:"Bash",tool_input:{command:$c}}' \
-    | CLAUDE_AUDIT_LOG=/dev/null CLAUDE_SHADOW_LOG=/dev/stdout bash "$HOOKS/network-guard.sh" 2>/dev/null \
-    | jq -r '.hookSpecificOutput.permissionDecision // .would // empty' 2>/dev/null | grep -m1 . || echo allow
+    | CLAUDE_AUDIT_LOG=/dev/null bash "$HOOKS/network-guard.sh" 2>/dev/null \
+    | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null | grep -m1 . || echo allow
 }
 
 cmd_list() {

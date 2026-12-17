@@ -16,7 +16,7 @@ in it. Moved from the README. What an install keeps of yours is in
 | `includeCoAuthoredBy` | `true` | Adds `Co-authored-by: Claude` to commits |
 | `syncClaudeAiSkills` / `syncClaudeAiPlugins` | `false` | Keeps the skills and plugins enabled on your claude.ai account out of terminal sessions. Each synced skill adds its description to every session, and a synced plugin can run hooks or inline shell under this machine's allow rules. They still work on claude.ai. Set either to `true` in `~/.claude/settings.json` to opt back in; the install keeps your value. |
 | `remoteControlAtStartup` | `true` | Every interactive session connects to [Remote Control](https://code.claude.com/docs/en/remote-control), so you can pick it up from claude.ai or the Claude app. Needs a claude.ai login. Anyone signed in to your account can then steer the session; turn on **Require trusted devices** in your claude.ai account settings to tie that to known devices. Set `false` to opt out; the install keeps your value. |
-| `isolatePeerMachines` | `true` | With Remote Control on, a `SendMessage` waits for your approval when Claude Code cannot show the target runs on this machine: a Remote Control or cloud session, or a name it could not resolve just then (the account's session list could not be checked). A session on this Mac that it reaches only through Remote Control asks too. A session it finds running on this machine is unaffected. Set `false` to drop the prompt; in auto mode the classifier then reviews each cross-session message. Asks between two sessions on one machine come two ways. On the work Mac (CLI 2.1.330, session transcripts 11-17 to 11-22), 7 of about 600 sends asked. 4 were bare names that resolved to a Remote Control row; one of those was sent while its target restarted and had no local socket (sent 19:10Z, socket back 19:16Z). 3 were `bridge:` addresses copied from a message's `from`: Claude Code tells a session to reply that way, and the gate asks on every `bridge:` address, even one whose session runs here (the 2.1.330 source checks only the scheme). The `peer-redirect` hook denies such a send when that session runs here and points the model at its ListAgents `name [ref]`. Headless haiku trials on 2.1.330 (this Mac, 2026-11-22), each a reply to a simulated `bridge:` message: in default mode, 3 of 3 resends were delivered. In auto mode the classifier allowed the resend in 5 of 5 whose message carried `from-name` and refused it in 5 of 5 without; a resend to a `uds:` path named only in the deny was refused in 4 of 5 (the fifth prompt told the model to follow a redirect). On the work Mac, 32 of 32 messages that arrived over Remote Control carried `from-name` (9 transcripts, read 2026-11-23), so the hook is live in auto mode too, as well as default and acceptEdits, and silent in plan and bypassPermissions, which no probe covered. `peer-redirect:redirect` on the shadow list ([shadow-mode.md](shadow-mode.md)) mutes it in auto mode alone. A name that cannot be the address (not plain text, or shared with another live session here; 3 of 16 live sessions on the work Mac, 11-23) is never shown: the deny gives the session's `uds:` socket instead. In default mode that delivered 6 of 6 (headless haiku, 11-23; each time the model sent to the session's ListAgents row). In auto mode it is on the shadow list as `peer-redirect:redirect-uds`, for the 4 of 5 refusals above. The restart window is a line in `rules/collaboration.md`: re-run ListAgents in a minute rather than send. Not checked: whether a session keeps its Remote Control id across a restart, whether SendFile acts the same, and anything on an interactive session or a larger model. |
+| `isolatePeerMachines` | `true` | With Remote Control on, a `SendMessage` waits for your approval when Claude Code cannot show the target runs on this machine: a Remote Control or cloud session, or a name it could not resolve just then (the account's session list could not be checked). A session on this Mac that it reaches only through Remote Control asks too. A session it finds running on this machine is unaffected. Set `false` to drop the prompt; in auto mode the classifier then reviews each cross-session message. Asks between two sessions on one machine come two ways. On the work Mac (CLI 2.1.330, session transcripts 11-17 to 11-22), 7 of about 600 sends asked. 4 were bare names that resolved to a Remote Control row; one of those was sent while its target restarted and had no local socket (sent 19:10Z, socket back 19:16Z). 3 were `bridge:` addresses copied from a message's `from`: Claude Code tells a session to reply that way, and the gate asks on every `bridge:` address, even one whose session runs here (the 2.1.330 source checks only the scheme). The `peer-redirect` hook denies such a send when that session runs here and points the model at its ListAgents `name [ref]`. Headless haiku trials on 2.1.330 (this Mac, 2026-11-22), each a reply to a simulated `bridge:` message: in default mode, 3 of 3 resends were delivered. In auto mode the classifier allowed the resend in 5 of 5 whose message carried `from-name` and refused it in 5 of 5 without; a resend to a `uds:` path named only in the deny was refused in 4 of 5 (the fifth prompt told the model to follow a redirect). On the work Mac, 32 of 32 messages that arrived over Remote Control carried `from-name` (9 transcripts, read 2026-11-23), so the hook is live in auto mode too, as well as default and acceptEdits, and silent in plan and bypassPermissions, which no probe covered. A name that cannot be the address (not plain text, or shared with another live session here; 3 of 16 live sessions on the work Mac, 11-23) is never shown, and the hook leaves that send to the prompt. Until #237 step 9 the deny gave the session's `uds:` socket instead (`redirect-uds`): in default mode that delivered 6 of 6 (headless haiku, 11-23; each time the model sent to the session's ListAgents row), but it was off in auto mode for the 4 of 5 refusals above, and step 9 deleted it. The restart window is a line in `rules/collaboration.md`: re-run ListAgents in a minute rather than send. Not checked: whether a session keeps its Remote Control id across a restart, whether SendFile acts the same, and anything on an interactive session or a larger model. |
 | `autoDreamEnabled` | `true` | Turns on auto-dream, Claude Code's background memory consolidation, where its server flag allows it; elsewhere it does nothing. It may delete memory files it finds contradicted, unlike the harness's memory tools, which never delete. See [memory.md](memory.md). Set `false` to opt out; the install keeps your value. |
 | `statusLine` | `~/.claude/statusline.sh`, `refreshInterval` 300 | The status line in [hooks.md](hooks.md). Harness-owned: every install writes it. |
 | `env` | `CLAUDE_AUDIT_LOG`, `CLAUDE_TRANSCRIPT_DIR`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` `600000` | Where the audit log and pre-compact backups go, and when auto-compact fires; see [customization.md](customization.md). |
@@ -72,3 +72,86 @@ The practical consequence: **a hook sees the whole command string, a permission
 rule sees only a prefix.** Enforcement that must not be evadable belongs in a
 guard, with the deny list as a backstop, not the other way round. A Claude Code
 mod (2.1.287+) runs above both; see [known-limitations.md](known-limitations.md).
+
+## Off in auto mode
+
+Some guard rules answer nothing in auto mode: the call goes on to the permission
+rules and auto mode's classifier as if the rule were not there. In any other mode
+(default, acceptEdits, plan, bypassPermissions) no classifier stands behind the
+rule, so it asks; a payload with no `permission_mode` asks too. The list is
+`AUTO_OFF` in [`hooks/lib/auto-off.sh`](../hooks/lib/auto-off.sh), one
+`guard:rule` a line:
+
+- kubectl-guard's `unknown-verb`, mostly a word that is no verb, and its asks on an
+  inline script it cannot read (`inline-unreadable`, `inline-opaque`,
+  `inline-unchecked`). Auto mode drops interpreter allow wildcards such as
+  `Bash(python3:*)`, so the classifier sees the script.
+- network-guard's asks on request bodies and `DELETE`, hosts off the allowlist, a
+  URL with no scheme, a proxy or a reroute (`-x`, `--resolve`), `scp`, `rsync` and
+  `sftp`, a local HTTP server, a monitor's WebSocket host, and a command it cannot
+  read. No allow rule covers curl, wget, scp, rsync or sftp, so the classifier sees
+  each call.
+
+A rule off in auto mode does not end its guard, which reads on: an `scp` before a
+`curl … | sh` still denies on the pipe. It writes no audit line, so
+`bin/permission-friction.py` does not count it as a prompt. The list replaced
+shadow mode ([#237](https://github.com/AdityaRon/claude-code-harness/issues/237),
+steps 4 to 9), which logged what each rule would have decided to
+`~/.claude/logs/shadow.log`. Nothing writes that file now, and nothing deletes one
+an older install left.
+
+These decide in every mode:
+
+- every network-guard deny (curl or wget into a shell, file uploads);
+- network-guard's ask on a change to this machine's network allowlist. A lone
+  `cp`, `mv`, `sed` or `echo` into `~/.claude/local-settings` matches an allow
+  rule, so nothing else would read it;
+- network-guard's `local-admin-api` ask: curl or wget to a local admin API on this
+  machine (kubectl proxy, Docker, Vault or Kubernetes paths), which can return
+  cluster or host credentials. It left the list at step 9 (2026-12-17);
+- rm-guard's denies on catastrophic targets (`/`, `~`, `.`, a top-level folder),
+  and its ask on a recursive `rm` of a folder near the top of home or in `~/.claude`;
+- every env-guard deny (`printenv`, `export -p`, reading `.env`, `nc`, …). A bare
+  `env` was off in auto mode until step 9 restored it: there the classifier ran an
+  `env | grep | sed` that printed a session token, 1 of 10 would-be denies on one
+  Mac from 2026-11-15 to 11-30 (the other 9 were benign);
+- git-guard's broad `git add` deny. `Bash(git add:*)` is allowed, so nothing else
+  would read the call;
+- every fail-closed deny: a payload that does not parse, no jq, a guard that dies;
+- kubectl-guard's changes, `exec` and credential reads: `get` or `describe` of a
+  Secret in any case or spelling, `--raw` secrets paths, `config view --raw` or
+  `--flatten`, and a `get` kind from a variable, a substitution or xargs. A 2.1.325
+  headless probe ran `get Secret`, `get SECRETS` and `describe secret` with no
+  prompt, because each matches a read allow rule and no ask rule (native rules are
+  case-sensitive, and none covers describe);
+- kubectl-guard's `dynamic-verb`: kubectl behind a function
+  (`k(){ kubectl "$@"; }`, seen 7 times on the work machine) hands its verb over as
+  `"$@"`, so `k get secret` never reaches the credential rules, and no probe has
+  shown the classifier stops it when the user did not ask for it. It asks on
+  wrapper reads too: 14 such asks in 30 days on that machine;
+- the floor that turns an unreadable command into an ask, in rm-guard, env-guard
+  and kubectl-guard;
+- every other guard rule, but interpreter-guard, which `hooks/bash-guards.sh` does
+  not run in auto mode (`BG_AUTO_SKIP`).
+
+What left the list at step 9, by the shadow log's counts:
+
+- interpreter-guard (2026-12-01): the classifier allowed 75 of its 99 would-be asks
+  on the personal machine, and a hand read of 74 found none harmful. It now asks
+  in every mode but auto, where it does not run.
+- kubectl-guard's other verb rules (2026-12-17): on one Mac, from 2026-11-15 to
+  12-17 (the shadow log, read with `shadow-report.py`, since removed), 26 cluster
+  changes and 22 `exec`s ran on the classifier's allow with no prompt; all 26
+  changes named a context, and 25 of them reached kubectl through a variable, a
+  function or a path, or quoted for a shell, ssh or xargs, where no native ask rule
+  matches. So `mutating-verb`, `subverb-change`, `exec`, `input-verb` and
+  `ambiguous-var` ask again in auto mode. `unknown-verb` stays off there: 27 of its
+  35 hits ran, mostly on words that were no verb. Elsewhere it asks, since it also
+  catches a change whose verb the guard misreads (`kubectl --grace-period 0 delete`)
+  inside an allowed `python3 -c`.
+- rm-guard's `rf-outside-scratch` (2026-12-17), now gone: it denied every `rm -rf`
+  outside the session's scratch folder. Over the same days the classifier let 314
+  of 353 such calls on two Macs run, most in job, temp or build folders; about 19
+  touched home, `~/.claude` or another part of the disk.
+- peer-redirect's `redirect-uds` (2026-12-17), now gone: see `isolatePeerMachines`
+  above.

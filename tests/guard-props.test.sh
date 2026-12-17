@@ -101,8 +101,8 @@ seen = []
 class Rec:
     def answer(self, hooks, cmd, extra=None, mode=None):
         seen.append(mode)
-        return (("deny", 0, ()), "") if cmd == e["command"] else (("allow", 0, ()), "")
-gp.approval(e, e["command"], (("allow", 0, ()), ""), (("deny", 0, ()), ""), "hooks", "hooks", Rec(), sys.argv[3], "default")
+        return (("deny", 0), "") if cmd == e["command"] else (("allow", 0), "")
+gp.approval(e, e["command"], (("allow", 0), ""), (("deny", 0), ""), "hooks", "hooks", Rec(), sys.argv[3], "default")
 print(" ".join(map(str, seen)))' "$GP" tests/guard-props-approved.jsonl "$TMP" 2>&1)
 [[ "$D" == "default default default" ]] && pass "an approval of an alone row checks in default mode" || fail "ig approval" "$D"
 mutant skip-unread bash-guards.sh 's/^BG_AUTO_SKIP=\(interpreter-guard\)$/BG_AUTO_SKIP=interpreter-guard/'
@@ -216,7 +216,7 @@ D=$(python3 -c 'import importlib.util, json, sys
 spec = importlib.util.spec_from_file_location("gp", sys.argv[1]); gp = importlib.util.module_from_spec(spec); spec.loader.exec_module(gp)
 e = json.loads(open(sys.argv[2]).readline())
 for h, f in (("deny", "allow"), ("ask", "ask"), ("ask", "allow")):
-    print(gp.approval(e, e["command"], ((h, 0, ()), ""), ((f, 0, ()), ""), None, None, None, None))' "$GP" tests/guard-props-approved.jsonl 2>&1)
+    print(gp.approval(e, e["command"], ((h, 0), ""), ((f, 0), ""), None, None, None, None))' "$GP" tests/guard-props-approved.jsonl 2>&1)
 [ "$(grep -c '^the full guard is not the stricter side' <<< "$D")" = 3 ] \
   && pass "hooks/ as strict as the full guard, or stricter, is never approved" || fail "stricter side" "$D"
 # A check call that timed out answered nothing, so it does not agree with hooks/' allow.
@@ -225,8 +225,8 @@ spec = importlib.util.spec_from_file_location("gp", sys.argv[1]); gp = importlib
 e = json.loads(open(sys.argv[2]).readline())
 class Late:   # env-guard alone denies the command; each call on bash_reads times out
     def answer(self, hooks, cmd, extra=None):
-        return (("deny", 0, ()), "") if cmd == e["command"] else (("allow", "timeout", ()), "")
-print(gp.approval(e, e["command"], (("allow", 0, ()), ""), (("deny", 0, ()), ""), "hooks", "hooks", Late(), sys.argv[3]))' \
+        return (("deny", 0), "") if cmd == e["command"] else (("allow", "timeout"), "")
+print(gp.approval(e, e["command"], (("allow", 0), ""), (("deny", 0), ""), "hooks", "hooks", Late(), sys.argv[3]))' \
   "$GP" tests/guard-props-approved.jsonl "$TMP" 2>&1)
 [[ "$D" == "on 'ls; nc_x -la', the command as bash reads it, the full guard answers allow (exit timeout), not hooks/' allow" ]] \
   && pass "a check call that timed out is not read as agreement" || fail "approval timeout" "$D"
