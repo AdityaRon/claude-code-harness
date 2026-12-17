@@ -40,6 +40,12 @@ done
 OUT=$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"mcp__w",tool_input:{agent_id:"model|harness|abc"},session_id:"s1"}' | bash "$HOOK" 2>/dev/null)
 [[ -z "$OUT" && ! -e "$TMP/state/PreToolUse" ]] && { echo "  OK: an agent_id inside tool_input is not a subagent"; PASS=$((PASS+1)); } \
   || { echo "  FAIL: main-session call counted as a subagent"; FAIL=$((FAIL+1)); }
+rm -rf "$TMP/state"
+for e in PreToolUse SubagentStop; do
+  jq -nc --arg e "$e" '{hook_event_name:$e,agent_id:"",agent_transcript_path:"t.jsonl",tool_name:"mcp__w",session_id:"s1"}' | bash "$HOOK" >/dev/null 2>&1
+done
+[[ ! -d "$TMP/state" ]] && { echo "  OK: an empty id beside a transcript path is not a subagent"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL: an empty id was counted: $(ls "$TMP/state")"; FAIL=$((FAIL+1)); rm -rf "$TMP/state"; }
 # An id no agent has: ignored whole, never counted under the part before the separator.
 for id in 'abc|def' $'abc\ndef' $'abc\tdef'; do
   jq -nc --arg a "$id" '{hook_event_name:"PreToolUse",agent_id:$a,tool_name:"Bash",tool_input:{command:"ls"},session_id:"s1"}' \

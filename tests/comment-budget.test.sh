@@ -77,6 +77,7 @@ echo ""
 echo "=== MultiEdit adding a long comment where old_string is empty is flagged ==="
 # A tab-split read drops an empty first field, which shifted new into old.
 P=$(multi_payload "f.py" "" "$LONG7" "a = 1" "b = 2")
+check_contains "the added block is named" "added a comment block of 7 lines" "$(run "$P")"
 check_eq       "exit 2" "2" "$(run_rc "$P")"
 
 echo ""
