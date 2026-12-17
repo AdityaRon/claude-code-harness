@@ -23,7 +23,6 @@ SHADOW=(
   network-guard:local-admin-api
   network-guard:host-unlisted
   network-guard:unreadable
-  rm-guard:rf-outside-scratch      # rm has no allow rule, so the classifier sees it
   peer-redirect:redirect-uds       # the classifier refused 4 of 5 resends to a uds: path
                                    # named only in a deny (docs/permissions.md)
 )

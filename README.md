@@ -73,7 +73,7 @@ parallel; a deny beats an ask, and an ask beats an allow.
 | `interpreter-guard` | | outside auto mode: inline code (`python -c`, `node -e`, heredocs) that touches env, dotfiles or sockets, and long inline scripts | |
 | `kubectl-guard` | | a change to a cluster or kubeconfig, also through a variable, `bash -c`, ssh or xargs; `exec` but for a probe such as `ls`; a Secret read in any spelling, kubeconfig credentials | a verb it does not know, an inline script it cannot read |
 | `network-guard` | file uploads and pipe-to-shell | edits to the network allowlist | request bodies, `DELETE`, hosts off the allowlist, `scp` and `rsync` |
-| `rm-guard` | recursive `rm` of home, root or a top-level folder | `disk-space.py --apply` | `rm -rf` outside the session's scratch folder |
+| `rm-guard` | recursive `rm` of home, root or a top-level folder | recursive `rm` of a folder one or two levels under home, or in `~/.claude`; `disk-space.py --apply` | |
 | `config-guard` | moving or emptying `~/.claude` | writes to installed hooks, settings, shell startup files, `~/.gitconfig`, LaunchAgents and mods | |
 
 Shadow means the rule logs what it would have decided and decides nothing, in

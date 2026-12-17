@@ -338,7 +338,7 @@ disp "$TMP/hk" "$(payload 'kubectl delete pod web')"
   && pass "a lib.sh without the seams: exit 2" || fail "a lib.sh without the seams" "rc=$RC out=$OUT err=$ERR"
 copy_hooks
 # A lib.sh from before shadow mode, mid-install: decide is missing, and env-guard's denies go through it.
-sed -e 's/^for _lib_part in command paths scratch io inline net host shadow; do$/for _lib_part in command paths scratch io inline net host; do/' \
+sed -e 's/^for _lib_part in command paths io inline net host shadow; do$/for _lib_part in command paths io inline net host; do/' \
     -e 's/ stale_claude_hosts shadow_note >/ stale_claude_hosts >/' hooks/lib.sh > "$TMP/hk/lib.sh"
 cmp -s hooks/lib.sh "$TMP/hk/lib.sh" && fail "test setup" "lib.sh's part list was not found"
 disp "$TMP/hk" "$(payload 'cat .env')"

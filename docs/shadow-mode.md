@@ -28,7 +28,6 @@ covers one rule.
 | `kubectl-guard:unknown-verb` | A verb on neither list. No kubectl allow rule matches one, and auto mode's classifier sees it. |
 | `kubectl-guard:inline-*` | Auto mode drops interpreter allow wildcards such as `Bash(python3:*)`, so the classifier sees an inline script this guard cannot read. |
 | `network-guard:` each ask but one | No allow rule covers curl, wget, scp, rsync or sftp, so the classifier sees each call. |
-| `rm-guard:rf-outside-scratch` | `rm` has no allow rule, so the classifier sees it. |
 | `peer-redirect:redirect-uds` | Not a guard: it removes a prompt, so shadowing it leaves Claude Code's own `isolatePeerMachines` prompt. Auto mode's classifier refused 4 of 5 resends to a `uds:` path named only in a hook's deny (headless haiku, CLI 2.1.330, 2026-11-22; [permissions.md](permissions.md)). |
 
 kubectl-guard's other verb rules left the list at step 9 (2026-12-17). On one Mac, from
@@ -40,6 +39,12 @@ a shell, ssh or xargs, where no native ask rule matches. So `mutating-verb`,
 `unknown-verb` stays off in auto mode: 27 of its 35 hits ran, mostly on words that
 were no verb. Elsewhere it asks, since it also catches a change whose verb the guard
 misreads (`kubectl --grace-period 0 delete`) inside an allowed `python3 -c`.
+
+rm-guard's `rf-outside-scratch` left at step 9 too (2026-12-17), and is gone: it
+denied every `rm -rf` outside the session's scratch folder. Over the same days the
+classifier let 314 of 353 such calls on two Macs run, most in job, temp or build
+folders; about 19 touched home, `~/.claude` or another part of the disk. A recursive
+`rm` of a folder near the top of home, or in `~/.claude`, now asks in every mode.
 
 interpreter-guard left the list at step 9 (2026-12-01): on its shadow log, the
 classifier allowed 75 of its 99 would-be asks on the personal machine, and a
@@ -81,7 +86,7 @@ These stay live:
 - every guard not named above.
 
 A shadowed hit does not end its guard. The guard goes on as if the rule were
-not there, so `rm -rf build; rm -rf ~` still denies on `~`.
+not there, so a shadowed `scp` before a `curl … | sh` still denies on the pipe.
 
 `~/.claude/hooks/bash-guards.skip` still wins: a skipped guard does not run,
 so it writes nothing to the log either.
