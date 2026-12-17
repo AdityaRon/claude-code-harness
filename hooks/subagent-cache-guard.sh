@@ -53,11 +53,11 @@ if [[ "$INPUT" != *'"agent_id"'* ]]; then   # a main session
   [[ "$INPUT" == *SendMessage* ]] && resume_notice
   exit 0
 fi
-# Split on "|", not tab: a tab-split read drops an empty first field, and a
-# tool's own arguments can carry an "agent_id" (the Webflow MCP does), so a
-# main-session call once counted as agent "PreToolUse". The id check below
-# rejects "|", and an empty id exits there.
-IFS='|' read -r AGENT EVENT TPATH < <(jq_get '(.agent_id // "") + "|" + (.hook_event_name // "") + "|" + (.agent_transcript_path // "")')
+# The event comes first: a tab-split read drops an empty first field, and the id is
+# empty when only a tool's arguments hold an "agent_id" (the Webflow MCP's do), so
+# such a main-session call once counted as agent "PreToolUse". @tsv escapes a tab or
+# newline in the id, which the check below then rejects.
+IFS=$'\t' read -r EVENT AGENT TPATH < <(jq_get '[.hook_event_name // "", .agent_id // "", .agent_transcript_path // ""] | @tsv')
 [[ "$AGENT" =~ $ID_RE && "$AGENT" != .* ]] || exit 0
 
 MAX=${CLAUDE_SUBAGENT_MAX_COLD_STARTS:-5}
