@@ -10,8 +10,8 @@ mkdir -p "$S" "$TMPDIR"
 PASS=0; FAIL=0
 
 check() {
-  local label="$1" expect="$2" cmd="$3" cwd="${4:-$TMP}" got out rc
-  out=$(jq -nc --arg c "$cmd" --arg d "$cwd" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d}' \
+  local label="$1" expect="$2" cmd="$3" cwd="${4:-$TMP}" mode="${MODE:-auto}" got out rc
+  out=$(jq -nc --arg c "$cmd" --arg d "$cwd" --arg m "$mode" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,permission_mode:$m}' \
     | bash "$HOOK" 2>/dev/null); rc=$?
   got=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // "allow"' 2>/dev/null)
   [[ -z "$got" ]] && got=allow
@@ -122,6 +122,25 @@ check "and rm -rf ~ after: deny"  deny 'python3 ~/.claude/disk-space.py prune --
 check "rm -rf ~, both in a comment" deny 'rm -rf ~ # disk-space.py --apply'
 check "rm -rf / first: deny"      deny 'rm -rf / && python3 disk-space.py clone --apply x y'
 check "a scratch rm -rf, then it" ask 'rm -rf "$CLAUDE_JOB_DIR/tmp/x" && python3 ~/.claude/disk-space.py prune --apply x'
+
+echo ""
+echo "=== outside auto mode the rest asks: no classifier, and an inline script runs on Bash(python3:*) ==="
+for MODE in default acceptEdits bypassPermissions; do
+  check "$MODE: relative, in a repo"          ask 'rm -rf build' "$HOME/code/repo"
+  check "$MODE: a variable set elsewhere"     ask 'rm -rf "$X/y"' "$HOME"
+  check "$MODE: no target: xargs"             ask 'find . -name "*.o" | xargs rm -rf' "$HOME"
+  check "$MODE: an inline script, relative"   ask $'python3 -c "import os; os.chdir(os.path.expanduser(\'~\')); os.system(\'rm -rf Documents\')"' /opt/w
+  check "$MODE: a glob over worktrees"        ask 'rm -rf ~/.claude/worktrees/*'
+  check "$MODE: \\$PWD"                        ask 'rm -rf "$PWD"' "$HOME"
+  check "$MODE: still denies home"            deny 'rm -rf ~'
+  check "$MODE: an ask, then home: deny"      deny 'rm -rf build; rm -rf ~' "$HOME/code/repo"
+  check "$MODE: not recursive"                allow 'rm -f ~/notes.txt'
+done
+unset MODE
+r=$(jq -nc '{tool_name:"Bash",tool_input:{command:"rm -rf ~/x; rm -rf /opt/y"},cwd:"/",permission_mode:"default"}' | bash "$HOOK" 2>/dev/null)
+[[ "$r" == *"This removes $HOME/x and everything in it."* ]] && { echo "  OK: a near-home ask's reason comes first"; PASS=$((PASS+1)); } \
+  || { echo "  FAIL: a near-home ask's reason comes first  [$r]"; FAIL=$((FAIL+1)); }
+check "auto: every dotfile in home"         deny 'rm -rf ~/.*'
 
 echo ""
 echo "=== not a recursive remove: untouched ==="

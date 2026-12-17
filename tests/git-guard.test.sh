@@ -827,6 +827,8 @@ check "subcommand from backticks"             ask   'git `cat sub` origin main'
 check "two heredoc openers on one line"       ask   'git log <<A <<B'
 check "a (( that is two subshells"            ask   '((git log) )'
 check "python joins a force push with +"      deny  "python3 -c \"import os; os.system('git pu' + 'sh --force origin main')\""
+# A shell-out's ask is held to the end of the run (ask_at_end), so a deny after it wins.
+check "a script's ask, then a hard reset: deny" deny  "python3 -c \"import os; os.system('git stash drop')\"; git reset --hard"
 check "node joins a force push with +"        deny  "node -e \"require('child_process').execSync('git pu' + 'sh --force origin main')\""
 check "ruby joins a force push with +"        deny  "ruby -e \"system('git pu' + 'sh --force origin main')\""
 check "bun joins a force push with +"         deny  "bun -e \"require('child_process').execSync('git pu' + 'sh --force origin main')\""

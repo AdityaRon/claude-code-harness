@@ -2,7 +2,7 @@
 # Recursive remove guard, replacing the Bash(rm -rf:*) deny rules, which matched one
 # spelling. A recursive rm of home, root or a top-level folder denies. One of a folder
 # near the top of home, or in ~/.claude, asks. Any other, and a target this guard cannot
-# read, is left to Claude Code: rm has no allow rule (#237 step 9).
+# read, asks too (rf-elsewhere), but in auto mode, where the classifier sees it (#237 step 9).
 if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   # dirname "$0", with no process
 
 read_input
@@ -72,6 +72,7 @@ catastrophic() {
   # shellcheck disable=SC2088  # literal targets as typed, not paths to expand
   case "$t" in
     ''|'~'|'$HOME'|'${HOME}'|'.'|'..'|'*'|'./*'|'../*'|'~/*'|'$HOME/*'|'${HOME}/*'|'/*') return 0 ;;
+    '~/.*'|'$HOME/.*'|'${HOME}/.*') return 0 ;;   # every dotfile: .ssh, .claude, .config
   esac
   [[ "$t" =~ ^/[^/]*$ ]] && return 0          # / and every top-level folder
   [[ "$t" == "$HOME" || "$t" == "${HOME%/*}" ]] && return 0
@@ -107,6 +108,7 @@ near_home() {
   esac
 }
 
+ELSEWHERE=0   # a recursive rm of a target that neither denies nor asks above
 while IFS= read -r seg; do
   seg="${seg#"${seg%%[![:space:]]*}"}"
   cut=0; [[ "$seg" == *"$CUT" ]] && { cut=1; seg="${seg%"$CUT"}"; }
@@ -143,6 +145,7 @@ while IFS= read -r seg; do
     c=${a%%[\);]*}; [[ "$c" != "$a" && -n "$c" ]] && targets+=("$c")
   done
   [[ $rec -eq 1 ]] || continue
+  [[ ${#targets[@]} -gt 0 ]] || ELSEWHERE=1   # `xargs rm -rf`: no target to read
   for t in ${targets[@]+"${targets[@]}"}; do
     # As typed (`.`, `*`), and as it resolves: `D=~; rm -rf "$D"`, `cd / && rm -rf usr`.
     abs_path "$(expand_var "$t")"
@@ -151,7 +154,18 @@ while IFS= read -r seg; do
       exit 0
     fi
     # Held to the end, so a catastrophic target later in the command still denies.
-    near_home "$ABS" && ask_at_end "This removes $ABS and everything in it. Check that it is the folder you mean and that nothing in it is needed."
+    if near_home "$ABS"; then
+      ask_at_end "This removes $ABS and everything in it. Check that it is the folder you mean and that nothing in it is needed."
+    else
+      ELSEWHERE=1
+    fi
   done
 done <<<"$SEGS"
+# Claude Code's own prompt for rm sees only an rm it parses: not one in an inline script,
+# which Bash(python3:*) allows, and none at all in bypassPermissions. Auto mode drops
+# interpreter allow rules, so there the classifier sees each of these (hooks/lib/shadow.sh).
+if [[ $ELSEWHERE == 1 ]]; then
+  why="A recursive rm this guard cannot place, or of a folder deeper than two levels under home. Check what it removes before approving."
+  shadow_hit ask rf-elsewhere "$why" || ask_at_end "$why"
+fi
 rm_allow

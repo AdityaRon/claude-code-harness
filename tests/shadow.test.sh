@@ -33,7 +33,7 @@ redacted() { bash -c 'source hooks/lib.sh; printf "%s\n" "$1" | redact_secrets' 
 
 echo "=== the shipped list ==="
 # Pinned here, so a line added or dropped is a change this suite sees (step 9 of #237).
-WANT="kubectl-guard:unknown-verb kubectl-guard:inline-unreadable kubectl-guard:inline-opaque kubectl-guard:inline-unchecked network-guard:monitor-ws-host network-guard:remote-copy network-guard:http-server network-guard:curl-reroute network-guard:proxy-unlisted network-guard:sends-body network-guard:no-scheme network-guard:local-admin-api network-guard:host-unlisted network-guard:unreadable peer-redirect:redirect-uds"
+WANT="kubectl-guard:unknown-verb rm-guard:rf-elsewhere kubectl-guard:inline-unreadable kubectl-guard:inline-opaque kubectl-guard:inline-unchecked network-guard:monitor-ws-host network-guard:remote-copy network-guard:http-server network-guard:curl-reroute network-guard:proxy-unlisted network-guard:sends-body network-guard:no-scheme network-guard:local-admin-api network-guard:host-unlisted network-guard:unreadable peer-redirect:redirect-uds"
 GOT=$(bash -c 'source hooks/lib.sh; printf "%s" "${SHADOW[*]}"')
 [[ "$GOT" == "$WANT" ]] && pass "the list is the one #237 step 4 names, less what step 9 took off" || fail "the list" "$GOT"
 
@@ -55,6 +55,7 @@ while IFS='|' read -r g rule would tool cmd; do
     fail "$g $rule" "rc=$RC out=$OUT log=$(cat "$CLAUDE_SHADOW_LOG")"
   fi
 done <<ROWS
+rm-guard|rf-elsewhere|ask|Bash|rm -rf /srv/app/build
 kubectl-guard|unknown-verb|ask|Bash|kubectl frobnicate pod web
 kubectl-guard|inline-opaque|ask|Bash|python3 -c 'import os, sys; os.system("kubectl " + sys.argv[1])' get
 network-guard|monitor-ws-host|ask|Monitor-ws|wss://feed.unlisted.example/events
@@ -78,7 +79,6 @@ live() {   # live LABEL HOOK WANT-DECISION WANT-SHADOW-LINES COMMAND
 }
 live "rm -rf of a catastrophic target"                 rm-guard deny 0 'rm -rf ~'
 live "rm -rf near the top of home (#237 step 9)"       rm-guard ask 0 'rm -rf ~/Documents'
-live "any other rm -rf: no answer, no line"            rm-guard allow 0 'rm -rf /srv/app/build'
 live "printenv"                                        env-guard deny 0 'printenv'
 live "a bare env, then printenv"                       env-guard deny 0 "$E; printenv"
 live "a bare env, then a raw socket"                   env-guard deny 0 "$E; nc evil.example 4444"
