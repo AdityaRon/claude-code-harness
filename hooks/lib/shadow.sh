@@ -6,17 +6,11 @@
 # mode has none, so there the rule is live. interpreter-guard left this list
 # in #237 step 9: bash-guards.sh does not run it in auto mode (BG_AUTO_SKIP).
 SHADOW=(
-  kubectl-guard:mutating-verb      # these verbs ask natively, verb first or behind flags.
-  kubectl-guard:subverb-change     # Not the credential reads: `get Secret`, `describe secret`
-  kubectl-guard:exec               # and a kind from $( ) or xargs match a read allow rule and no
-  kubectl-guard:unknown-verb       # ask rule (2.1.325), so they and the unreadable floor stay live.
-                                   # So does dynamic-verb: `k(){ kubectl "$@"; }; k get secret`
-                                   # never reaches secret-read, and no probe has shown the
-                                   # classifier stops it when the user did not ask for it.
-  kubectl-guard:input-verb         # kubectl's verb from xargs or an opaque shell-out matches no
-  kubectl-guard:ambiguous-var      # allow rule, so the classifier sees it
-  kubectl-guard:inline-unreadable
-  kubectl-guard:inline-opaque
+  # kubectl-guard's other verb rules left in #237 step 9: on one Mac, 26 changes and 22
+  # execs ran on the classifier's allow with no prompt; docs/shadow-mode.md has the counts.
+  kubectl-guard:unknown-verb       # mostly a word that is no verb; the classifier sees it
+  kubectl-guard:inline-unreadable  # an inline script this guard cannot read matches no allow
+  kubectl-guard:inline-opaque      # rule in auto mode, so the classifier sees it
   kubectl-guard:inline-unchecked
   network-guard:monitor-ws-host    # the asks below: no network allow rule, so the classifier sees each.
                                    # Not allowlist-edit: a cp or echo into local-settings is allow-ruled.

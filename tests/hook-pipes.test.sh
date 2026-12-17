@@ -95,7 +95,7 @@ PY
     || fail "$guard ($id)" "want=$want got=$got stderr=$(head -3 "$TMP/err")"
 done <<'ROWS'
 git-guard friction-hole-git-bang deny
-kubectl-guard friction-pin-kubectl-write-then-run allow
+kubectl-guard friction-pin-kubectl-write-then-run ask
 network-guard friction-ok-net-heredoc-assign-md deny
 interpreter-guard friction-hole-interp-if ask
 env-guard bash-curl-gh-api allow

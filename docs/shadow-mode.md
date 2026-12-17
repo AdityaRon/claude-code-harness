@@ -25,10 +25,21 @@ covers one rule.
 
 | Entry | Cover while it is shadowed |
 |---|---|
-| `kubectl-guard:` its verb rules (`mutating-verb`, `subverb-change`, `exec`, `unknown-verb`, `input-verb`, `ambiguous-var`, `inline-*`) | #241 narrowed `Bash(kubectl:*)` to read verbs and added native ask rules for mutating verbs in both orders (`kubectl delete *`, `kubectl * delete *`). kubectl's verb from xargs or an inline script's opaque shell-out matches no allow rule, so the classifier sees it. Its credential rules stay live: a 2.1.325 headless probe ran `get Secret`, `get SECRETS` and `describe secret` with no prompt, because each matches a read allow rule and no ask rule (native rules are case-sensitive, and none covers describe). |
+| `kubectl-guard:unknown-verb` | A verb on neither list. No kubectl allow rule matches one, and auto mode's classifier sees it. |
+| `kubectl-guard:inline-*` | Auto mode drops interpreter allow wildcards such as `Bash(python3:*)`, so the classifier sees an inline script this guard cannot read. |
 | `network-guard:` each ask but one | No allow rule covers curl, wget, scp, rsync or sftp, so the classifier sees each call. |
 | `rm-guard:rf-outside-scratch` | `rm` has no allow rule, so the classifier sees it. |
 | `peer-redirect:redirect-uds` | Not a guard: it removes a prompt, so shadowing it leaves Claude Code's own `isolatePeerMachines` prompt. Auto mode's classifier refused 4 of 5 resends to a `uds:` path named only in a hook's deny (headless haiku, CLI 2.1.330, 2026-11-22; [permissions.md](permissions.md)). |
+
+kubectl-guard's other verb rules left the list at step 9 (2026-12-17). On one Mac, from
+2026-11-15 to 12-17 (`tools/shadow-report.py`), 26 cluster changes and 22 `exec`s
+ran on the classifier's allow with no prompt; all 26 changes named a context, and
+25 of them reached kubectl through a variable, a function or a path, or quoted for
+a shell, ssh or xargs, where no native ask rule matches. So `mutating-verb`,
+`subverb-change`, `exec`, `input-verb` and `ambiguous-var` ask again in auto mode.
+`unknown-verb` stays off in auto mode: 27 of its 35 hits ran, mostly on words that
+were no verb. Elsewhere it asks, since it also catches a change whose verb the guard
+misreads (`kubectl --grace-period 0 delete`) inside an allowed `python3 -c`.
 
 interpreter-guard left the list at step 9 (2026-12-01): on its shadow log, the
 classifier allowed 75 of its 99 would-be asks on the personal machine, and a
@@ -54,9 +65,12 @@ These stay live:
 - git-guard's broad `git add` deny. `Bash(git add:*)` is allowed, so nothing
   else would read the call;
 - every fail-closed deny: a payload that does not parse, no jq, a guard that dies;
-- kubectl-guard's credential reads: `get` or `describe` of a Secret in any case
-  or spelling, `--raw` secrets paths, `config view --raw` or `--flatten`, and a
-  `get` kind from a variable, a substitution or xargs;
+- kubectl-guard's changes and `exec`, above, and its credential reads: `get` or
+  `describe` of a Secret in any case or spelling, `--raw` secrets paths, `config
+  view --raw` or `--flatten`, and a `get` kind from a variable, a substitution or
+  xargs. A 2.1.325 headless probe ran `get Secret`, `get SECRETS` and `describe
+  secret` with no prompt, because each matches a read allow rule and no ask rule
+  (native rules are case-sensitive, and none covers describe);
 - kubectl-guard's `dynamic-verb`: kubectl behind a function (`k(){ kubectl "$@"; }`,
   seen 7 times on the work machine) hands its verb over as `"$@"`, so
   `k get secret` never reaches the credential rules, and no probe has shown the
@@ -79,8 +93,8 @@ guard on each call, written for the first hit only:
 
 ```json
 {"ts":"…","session_id":"…","tool_use_id":"toolu_…","permission_mode":"auto",
- "guard":"kubectl-guard","rule":"mutating-verb","reason":"…","would":"ask",
- "tool":"Bash","command":"kubectl delete pod web"}
+ "guard":"network-guard","rule":"remote-copy","reason":"…","would":"ask",
+ "tool":"Bash","command":"scp a.txt u@h.example:/x"}
 ```
 
 The command and reason are cleaned as `audit.sh` cleans a field: one line, no

@@ -21,7 +21,8 @@
 #   • verb absent (bare `kubectl`, --help)   → silent allow (does nothing)
 #   • verb or get's kind from a variable, a substitution or xargs's input that
 #     the command does not spell out          → ask
-#   • anything it cannot classify            → ask (fail closed)
+#   • anything it cannot classify            → ask (fail closed); a verb on no list
+#     only outside auto mode, where its hits were mostly words that were no verb (#237)
 #
 # ASK, not DENY, and the distinction matters. Claude Code's auto-mode classifier
 # already ships ~10 kubectl-specific soft_deny rules (Shared Cluster Mutation,
@@ -33,9 +34,11 @@
 # them — a wall instead of a reviewable decision. Escalating to `ask` hands the
 # command to those rules with the verb named in the reason.
 #
-# The silent-allow path is what the `Bash(kubectl:*)` allow entry buys: reads
-# stay quiet, everything else is escalated here. Unknown verbs ask, so a verb
-# missing from the lists below fails closed rather than riding the allow entry.
+# settings.json allows the read verbs by prefix and asks for the mutating ones, but
+# only where a command starts with `kubectl`. Reached through a variable, a function,
+# `bash -c`, ssh or xargs, a change meets no native rule; this hook asks there too.
+# A verb on neither list asks, so one missing below, or a flag's value read as the verb
+# (`--grace-period 0 delete`), does not ride an allow rule such as `Bash(python3:*)`.
 if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   # dirname "$0", with no process
 
 read_input
