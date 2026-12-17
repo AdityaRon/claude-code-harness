@@ -6,6 +6,7 @@
 # rule decides. Delete a line to have that rule decide in auto mode too. A guard
 # left out of auto mode whole is bash-guards.sh's BG_AUTO_SKIP.
 AUTO_OFF=(
+  rm-guard:rf-elsewhere            # rm has no allow rule, and auto mode drops Bash(python3:*)
   kubectl-guard:unknown-verb       # mostly a word that is no verb; the classifier sees it
   kubectl-guard:inline-unreadable  # auto mode drops interpreter allow rules, so the
   kubectl-guard:inline-opaque      # classifier sees an inline script this guard cannot read

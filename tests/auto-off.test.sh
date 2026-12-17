@@ -32,7 +32,7 @@ guard_lines() { grep -c ' | GUARD | ' "$CLAUDE_AUDIT_LOG" 2>/dev/null || true; }
 
 echo "=== the shipped list ==="
 # Pinned here, so a line added or dropped is a change this suite sees (#237 step 9).
-WANT="kubectl-guard:unknown-verb kubectl-guard:inline-unreadable kubectl-guard:inline-opaque kubectl-guard:inline-unchecked network-guard:monitor-ws-host network-guard:remote-copy network-guard:http-server network-guard:curl-reroute network-guard:proxy-unlisted network-guard:sends-body network-guard:no-scheme network-guard:host-unlisted network-guard:unreadable"
+WANT="rm-guard:rf-elsewhere kubectl-guard:unknown-verb kubectl-guard:inline-unreadable kubectl-guard:inline-opaque kubectl-guard:inline-unchecked network-guard:monitor-ws-host network-guard:remote-copy network-guard:http-server network-guard:curl-reroute network-guard:proxy-unlisted network-guard:sends-body network-guard:no-scheme network-guard:host-unlisted network-guard:unreadable"
 GOT=$(bash -c 'source hooks/lib.sh; printf "%s" "${AUTO_OFF[*]}"')
 [[ "$GOT" == "$WANT" ]] && pass "the list is the one #237 step 9 left" || fail "the list" "$GOT"
 
@@ -56,6 +56,7 @@ while IFS='|' read -r hd g rule tool depth frag cmd; do
       && pass "$g $rule, $m: its ask" || fail "$g $rule, $m" "rc=$RC out=$OUT"
   done
 done <<ROWS
+hooks|rm-guard|rf-elsewhere|Bash|0|A recursive rm this guard cannot place|rm -rf /srv/app/build
 hooks|kubectl-guard|unknown-verb|Bash|0|is not on the read-only list|kubectl frobnicate pod web
 $TMP/unread|kubectl-guard|inline-unreadable|Bash|0|could not read the command's inline script|$SHELLOUT
 hooks|kubectl-guard|inline-opaque|Bash|0|hands a shell-out a command built from a value|python3 -c 'import os, sys; os.system("kubectl " + sys.argv[1])' get

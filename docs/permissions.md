@@ -109,8 +109,11 @@ These decide in every mode:
 - network-guard's `local-admin-api` ask: curl or wget to a local admin API on this
   machine (kubectl proxy, Docker, Vault or Kubernetes paths), which can return
   cluster or host credentials. It left the list at step 9 (2026-12-17);
-- rm-guard's denies on catastrophic targets (`/`, `~`, `.`, a top-level folder),
-  and its ask on a recursive `rm` of a folder near the top of home or in `~/.claude`;
+- rm-guard's denies on catastrophic targets (`/`, `~`, every dotfile in home, `.`,
+  a top-level folder), and its ask on a recursive `rm` of a folder near the top of
+  home or in `~/.claude`. Any other recursive `rm` asks too but in auto mode
+  (`rf-elsewhere`, on the list): outside it an `rm` in `python3 -c` runs on
+  `Bash(python3:*)`, and bypassPermissions asks nothing;
 - every env-guard deny (`printenv`, `export -p`, reading `.env`, `nc`, …). A bare
   `env` was off in auto mode until step 9 restored it: there the classifier ran an
   `env | grep | sed` that printed a session token, 1 of 10 would-be denies on one
