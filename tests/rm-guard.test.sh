@@ -84,13 +84,13 @@ check "a .. in the path"           allow 'rm -rf ~/.claude/../x'
 check "cd .. then relative"        allow 'cd .. && rm -rf x' "$HOME"
 check "cd - then relative"         allow 'cd - && rm -rf x' "$HOME"
 # A value a substitution cut is unknown: not empty (the cwd), not /tmp, not home.
-check "D=\$(mktemp -d)"            allow 'D=$(mktemp -d); rm -rf "$D"' "$HOME/Desktop"
-check "D=\"\$(mktemp -d)\""        allow 'D="$(mktemp -d)"; ls; rm -rf "$D"' "$HOME/Desktop"
-check "D=\`mktemp -d\`"            allow 'D=`mktemp -d`; rm -rf "$D"' "$HOME/Desktop"
-check "a file in a mktemp -d"      allow 'D=$(mktemp -d); rm -rf "$D/x"' "$HOME/Desktop"
+check "D=\$(newdir)"            allow 'D=$(newdir); rm -rf "$D"' "$HOME/Desktop"
+check "D=\"\$(newdir)\""        allow 'D="$(newdir)"; ls; rm -rf "$D"' "$HOME/Desktop"
+check "D=\`newdir\`"            allow 'D=`newdir`; rm -rf "$D"' "$HOME/Desktop"
+check "a file in a newdir"      allow 'D=$(newdir); rm -rf "$D/x"' "$HOME/Desktop"
 check "/tmp/\$(uuidgen)"           allow 'D=/tmp/$(uuidgen); rm -rf "$D"'
 check "\$HOME/\$(basename x)"      allow 'D="$HOME/$(basename x)"; rm -rf "$D"'
-check "home, then a substitution"  allow 'D=~; D=$(mktemp -d); rm -rf "$D"' "$HOME/Desktop"
+check "home, then a substitution"  allow 'D=~; D=$(newdir); rm -rf "$D"' "$HOME/Desktop"
 check "an empty value"             allow 'D=; rm -rf "$D"' "$HOME/Desktop"
 check "HOME set by the command"    allow 'HOME=/srv/h; rm -rf "$HOME/x"'
 check "no target: xargs"           allow 'find . -name "*.o" | xargs rm -rf' "$HOME"

