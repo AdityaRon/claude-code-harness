@@ -6,8 +6,9 @@
 # mode has none, so there the rule is live. interpreter-guard left this list
 # in #237 step 9: bash-guards.sh does not run it in auto mode (BG_AUTO_SKIP).
 SHADOW=(
-  # kubectl-guard's verb rules left in #237 step 9: on one Mac, 48 changes and execs ran on
-  # the classifier's allow with no prompt, nearly all in a spelling no native ask rule reads.
+  # kubectl-guard's other verb rules left in #237 step 9: on one Mac, 26 changes and 22
+  # execs ran on the classifier's allow with no prompt; docs/shadow-mode.md has the counts.
+  kubectl-guard:unknown-verb       # mostly a word that is no verb; the classifier sees it
   kubectl-guard:inline-unreadable  # an inline script this guard cannot read matches no allow
   kubectl-guard:inline-opaque      # rule in auto mode, so the classifier sees it
   kubectl-guard:inline-unchecked

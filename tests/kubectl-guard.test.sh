@@ -142,8 +142,10 @@ check "describe CRD is a read"    allow 'kubectl describe secretproviderclass va
 echo ""
 
 echo "=== unknown / absent verbs ==="
-check "an unlisted subcommand (a plugin) is left to the native prompt or the classifier" allow 'kubectl frobnicate widgets'
-check "a mutating verb after an unlisted one still asks" ask 'kubectl frobnicate widgets; kubectl delete pod a'
+check "unknown subcommand fails closed" 'shadowed ask' 'kubectl frobnicate widgets'
+check "a mutating verb after an unknown one asks" ask 'kubectl frobnicate widgets; kubectl delete pod a'
+check "a flag's value read as the verb" 'shadowed ask' 'kubectl --grace-period 0 delete pod web'
+check "a quoted flag value with a space" 'shadowed ask' "kubectl --kubeconfig '/a b/c' delete pod web"
 check "bare kubectl"                    allow 'kubectl'
 check "kubectl --help"                  allow 'kubectl --help'
 check "no kubectl at all"               allow 'git status --short'

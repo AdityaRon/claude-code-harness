@@ -33,7 +33,7 @@ redacted() { bash -c 'source hooks/lib.sh; printf "%s\n" "$1" | redact_secrets' 
 
 echo "=== the shipped list ==="
 # Pinned here, so a line added or dropped is a change this suite sees (step 9 of #237).
-WANT="kubectl-guard:inline-unreadable kubectl-guard:inline-opaque kubectl-guard:inline-unchecked network-guard:monitor-ws-host network-guard:remote-copy network-guard:http-server network-guard:curl-reroute network-guard:proxy-unlisted network-guard:sends-body network-guard:no-scheme network-guard:local-admin-api network-guard:host-unlisted network-guard:unreadable rm-guard:rf-outside-scratch peer-redirect:redirect-uds"
+WANT="kubectl-guard:unknown-verb kubectl-guard:inline-unreadable kubectl-guard:inline-opaque kubectl-guard:inline-unchecked network-guard:monitor-ws-host network-guard:remote-copy network-guard:http-server network-guard:curl-reroute network-guard:proxy-unlisted network-guard:sends-body network-guard:no-scheme network-guard:local-admin-api network-guard:host-unlisted network-guard:unreadable rm-guard:rf-outside-scratch peer-redirect:redirect-uds"
 GOT=$(bash -c 'source hooks/lib.sh; printf "%s" "${SHADOW[*]}"')
 [[ "$GOT" == "$WANT" ]] && pass "the list is the one #237 step 4 names, less what step 9 took off" || fail "the list" "$GOT"
 
@@ -55,6 +55,7 @@ while IFS='|' read -r g rule would tool cmd; do
     fail "$g $rule" "rc=$RC out=$OUT log=$(cat "$CLAUDE_SHADOW_LOG")"
   fi
 done <<ROWS
+kubectl-guard|unknown-verb|ask|Bash|kubectl frobnicate pod web
 kubectl-guard|inline-opaque|ask|Bash|python3 -c 'import os, sys; os.system("kubectl " + sys.argv[1])' get
 network-guard|monitor-ws-host|ask|Monitor-ws|wss://feed.unlisted.example/events
 network-guard|remote-copy|ask|Bash|scp notes.txt user@host.example:/srv/
@@ -102,7 +103,7 @@ live "a context change"                                kubectl-guard ask 0 'kube
 live "kubectl exec"                                    kubectl-guard ask 0 'kubectl exec -it web -- sh'
 live "a verb from xargs"                               kubectl-guard ask 0 'echo delete | xargs kubectl'
 live "kubectl or not, by a variable"                   kubectl-guard ask 0 'K=kubectl; [ -n "$X" ] && K=echo; $K get pods'
-live "a verb on no list: no answer, no line"           kubectl-guard allow 0 'kubectl frobnicate pod web'
+live "an unknown verb, then a delete"                  kubectl-guard ask 1 'kubectl frobnicate a; kubectl delete pod b'
 live "an unreadable kubectl keeps kubectl-guard's floor" kubectl-guard ask 0 "$UNREAD ; kubectl get pods"
 live "kubectl behind a function"                       kubectl-guard ask 0 'k(){ kubectl "$@"; }; k get secret db -o yaml'
 run bash-guards "$(call Bash "python3 -c 'import os; os.system(\"rm -rf ~/\")'")"
@@ -178,6 +179,7 @@ moded "auto: interpreter-guard run alone asks, unshadowed"     auto interpreter-
 moded "no permission_mode (older Claude Code, the bench): shadowed" none network-guard allow 1 'scp a.txt u@h.example:/x'
 moded "through bash-guards.sh: the preset's mode"              default bash-guards ask 0 'scp a.txt u@h.example:/x'
 moded "default: the joined pass sees the mode"                 default rm-guard deny 0 $'echo "a\nb"; rm -rf build'
+moded "default: an unknown verb in an inline shell-out asks"   default kubectl-guard ask 0 "python3 -c 'import os; os.system(\"kubectl --grace-period 0 delete pod web\")'"
 moded "default: an inline shell-out's run sees the mode"       default rm-guard deny 0 "$PYRM"
 
 echo ""

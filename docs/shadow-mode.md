@@ -25,19 +25,21 @@ covers one rule.
 
 | Entry | Cover while it is shadowed |
 |---|---|
+| `kubectl-guard:unknown-verb` | A verb on neither list. No kubectl allow rule matches one, and auto mode's classifier sees it. |
 | `kubectl-guard:inline-*` | Auto mode drops interpreter allow wildcards such as `Bash(python3:*)`, so the classifier sees an inline script this guard cannot read. |
 | `network-guard:` each ask but one | No allow rule covers curl, wget, scp, rsync or sftp, so the classifier sees each call. |
 | `rm-guard:rf-outside-scratch` | `rm` has no allow rule, so the classifier sees it. |
 | `peer-redirect:redirect-uds` | Not a guard: it removes a prompt, so shadowing it leaves Claude Code's own `isolatePeerMachines` prompt. Auto mode's classifier refused 4 of 5 resends to a `uds:` path named only in a hook's deny (headless haiku, CLI 2.1.330, 2026-11-22; [permissions.md](permissions.md)). |
 
-kubectl-guard's verb rules left the list at step 9 (2026-12-17). On one Mac, from
+kubectl-guard's other verb rules left the list at step 9 (2026-12-17). On one Mac, from
 2026-11-15 to 12-17 (`tools/shadow-report.py`), 26 cluster changes and 22 `exec`s
 ran on the classifier's allow with no prompt; all 26 changes named a context, and
 25 of them reached kubectl through a variable, a function or a path, or quoted for
 a shell, ssh or xargs, where no native ask rule matches. So `mutating-verb`,
 `subverb-change`, `exec`, `input-verb` and `ambiguous-var` ask again in auto mode.
-`unknown-verb` is gone: 27 of its 35 hits ran, mostly on words that were no verb,
-and a verb on no list matches no allow rule either.
+`unknown-verb` stays off in auto mode: 27 of its 35 hits ran, mostly on words that
+were no verb. Elsewhere it asks, since it also catches a change whose verb the guard
+misreads (`kubectl --grace-period 0 delete`) inside an allowed `python3 -c`.
 
 interpreter-guard left the list at step 9 (2026-12-01): on its shadow log, the
 classifier allowed 75 of its 99 would-be asks on the personal machine, and a
