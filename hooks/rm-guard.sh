@@ -2,7 +2,7 @@
 # Recursive remove guard, replacing the Bash(rm -rf:*) deny rules, which matched one
 # spelling. A recursive rm of home, root or a top-level folder denies. One of a folder
 # near the top of home, or in ~/.claude, asks. Any other, and a target this guard cannot
-# read, asks too (rf-elsewhere), but in auto mode, where the classifier sees it (#237 step 9).
+# read, asks too (rf-elsewhere) except in auto mode, where the classifier sees it (#237 step 9).
 if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   # dirname "$0", with no process
 
 read_input
@@ -74,6 +74,7 @@ catastrophic() {
     ''|'~'|'$HOME'|'${HOME}'|'.'|'..'|'*'|'./*'|'../*'|'~/*'|'$HOME/*'|'${HOME}/*'|'/*') return 0 ;;
     '~/.*'|'$HOME/.*'|'${HOME}/.*') return 0 ;;   # every dotfile: .ssh, .claude, .config
   esac
+  [[ "$t" == "$HOME/.*" ]] && return 0          # the same, resolved: `cd ~ && rm -rf .*`
   [[ "$t" =~ ^/[^/]*$ ]] && return 0          # / and every top-level folder
   [[ "$t" == "$HOME" || "$t" == "${HOME%/*}" ]] && return 0
   return 1

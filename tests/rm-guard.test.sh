@@ -131,7 +131,7 @@ for MODE in default acceptEdits bypassPermissions; do
   check "$MODE: no target: xargs"             ask 'find . -name "*.o" | xargs rm -rf' "$HOME"
   check "$MODE: an inline script, relative"   ask $'python3 -c "import os; os.chdir(os.path.expanduser(\'~\')); os.system(\'rm -rf Documents\')"' /opt/w
   check "$MODE: a glob over worktrees"        ask 'rm -rf ~/.claude/worktrees/*'
-  check "$MODE: \\$PWD"                        ask 'rm -rf "$PWD"' "$HOME"
+  check "$MODE: \$PWD"                         ask 'rm -rf "$PWD"' "$HOME"
   check "$MODE: still denies home"            deny 'rm -rf ~'
   check "$MODE: an ask, then home: deny"      deny 'rm -rf build; rm -rf ~' "$HOME/code/repo"
   check "$MODE: not recursive"                allow 'rm -f ~/notes.txt'
@@ -141,6 +141,11 @@ r=$(jq -nc '{tool_name:"Bash",tool_input:{command:"rm -rf ~/x; rm -rf /opt/y"},c
 [[ "$r" == *"This removes $HOME/x and everything in it."* ]] && { echo "  OK: a near-home ask's reason comes first"; PASS=$((PASS+1)); } \
   || { echo "  FAIL: a near-home ask's reason comes first  [$r]"; FAIL=$((FAIL+1)); }
 check "auto: every dotfile in home"         deny 'rm -rf ~/.*'
+check "auto: .* from home"                  deny 'rm -rf .*' "$HOME"
+check "auto: cd ~, then .*"                 deny 'cd ~ && rm -rf .*'
+check "auto: D=~, then \$D/.*"              deny 'D=~; rm -rf "$D"/.*'
+check "auto: home's path, then /.*"         deny "rm -rf $HOME/.*"
+check "auto: .* one folder down asks"       ask 'rm -rf .*' "$HOME/code"
 
 echo ""
 echo "=== not a recursive remove: untouched ==="
