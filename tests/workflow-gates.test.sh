@@ -283,6 +283,8 @@ mode_case 1 0 "$TMP/daily-step.sh"
 [ "$MODES|$OUT" = "auto:random default:77 |rc=1" ] && pass "an auto-mode failure is the daily run's rc when default mode passes" || fail "daily auto fails" "[$MODES|$OUT]"
 mode_case 0 2 "$TMP/daily-step.sh"
 [ "$MODES|$OUT" = "auto:random default:77 |rc=2" ] && pass "a default-mode run that could not run is the daily run's rc" || fail "daily keeps 2" "[$MODES|$OUT]"
+mode_case 2 1 "$TMP/daily-step.sh"
+[ "$MODES|$OUT" = "auto:random default:77 |rc=2" ] && pass "the daily run keeps its first run's code, 2 over a later 1" || fail "daily keeps first" "[$MODES|$OUT]"
 awk '/name: Record a counterexample in an issue/{f=1} f && /^        run: \|$/{on=1; next}
      on && $0 != "" && !/^          /{exit} on' "$PROPS_WF" | sed 's/^          //' > "$TMP/issue.sh"
 if grep -q 'gh issue' "$TMP/issue.sh"; then pass "the issue step is in $PROPS_WF"; else fail "the issue step is in $PROPS_WF" "not found"; fi
