@@ -111,8 +111,12 @@ jobs:
           command -v jq >/dev/null || .github/install-apt-deps.sh jq
           # Approved differences come from the base, so a PR cannot approve its own.
           git show "origin/$BASE:tests/guard-props-approved.jsonl" > "$RUNNER_TEMP/approved.jsonl" 2>/dev/null || : > "$RUNNER_TEMP/approved.jsonl"
-          S=$SECONDS; RC=0
+          S=$SECONDS; RC=0; R=0
           python3 tools/guard-props.py --approved "$RUNNER_TEMP/approved.jsonl" > props.txt || RC=$?
+          # AUTO_OFF's rules answer nothing in auto mode, so a fast-path miss on one shows
+          # only in another mode (#237 step 9).
+          python3 tools/guard-props.py --approved "$RUNNER_TEMP/approved.jsonl" --mode default >> props.txt || R=$?
+          [ "$RC" != 0 ] || RC=$R
           { echo '```'; cat props.txt; echo '```'; echo "$((SECONDS - S)) s."; } >> "$GITHUB_STEP_SUMMARY"
           cat props.txt
           [ "$RC" = 0 ] || echo "::error::a guard property failed; the job summary has each input and its corpus line."

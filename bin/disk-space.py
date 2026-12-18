@@ -1394,7 +1394,7 @@ def print_transcripts(ts, mb, note=None):
     if note:
         print("  Claude Code removes a session's transcript once it has been inactive %g days (%s). Nothing here"
               " deletes one: a transcript is still read after its session ends (`claude --resume`, and"
-              " permission-friction, shadow-report, session-census and spend-report)." % (note["cleanup_days"], note["cleanup_source"]))
+              " permission-friction, session-census and spend-report)." % (note["cleanup_days"], note["cleanup_source"]))
         print("  open in pid N: that process has the file open (lsof). idle: no process has it open, N days since"
               " its last write; that is not a claim that its session is over. ?: lsof could not tell%s."
               % (" (" + note["liveness_unknown"] + ")" if note["liveness_unknown"] else ""))

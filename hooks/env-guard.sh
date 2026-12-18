@@ -261,7 +261,7 @@ DOTFILES="${DOTFILES}|secrets\.(ya?ml|json|txt|env|cfg|conf|ini|properties|toml|
 # whole word, as the word filter reads it: printenvs or printenv_x is another program.
 ENV_END='\s*($|[|;&>)`])'
 ENV_DUMP="(printenv\b|export(\s+-p)?${ENV_END}|set${ENV_END}|declare\s+-(p|x)\b|compgen\s+-e)"
-# A bare `env` is its own rule, so shadow mode (lib/shadow.sh) can hold it alone.
+# A bare `env` is its own rule, so the AUTO_OFF list (lib/auto-off.sh) could name it alone.
 ENV_BARE="env(\s+-[0-9A-Za-z]+)*${ENV_END}"
 
 # jq's env builtin and $ENV, and awk's ENVIRON, print variables with no dotfile
@@ -301,7 +301,7 @@ EVAL_ENV='\beval\b[^|;&]*\$\(.*(printenv|env\b|cat\b)'
 
 # Each pattern with what it means, so a deny can say what it matched and why.
 BLOCKED=(); WHY=(); RULE=()
-add() { WHY+=("$1"); BLOCKED+=("$2"); RULE+=("${3:-}"); }   # WHY PATTERN [RULE, for lib/shadow.sh]
+add() { WHY+=("$1"); BLOCKED+=("$2"); RULE+=("${3:-}"); }   # WHY PATTERN [RULE, for lib/auto-off.sh]
 add "reads a credential file"               "${A}${WRAP}${READERS}\s+[^|;&]*${DOTFILES}"
 add "copies a credential file"              "${A}${WRAP}${COPIERS}\s+[^|;&]*${DOTFILES}"
 # find hands its matches to -exec, and a pipe hands them to xargs, so the
@@ -333,7 +333,7 @@ add "evaluates an environment dump"         "${A}${EVAL_ENV}"
 HEREDOC_INTERP='(^|[^[:alnum:]_.-])(python[0-9.]*|node|ruby|perl|bash|sh)([[:space:]][^|;&<]*)?<<([^<]|$)'
 WORD_APOS=$'[[:alnum:]]\\\\?\'[[:alnum:]]'
 
-block() {   # block WHY MATCH [RULE] [HINT]: a shadowed RULE returns, and the scan goes on
+block() {   # block WHY MATCH [RULE] [HINT]: a RULE off in auto mode returns, and the scan goes on
   local m hint=${4:-}
   # A leading $( is a boundary; a lone $ starts the match (`${SECRET}`).
   m=$(herestr "${2%%$'\n'*}" sed -E 's/^([|&;`([:space:]]|\$\()+//; s/[|&;`)>[:space:]]+$//' | cut -c1-80)

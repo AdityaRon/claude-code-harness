@@ -53,7 +53,7 @@ case "$EVENT" in
     TOOL=$(sanitize "$(jq_get '.tool_name')")
     # The hooks doc names the field `reason`; `denial_reason` was empty on 27 of 27 lines on one Mac.
     WHY=$(sanitize "$(jq_get '.reason // .denial_reason')")
-    # Before the command, which can hold ` | `: tools/shadow-report.py joins on the id.
+    # Before the command, which can hold ` | `, so a reader can split the id off.
     ID=$(sanitize "$(jq_get '.tool_use_id')"); MODE=$(sanitize "$(jq_get '.permission_mode')")
     if [[ "$TOOL" == "Bash" ]]; then
       TARGET=$(sanitize "$(jq_get '.tool_input.command')")

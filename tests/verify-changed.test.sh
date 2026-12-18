@@ -41,7 +41,7 @@ lexer-corpus f0a01e0 dccb30a
 skills-pin-handover b32667d 95faf62
 hooks-bench 76c2cbe aa30bd0 efd41ed
 session-start d2d4f8b d5763b1
-shadow d05833c 76c2cbe"
+auto-off d05833c 76c2cbe"
 NOREPLAY=""
 for id in $(awk -F'\t' '!/^#/ && NF { print $1 }' "$TABLE"); do
   printf '%s\n' "$REPLAY" | grep -q "^$id " || NOREPLAY="$NOREPLAY $id"

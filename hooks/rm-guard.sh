@@ -164,9 +164,9 @@ while IFS= read -r seg; do
 done <<<"$SEGS"
 # Claude Code's own prompt for rm sees only an rm it parses: not one in an inline script,
 # which Bash(python3:*) allows, and none at all in bypassPermissions. Auto mode drops
-# interpreter allow rules, so there the classifier sees each of these (hooks/lib/shadow.sh).
+# interpreter allow rules, so there the classifier sees each of these (hooks/lib/auto-off.sh).
 if [[ $ELSEWHERE == 1 ]]; then
   why="A recursive rm this guard cannot place, or of a folder deeper than two levels under home. Check what it removes before approving."
-  shadow_hit ask rf-elsewhere "$why" || ask_at_end "$why"
+  auto_off rf-elsewhere || ask_at_end "$why"
 fi
 rm_allow

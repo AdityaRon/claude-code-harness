@@ -9,7 +9,7 @@
 fastpath: a guard's `word_filter ... || exit 0` line is its fast path, as are
 git-guard's two gates and its rule union, rm-guard's RM_WORD and config-guard's path test.
 A copy of hooks/ with every one of them made to pass must answer as hooks/ does through
-bash-guards.sh (decision, exit code, shadow rules) on the bench corpus's Bash
+bash-guards.sh (decision and exit code) on the bench corpus's Bash
 payloads and N generated commands: guard words with quotes, backslashes, case
 and suffixes, some inside a notes heredoc. rm-guard's word_filter sets a flag
 instead of exiting, so it stays.
@@ -40,7 +40,7 @@ not fail. CI reads the list from the PR's base, so a PR cannot approve its own.
 Exit 1 on a counterexample, printed with a line for tests/bench-corpus.jsonl;
 exit 2 when a check cannot run. Stdlib only.
 """
-import argparse, concurrent.futures, hashlib, importlib.util, json, os, random, re, shutil, subprocess, sys, tempfile, threading
+import argparse, concurrent.futures, hashlib, importlib.util, json, os, random, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FAST_PATH = re.compile(r'^([ \t]*)word_filter[ \t].*\|\|[ \t]*exit 0[ \t]*$', re.M)
@@ -272,7 +272,7 @@ class Runner:
     """bash-guards.sh on one command, in an environment blind to this machine's settings."""
 
     def __init__(self, tmp, timeout=60, mode='auto'):
-        self.tmp, self.n, self.timeout = tmp, 0, timeout
+        self.tmp, self.timeout = tmp, timeout
         self.home = os.path.join(tmp, 'home')
         for f in HOME_FILES:
             os.makedirs(os.path.dirname(os.path.join(self.home, f)), exist_ok=True)
@@ -282,17 +282,12 @@ class Runner:
                         CLAUDE_NET_ALLOWLIST='', CLAUDE_LOCAL_SETTINGS_DIR=os.path.join(tmp, 'no-local-settings'),
                         CLAUDE_NET_TUNNEL_RE='^cch-no-tunnel$', CLAUDE_STATE_DIR=os.path.join(tmp, 'state'))
         self.env.pop('CLAUDE_JOB_DIR', None)
-        self.lock = threading.Lock()
         self.mode = mode
 
     def answer(self, hooks, cmd, extra=None, mode=None):
-        """(decision, exit code, shadow rules) for CMD through HOOKS/bash-guards.sh."""
-        with self.lock:
-            self.n += 1
-            log = os.path.join(self.tmp, f'shadow.{self.n}')
+        """(decision, exit code) for CMD through HOOKS/bash-guards.sh."""
         env = dict(self.env)
         env.update({k: str(v) for k, v in (extra or {}).items()})
-        env['CLAUDE_SHADOW_LOG'] = log
         payload = json.dumps({'hook_event_name': 'PreToolUse', 'session_id': 'props', 'tool_name': 'Bash',
                               'tool_input': {'command': cmd}, 'cwd': self.home, 'permission_mode': mode or self.mode,
                               'tool_use_id': 'props'}).encode()
@@ -309,19 +304,8 @@ class Runner:
                 dec, why = h['permissionDecision'], h.get('permissionDecisionReason') or ''
             except (ValueError, KeyError, TypeError):
                 dec = 'unreadable'
-        rules = []
-        if os.path.exists(log):
-            with open(log, errors='replace') as f:
-                for line in f:
-                    try:
-                        j = json.loads(line)
-                        rules.append(f"{j.get('guard')}:{j.get('rule')}")
-                        why = why or f"(shadow) {j.get('reason') or ''}"
-                    except ValueError:
-                        rules.append('unreadable')
-            os.unlink(log)
         # The answer compared, and a reason only printed, so a counterexample names its guard.
-        return (dec, rc, tuple(sorted(rules))), why[:240]
+        return (dec, rc), why[:240]
 
 
 def pmap(fn, items, jobs):

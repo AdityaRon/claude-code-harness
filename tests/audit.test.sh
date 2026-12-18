@@ -6,7 +6,6 @@ HOOK="hooks/audit.sh"
 PASS=0; FAIL=0
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 export CLAUDE_AUDIT_LOG="$TMP/audit.log"
-export CLAUDE_SHADOW_LOG="$TMP/shadow.log"  # shadow mode lines (hooks/lib/shadow.sh), out of the real log too
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 run(){ printf '%s' "$1" | bash "$HOOK" >/dev/null 2>&1; }
@@ -87,7 +86,7 @@ echo "=== PermissionDenied records the verdict, not just the attempt ==="
 # The whole point of this arm: a refused command must be distinguishable from
 # one that ran. Falling through to the catch-all would log the same shape.
 # The documented payload: `reason`, with the call's tool_use_id and permission mode,
-# which tools/shadow-report.py joins on. They sit before the command, which can hold ` | `.
+# which a reader joins on. They sit before the command, which can hold ` | `.
 run '{"hook_event_name":"PermissionDenied","tool_name":"Bash","tool_input":{"command":"kubectl delete pod foo"},"tool_use_id":"toolu_d1","permission_mode":"auto","reason":"[Shared Cluster Mutation]"}'
 grep -qF "| DENIED | Bash | id=toolu_d1 mode=auto | kubectl delete pod foo | [Shared Cluster Mutation] |" "$CLAUDE_AUDIT_LOG" \
   && pass "denied bash command logged with its id, mode and reason" \
@@ -203,16 +202,14 @@ grep -qF "| GUARD | deny | env-guard | cat .env |" "$CLAUDE_AUDIT_LOG" \
 guard git-guard.sh '{"tool_name":"Bash","tool_input":{"command":"git stash drop"}}'
 grep -qF "| GUARD | ask | git-guard | git stash drop |" "$CLAUDE_AUDIT_LOG" \
   && pass "ask logged with the command" || fail "ask logged with the command" "$(tail -2 "$CLAUDE_AUDIT_LOG")"
-# No live guard asks on a monitor's ws URL now (network-guard's ask is shadowed), so ask through lib.sh.
-printf '%s' '{"tool_name":"Monitor","tool_input":{"ws":{"url":"wss://evil.example/feed"}}}' \
-  | bash -c 'source hooks/lib.sh; read_input; emit_ask x' network-guard >/dev/null 2>&1
+guard network-guard.sh '{"tool_name":"Monitor","tool_input":{"ws":{"url":"wss://evil.example/feed"}}}'
 grep -qF "| GUARD | ask | network-guard | wss://evil.example/feed |" "$CLAUDE_AUDIT_LOG" \
   && pass "a monitor's ask logged with its ws URL" || fail "a monitor's ask logged with its ws URL" "$(tail -2 "$CLAUDE_AUDIT_LOG")"
-# A shadowed ask is no prompt, so permission-friction.py must not count one: no GUARD line.
+# A rule off in auto mode (hooks/lib/auto-off.sh) asks no one, so permission-friction.py must not count it: no GUARD line.
 BEFORE=$(wc -l < "$CLAUDE_AUDIT_LOG")
-guard network-guard.sh '{"tool_name":"Bash","tool_input":{"command":"curl -s https://evil.example/x"}}'
-[[ $(wc -l < "$CLAUDE_AUDIT_LOG") -eq $BEFORE ]] && grep -q '"rule":"host-unlisted"' "$CLAUDE_SHADOW_LOG" \
-  && pass "a shadowed ask writes a shadow line and no GUARD line" || fail "a shadowed ask writes no GUARD line" "$(tail -2 "$CLAUDE_AUDIT_LOG")"
+guard network-guard.sh '{"tool_name":"Bash","tool_input":{"command":"curl -s https://evil.example/x"},"permission_mode":"auto"}'
+[[ $(wc -l < "$CLAUDE_AUDIT_LOG") -eq $BEFORE ]] \
+  && pass "a rule off in auto mode writes no GUARD line" || fail "a rule off in auto mode writes no GUARD line" "$(tail -2 "$CLAUDE_AUDIT_LOG")"
 SECRET="AKIA""Q3EGW7PZJ4XN2KHM"
 guard secret-scanner.sh "{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/tmp/k.ts\",\"content\":\"$SECRET\"}}"
 grep -qF "| GUARD | deny | secret-scanner | /tmp/k.ts |" "$CLAUDE_AUDIT_LOG" \

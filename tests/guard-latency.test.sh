@@ -5,7 +5,6 @@
 set -u
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 export CLAUDE_AUDIT_LOG="$TMP/audit.log" CLAUDE_GUARD_TIMING_LOG="$TMP/timing.log"
-export CLAUDE_SHADOW_LOG="$TMP/shadow.log"  # shadow mode lines (hooks/lib/shadow.sh), out of the real log too
 LIMIT=${GUARD_LATENCY_LIMIT:-10}
 WALL_CAP=${GUARD_LATENCY_WALL_CAP:-120}
 WALL_LIMIT=${GUARD_LATENCY_WALL_LIMIT:-}   # CI sets it: wall time there is not a busy machine's
@@ -73,7 +72,8 @@ echo "=== and a ${#CMD}-byte inline python script ==="
 each_guard "$CMD"
 
 echo ""
-# A shadowed ask (hooks/lib/shadow.sh) on a long heredoc, in a UTF-8 locale as on
+# A rule off in auto mode (hooks/lib/auto-off.sh) beside a long heredoc. Until
+# #237 step 9 shadow mode logged such a hit, in a UTF-8 locale as on
 # a Mac. With shadow_note's old ${c//…}, interpreter-guard took 155 s on this one
 # under en_US.UTF-8 and 32 s under C; 0.2 s without it (bash 3.2, Apple M2, load 4
 # to 7). bash 5 may not be quadratic there, so the macOS runner is the one that sees it.
@@ -85,20 +85,21 @@ CMD="cd /repo && python3 - <<'PY'
 $PY
 PY"
 if [[ -z "$U8" ]]; then
-  echo "  SKIP: no UTF-8 locale in locale -a, for the ${#CMD}-byte shadowed heredoc"
+  echo "  SKIP: no UTF-8 locale in locale -a, for the ${#CMD}-byte heredoc"
 else
-  # interpreter-guard left the shadow list at #237 step 9, so a rule still on it
-  # carries the long command to shadow_note: network-guard's remote-copy.
+  # network-guard's remote-copy is off in auto mode, so the guard reads on past it
+  # through the long command; in default mode it asks there.
   SCMD="scp a.txt u@h.example:/x; $CMD"
-  echo "=== a shadowed ask on a ${#SCMD}-byte command with that heredoc under $U8, in under ${LIMIT}s ==="
-  payload=$(jq -nc --arg c "$SCMD" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test",permission_mode:"auto"}')
-  for g in network-guard bash-guards; do
-    : > "$CLAUDE_SHADOW_LOG"
-    LC_ALL=$U8 timed "$g" "$payload" "$g"
-    # Not a pass that skipped the slow path: the guard reached shadow_note.
-    jq -r '.guard + ":" + .rule' "$CLAUDE_SHADOW_LOG" 2>/dev/null | grep -qx network-guard:remote-copy \
-      && { echo "  OK: $g wrote its shadow line"; PASS=$((PASS + 1)); } \
-      || { echo "  FAIL: $g wrote no shadow line: $(cat "$CLAUDE_SHADOW_LOG" 2>/dev/null)"; FAIL=$((FAIL + 1)); }
+  for m in auto default; do
+    want=allow; [[ $m == default ]] && want=ask
+    echo "=== remote-copy, $m mode, on a ${#SCMD}-byte command with that heredoc under $U8, in under ${LIMIT}s ==="
+    payload=$(jq -nc --arg c "$SCMD" --arg m "$m" '{tool_name:"Bash",tool_input:{command:$c},cwd:"/repo",session_id:"00000000-test",permission_mode:$m}')
+    for g in network-guard bash-guards; do
+      LC_ALL=$U8 timed "$g" "$payload" "$g"
+      d=$(printf '%s' "$payload" | LC_ALL=$U8 bash "hooks/$g.sh" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision // empty' 2>/dev/null)
+      [[ "${d:-allow}" == "$want" ]] && { echo "  OK: $g answers $want"; PASS=$((PASS + 1)); } \
+        || { echo "  FAIL: $g answered ${d:-nothing}, not $want"; FAIL=$((FAIL + 1)); }
+    done
   done
   # Outside auto mode interpreter-guard runs and asks on it, and in time.
   echo "=== interpreter-guard's ask on the ${#CMD}-byte heredoc in default mode under $U8, in under ${LIMIT}s ==="

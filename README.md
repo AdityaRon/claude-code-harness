@@ -66,18 +66,19 @@ lands in `~/.claude`: [docs/install.md](docs/install.md).
 `bash-guards` parses each Bash and Monitor call once and forks these in
 parallel; a deny beats an ask, and an ask beats an allow.
 
-| Guard | Deny | Ask | Shadow |
+| Guard | Deny | Ask | Off in auto mode |
 |---|---|---|---|
 | `env-guard` | reading, dumping, copying or sending env values and dotfiles (a bare `env`, `cat .env`, `printenv`, `nc`) | | |
 | `git-guard` | force push in any spelling, `reset --hard`, `clean -f`, hook tampering, a broad `git add` it cannot check | deleting a remote branch no other ref holds, remote changes, stash drop | |
 | `interpreter-guard` | | outside auto mode: inline code (`python -c`, `node -e`, heredocs) that touches env, dotfiles or sockets, and long inline scripts | |
 | `kubectl-guard` | | a change to a cluster or kubeconfig, also through a variable, `bash -c`, ssh or xargs; `exec` but for a probe such as `ls`; a Secret read in any spelling, kubeconfig credentials | a verb it does not know, an inline script it cannot read |
-| `network-guard` | file uploads and pipe-to-shell | edits to the network allowlist | request bodies, `DELETE`, hosts off the allowlist, `scp` and `rsync` |
-| `rm-guard` | recursive `rm` of home, every dotfile in it, root or a top-level folder | recursive `rm` of a folder one or two levels under home, or in `~/.claude`; `disk-space.py --apply` | any other recursive `rm` (it asks outside auto mode) |
+| `network-guard` | file uploads and pipe-to-shell | edits to the network allowlist, a local admin API (kubectl proxy, Docker, Vault) | request bodies, `DELETE`, hosts off the allowlist, `scp` and `rsync` |
+| `rm-guard` | recursive `rm` of home, every dotfile in it, root or a top-level folder | recursive `rm` of a folder one or two levels under home, or in `~/.claude`; `disk-space.py --apply` | any other recursive `rm` |
 | `config-guard` | moving or emptying `~/.claude` | writes to installed hooks, settings, shell startup files, `~/.gitconfig`, LaunchAgents and mods | |
 
-Shadow means the rule logs what it would have decided and decides nothing, in
-auto mode only, until the 2026-11-29 review. Each guard in full:
+Off in auto mode means the rule asks in every other mode, and in auto mode
+leaves the call to the classifier
+([permissions.md](docs/permissions.md#off-in-auto-mode)). Each guard in full:
 [docs/guards.md](docs/guards.md). The file guards, the session hooks and every
 other hook: [docs/hooks.md](docs/hooks.md).
 
@@ -87,9 +88,9 @@ other hook: [docs/hooks.md](docs/hooks.md).
   containment. Guard hardening is frozen as of 2026-11-15, so a bypass is a
   known limitation, not a fix.
 - A guard's deny does not hold against a loaded Claude Code mod, which can
-  override the guards. In auto mode until the 2026-11-29 review, the guards and
-  rules on trial in [shadow mode](docs/shadow-mode.md) log what they would have
-  decided and decide nothing
+  override the guards. In auto mode the rules on the `AUTO_OFF` list
+  ([permissions.md](docs/permissions.md#off-in-auto-mode)) decide nothing and
+  leave the call to the classifier
   ([#237](https://github.com/AdityaRon/claude-code-harness/issues/237)).
 - MCP connectors are logged, not guarded.
 - In auto mode the classifier decides, by judgment, everything no guard or rule
@@ -202,7 +203,7 @@ Where each row of the summary table comes from:
 [Install](docs/install.md) · [Releases and updating](docs/releases.md) ·
 [Hooks](docs/hooks.md) · [Guards](docs/guards.md) ·
 [Customization](docs/customization.md) · [Permissions](docs/permissions.md) ·
-[Auto mode](docs/auto-mode.md) · [Shadow mode](docs/shadow-mode.md) ·
+[Auto mode](docs/auto-mode.md) ·
 [Known limitations](docs/known-limitations.md) · [Verifying a change](docs/verify.md) ·
 [Design choices](docs/design.md) · [Repo layout](docs/layout.md) ·
 [Memory](docs/memory.md) · [Long-running sessions](docs/long-running-sessions.md) ·

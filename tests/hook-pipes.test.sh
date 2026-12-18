@@ -78,7 +78,7 @@ done
 echo ""
 echo "=== a command past the pipe's buffer, SIGPIPE ignored ==="
 # Guards run alone: bash-guards.sh would time a slow runner, not the pipes.
-export HOME="$TMP/home" CLAUDE_AUDIT_LOG="$TMP/audit.log" CLAUDE_GUARD_TIMING_LOG="$TMP/timing.log" CLAUDE_SHADOW_LOG="$TMP/shadow.log"
+export HOME="$TMP/home" CLAUDE_AUDIT_LOG="$TMP/audit.log" CLAUDE_GUARD_TIMING_LOG="$TMP/timing.log"
 export CLAUDE_NET_ALLOWLIST="" CLAUDE_LOCAL_SETTINGS_DIR="$TMP/no-local"
 mkdir -p "$HOME/.claude" "$TMP/cwd"
 while read -r guard id want; do

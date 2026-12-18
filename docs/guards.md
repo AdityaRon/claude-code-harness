@@ -14,12 +14,14 @@ classifier decides only what no guard or rule names; see
 `bin/permission-friction.py --days 23` over 2026-09-24 to 2026-10-16 (PR #90)
 found an approved guard ask held its call 92 to 269 s at the median, by guard.
 
-Until step 9 of #237, some of what follows is in shadow mode: kubectl-guard's
-asks on a verb it does not know or an inline script it cannot read, and network-guard's
-asks but the allowlist edit. (env-guard's bare `env` was shadowed until step 9 restored it, and
-interpreter-guard until step 9 left it out of auto mode.) Each still finds what it would
-decide, logs it to `~/.claude/logs/shadow.log`, and decides nothing; every deny
-not named there stays live. See [shadow-mode.md](shadow-mode.md).
+Some of what follows is off in auto mode, where the classifier sees the call:
+kubectl-guard's asks on a verb it does not know or an inline script it cannot read,
+rm-guard's ask on a recursive `rm` away from the top of home, and network-guard's
+asks but the allowlist edit and a local admin API. In any other
+mode they ask. interpreter-guard does not run in auto mode at all. Every deny decides
+in every mode, but a guard's ask ends that guard: outside auto mode, network-guard
+asks on the `scp` in `scp …; curl … | sh` and never reaches the pipe's deny. Another
+guard's deny still wins over it, and rm-guard holds its asks to the end. The list and its history: [permissions.md](permissions.md#off-in-auto-mode).
 
 ## What each guard does
 
@@ -89,8 +91,8 @@ backtick, `<<`, `((` or an interpreter. `git status`, `log`, `diff`, `show`,
 
 - **fastpath.** A guard's early exit is a fast path: a command naming none of
   its words is done before the guard reads it. A copy of `hooks/` with each one
-  made to pass must answer as `hooks/` does through `bash-guards.sh` (decision,
-  exit code and shadow rules) on the bench corpus's Bash payloads and N
+  made to pass must answer as `hooks/` does through `bash-guards.sh` (decision
+  and exit code) on the bench corpus's Bash payloads and N
   generated commands (guard words with quotes, backslashes, case, suffixes and
   paths, some in a notes heredoc). Forced: every `word_filter ... || exit 0`
   line (env-guard, interpreter-guard, kubectl-guard, network-guard), git-guard's

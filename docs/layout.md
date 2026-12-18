@@ -41,7 +41,6 @@ tools/                   ← run from the clone only, by CI, releases and whoeve
   hook-bench.py  release-notes.sh  ← the release benchmark and notes
   guard-props.py         ← property checks: guard fast paths, inert heredocs, count_mark (docs/guards.md)
   hook-pipes.py          ← pipes in the hooks that can print "Broken pipe" where SIGPIPE is ignored
-  shadow-report.py       ← what each shadowed guard or rule would have decided, and what happened instead
   session-census.py      ← claude processes, their memory, and idle background jobs (doctor.sh --census;
                            --sizes adds disk-space.py's report)
   pickup-report.sh       ← after an install, how running sessions pick up each change; install.sh runs it with
@@ -53,13 +52,13 @@ tools/                   ← run from the clone only, by CI, releases and whoeve
 config/                  ← settings.json, merge-settings.jq, retired-rules.json, upstream-contract.json,
                            skills.pin, verify-checklist.tsv, verify.conf
 hooks/                   ← one file per hook, plus lib.sh, which sources lib/: command, paths,
-                           io, inline, net, host and shadow; bash-guards.sh runs the Bash guards
+                           io, inline, net, host and auto-off; bash-guards.sh runs the Bash guards
 rules/                   ← installed to ~/.claude/rules, loaded in every session
   prose-and-comments.md  collaboration.md  working-agreement.md  environment.md
   python-tests.md        ← path-scoped: loads only when Claude opens Python or a file under tests/
 tests/                   ← <name>.test.sh for most hooks, tools and .github scripts; host-binary covers
                            tcc-check and the host check; install-*, fail-closed, guard-latency,
-                           heredoc-openers, prompt-canary, repo-layout, shadow, token-shapes and
+                           heredoc-openers, prompt-canary, repo-layout, auto-off, token-shapes and
                            workflow-gates cut across files; guard-execs holds bash-guards.sh and
                            each guard to an exec and fork budget per corpus shape; readme-numbers
                            holds README.md's numbers to the files they cite; lib.sh is their
@@ -77,7 +76,6 @@ docs/
   memory.md              ← what Claude Code's memory does now, and each harness tool's verdict
   session-routing.md     ← routing a PR to its session; holds only in single-author repos
   permission-friction.md ← which guard asks and denies cost the most, and why
-  shadow-mode.md         ← the guards and rules on trial (#237): what they log, how step 9 reads the report
   long-running-sessions.md ← keeping sessions alive for days: transcripts, handoffs, crons, process cost, disk
   permission-friction-cases.jsonl  ← cases bin/permission-friction.py --cases replays
   history/               ← superseded memory research the memory skills still cite

@@ -11,7 +11,7 @@ source tests/lib.sh || exit 1
 
 # A fresh HOME, logs and repo: log_audit stats a log that exists (twice on macOS),
 # and a broad git add runs git status in the call's cwd.
-export HOME="$TMP/home" CLAUDE_AUDIT_LOG="$TMP/audit.log" CLAUDE_GUARD_TIMING_LOG="$TMP/timing.log" CLAUDE_SHADOW_LOG="$TMP/shadow.log"
+export HOME="$TMP/home" CLAUDE_AUDIT_LOG="$TMP/audit.log" CLAUDE_GUARD_TIMING_LOG="$TMP/timing.log"
 export CLAUDE_NET_ALLOWLIST="" CLAUDE_LOCAL_SETTINGS_DIR="$TMP/no-local"
 unset CLAUDE_JOB_DIR
 mkdir -p "$HOME/.claude" "$TMP/repo" "$TMP/p"
@@ -103,7 +103,7 @@ started() {   # started GUARD|none ID: sets E (execs), F (forks, under strace) a
   WHAT=""
   for g in $GUARDS; do [[ "$g" == "$1" ]] || skip="$skip$g"$'\n'; done
   printf '%s' "$skip" > "$TMP/hk/bash-guards.skip"
-  : > "$LOG"; rm -f "$CLAUDE_AUDIT_LOG" "$CLAUDE_SHADOW_LOG" "$TMP"/st.*
+  : > "$LOG"; rm -f "$CLAUDE_AUDIT_LOG" "$TMP"/st.*
   if [[ $METHOD == strace ]]; then
     ( cd "$TMP/repo" && strace -ff -qq -e trace=process -o "$TMP/st" bash "$TMP/hk/bash-guards.sh" < "$TMP/p/$2.json" > "$TMP/out" 2>&1 )
     st_count "$TMP/st"

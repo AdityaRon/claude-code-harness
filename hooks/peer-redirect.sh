@@ -21,9 +21,7 @@ live() {  # PID PROCSTART: running, and the process the registry row names (not 
 
 redirect() {
   { if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi; } 2>/dev/null || exit 0   # PATH for jq
-  declare -F shadow_hit >/dev/null || exit 0
-  # shellcheck disable=SC2034  # shadow_hit reads the payload through lib.sh's jq_get
-  INPUT=$IN
+  declare -F log_audit >/dev/null || exit 0
   local f c TO SID MODE ID SESS row pid sock owner start name SOCK="" NAME="" LIVE=0 SAME=0
   f=$(printf '%s' "$IN" | jq -r '[.tool_input.to, .session_id, .permission_mode] | map(. // "" | tostring) | @tsv' 2>/dev/null) || exit 0
   TO=${f%%$'\t'*}; f=${f#*$'\t'}; SID=${f%%$'\t'*}; MODE=${f#*$'\t'}
@@ -50,10 +48,9 @@ redirect() {
 
   # The name goes out as an address: plain text only, no ':' (an address or a
   # label-like instruction), and no other live session here with the same name.
-  # A name that fails either is never shown; the socket stands in for it.
-  [[ $NAME =~ $NAME_RE ]] || NAME=""
+  # A name that fails either is never shown: the send is left to the CLI.
+  [[ $NAME =~ $NAME_RE ]] || exit 0
   for f in "$SESS"/*.json; do
-    [ -n "$NAME" ] || break
     [ -f "$f" ] || continue
     c=""; IFS= read -r -d '' c < "$f"
     [[ $c == *"$NAME"* ]] || continue   # cheap; jq checks the field, compact or not
@@ -62,18 +59,14 @@ redirect() {
     pid=${row%%$'\t'*}; row=${row#*$'\t'}; owner=${row%%$'\t'*}; start=${row#*$'\t'}
     [[ $pid =~ ^[1-9][0-9]*$ && $owner != "$SID" ]] && live "$pid" "$start" && SAME=$((SAME + 1))
   done
-  [ "$SAME" -eq 1 ] || NAME=""
+  [ "$SAME" -eq 1 ] || exit 0
 
-  RULE=redirect
   WHY="Harness hook peer-redirect: $TO is the Remote Control address of the session named '$NAME', running on this machine. Run ListAgents, then send the same message to '$NAME' as it is listed there on this machine (its name [ref]): delivered locally with no cross-machine approval. If it is not listed, it is restarting: wait a minute and list again."
-  [ -n "$NAME" ] || { RULE=redirect-uds
-    WHY="Harness hook peer-redirect: $TO is the Remote Control address of a session running on this machine. Send the same message to uds:$SOCK instead, its local socket: delivered locally with no cross-machine approval. If that send fails, the session is restarting: wait a minute and run ListAgents."; }
   case $MODE in
-    default|acceptEdits) ;;                                  # probed live: no classifier in between
-    auto|'') shadow_hit deny "$RULE" "$WHY" && exit 0 ;;     # on the shadow list in shadow.sh: muted
-    *) exit 0 ;;                                             # plan, bypassPermissions: not probed
+    default|acceptEdits|auto|'') ;;   # probed live in these three; a payload with no mode too
+    *) exit 0 ;;                      # plan, bypassPermissions: not probed
   esac
-  log_audit "$(date -u +%Y-%m-%dT%H:%M:%SZ) | PEER | $RULE | $TO -> ${NAME:+name=$NAME, }uds:$SOCK | $PWD"
+  log_audit "$(date -u +%Y-%m-%dT%H:%M:%SZ) | PEER | redirect | $TO -> name=$NAME, uds:$SOCK | $PWD"
   jq -nc --arg r "$WHY" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'
 }
 

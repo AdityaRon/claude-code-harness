@@ -387,7 +387,7 @@ sed "s#^export PATH=\"#export PATH=\"$TMP/shim:#" hooks/lib.sh > "$TMP/hk/lib.sh
 started() {   # started COMMAND [CWD]: what one call starts, sorted, on one line
   : > "$TMP/started"
   jq -nc --arg c "$1" --arg d "${2:-$TMP/proj}" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:"x"}' \
-    | CLAUDE_GUARD_TIMING_LOG=/dev/null CLAUDE_SHADOW_LOG=/dev/null bash "$TMP/hk/bash-guards.sh" >/dev/null 2>&1
+    | CLAUDE_GUARD_TIMING_LOG=/dev/null bash "$TMP/hk/bash-guards.sh" >/dev/null 2>&1
   sort "$TMP/started" | tr '\n' ' '
 }
 starts_one() {   # starts_one COMMAND [CWD]: the dispatcher's jq, and nothing else
@@ -420,7 +420,7 @@ for c in "${SPLIT[@]}"; do bash_is ask "$c"; done
 dispatch_is() {   # dispatch_is WANT COMMAND [CWD]: the answer through hooks/bash-guards.sh
   local got
   got=$(jq -nc --arg c "$2" --arg d "${3:-/srv}" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:"x"}' \
-    | CLAUDE_GUARD_TIMING_LOG=/dev/null CLAUDE_SHADOW_LOG=/dev/null bash hooks/bash-guards.sh 2>/dev/null \
+    | CLAUDE_GUARD_TIMING_LOG=/dev/null bash hooks/bash-guards.sh 2>/dev/null \
     | jq -r '.hookSpecificOutput.permissionDecision // "allow"' 2>/dev/null)
   if [[ "${got:-allow}" == "$1" ]]; then echo "  OK ($1, dispatcher): $2"; PASS=$((PASS+1))
   else echo "  FAIL: want $1, got ${got:-allow} through the dispatcher: $2"; FAIL=$((FAIL+1)); fi

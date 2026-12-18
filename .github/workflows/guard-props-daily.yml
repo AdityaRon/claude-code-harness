@@ -33,6 +33,10 @@ jobs:
           command -v jq >/dev/null || .github/install-apt-deps.sh jq
           S=$SECONDS; RC=0
           python3 tools/guard-props.py --seed random > props.txt || RC=$?
+          # The same seed in default mode, where AUTO_OFF's rules answer (#237 step 9).
+          SEED=$(sed -n 's/^guard-props: seed \([0-9]*\) .*/\1/p' props.txt | head -1)
+          R=0; python3 tools/guard-props.py --seed "${SEED:-1}" --mode default >> props.txt || R=$?
+          [ "$RC" != 0 ] || RC=$R
           echo "rc=$RC" >> "$GITHUB_OUTPUT"
           { echo '```'; cat props.txt; echo '```'; echo "$((SECONDS - S)) s."; } >> "$GITHUB_STEP_SUMMARY"
           cat props.txt
@@ -50,7 +54,7 @@ jobs:
           {
             echo "Run: $RUN"
             echo
-            echo "\`tools/guard-props.py --seed $SEED\` repeats it. Add each corpus line below to tests/bench-corpus.jsonl by PR with the fix (docs/guards.md), or, where the full guard over-reads what bash runs, an entry to tests/guard-props-approved.jsonl."
+            echo "\`tools/guard-props.py --seed $SEED\` repeats it (with \`--mode default\` for the second run's lines). Add each corpus line below to tests/bench-corpus.jsonl by PR with the fix (docs/guards.md), or, where the full guard over-reads what bash runs, an entry to tests/guard-props-approved.jsonl."
             echo
             echo '````'
             head -c 60000 props.txt
