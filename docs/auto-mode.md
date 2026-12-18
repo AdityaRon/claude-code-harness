@@ -1,7 +1,7 @@
 # Auto mode
 
 Why the harness pins auto mode, what that changes about the guards, and why it
-ships no `autoMode` block. Moved from the README.
+ships only `autoMode.classifyAllShell` and no rule lists. Moved from the README.
 
 The harness ships `permissions.defaultMode: "auto"`. Instead of stopping for a
 keystroke on every unrecognised action, a model classifier approves or denies
@@ -58,10 +58,18 @@ claude auto-mode critique   # AI review of your custom rules
 claude auto-mode reset      # drop your autoMode section, back to shipped defaults
 ```
 
-**The harness deliberately ships no `autoMode` block.** `auto-mode config`
+**The harness ships `autoMode.classifyAllShell: true` and no rule lists.** The
+CLI describes that switch as: "every Bash/PowerShell allow rule is suspended while auto mode is active so all shell commands are routed through the classifier (higher safety, more classifier calls). Default: false." The owner chose it
+on 2026-12-18 knowing every shell command goes to the classifier; see
+[permissions.md](permissions.md) for the measured cost. Set it `false` in
+`~/.claude/settings.json` to opt out; the install keeps your value.
+
+**The harness deliberately ships no `autoMode` rule lists.** `auto-mode config`
 describes the resolution as *"your settings where set, defaults otherwise"*,
 i.e. setting a category looks like it **replaces** the shipped rules for that
 category, not adds to them. Shipping a handful of `soft_deny` rules could
 therefore silently drop the 72 that come with Claude Code, which is a bad trade
 for a security harness. Write your own rules if you want them, then confirm
-what survived with `claude auto-mode config` before trusting it.
+what survived with `claude auto-mode config` before trusting it. A
+local-settings fragment can add entries safely: the install keeps `"$defaults"` in
+the list, at the front unless you placed it ([customization.md](customization.md)).
