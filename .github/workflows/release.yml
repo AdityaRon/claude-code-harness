@@ -27,12 +27,15 @@ on:
         default: auto
 
 # actions: write approves the changelog PR's held CI run, or dispatches CI on
-# its branch; issues: write keeps the Release blocked issue.
+# its branch; issues: write keeps the Release blocked issue; statuses: write
+# lets the changelog step post `ready-check` on its own changelog head, which
+# main will require before a merge.
 permissions:
   actions: write
   contents: write
   issues: write
   pull-requests: write
+  statuses: write
 
 # Two runs at once would pick the same version.
 concurrency:
@@ -172,6 +175,7 @@ jobs:
         if: always() && (steps.tag.outcome == 'success' || steps.plan.outputs.skip == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           # --tags: the tag above was made on GitHub, not in this clone.
           git fetch -q --tags origin main
@@ -207,6 +211,8 @@ jobs:
             echo "::warning::PR #$PR's CI was not approved; dispatched CI on changelog instead, which main's required checks do not count."
             gh workflow run ci.yml --ref changelog || echo "::warning::could not dispatch CI on changelog"
           fi
+          # ready-check on this head only if it is one CHANGELOG.md-only commit on main.
+          .github/post-ready-check.sh "$PR"
           # Re-queued after every push. --auto waits for main's required checks;
           # the direct merge is for a PR that is already clean.
           gh pr merge "$PR" --auto --squash || gh pr merge "$PR" --squash \

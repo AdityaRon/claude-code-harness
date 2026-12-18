@@ -350,5 +350,53 @@ trig_case "$TMP/trig-close.sh" 9 0
 [[ "$ILOG" == *"issue close 9 --repo r --comment The cases ran as of https://example.invalid/run."* ]] \
   && pass "a run that ran closes the could-not-run issue" || fail "could-not-run close" "[$ILOG] $(cat "$td.out")"
 
+echo ""
+echo "=== release-ready-status: .github/post-ready-check.sh posts ready-check only on a CHANGELOG.md-only head ==="
+RC_SH="$ROOT/.github/post-ready-check.sh"
+rcd="$TMP/rc"; mkdir -p "$rcd/bin"
+cat > "$rcd/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_LOG"
+case "$1 $2" in
+  "pr view") printf '{"headRefOid":"%s","baseRefName":"%s"}\n' "${STUB_HEAD:-$(git rev-parse HEAD)}" "${STUB_BASE:-main}" ;;
+esac
+exit 0
+GH
+chmod +x "$rcd/bin/gh"
+rc_case() {  # name ("ok" expects a post), warning text, edit function; STUB_HEAD and STUB_BASE pass through
+  local d="$rcd/r.$PASS.$FAIL" posted warned
+  rm -rf "$d"; mkdir -p "$d/o" && git -C "$d/o" init -q -b main && git -C "$d/o" config user.email t@t && git -C "$d/o" config user.name t
+  printf 'a\n' > "$d/o/CHANGELOG.md"; printf 'x\n' > "$d/o/other.txt"
+  git -C "$d/o" add -A && git -C "$d/o" commit -qm base
+  git clone -q "$d/o" "$d/c" 2>/dev/null && cd "$d/c" || return
+  git config user.email t@t && git config user.name t
+  git switch -q -c changelog
+  "$3"
+  : > "$d/log"
+  STUB_LOG="$d/log" GITHUB_REPOSITORY=o/r GH_TOKEN=x PATH="$rcd/bin:$PATH" bash "$RC_SH" 7 > "$d.out" 2>&1
+  local rc=$?
+  posted=$(grep -c '^api -X POST repos/o/r/statuses/' "$d/log"); warned=$(grep -c '^::warning::' "$d.out")
+  if [ "$1" = ok ]; then
+    [ "$rc" = 0 ] && [ "$posted" = 1 ] && grep -q "^api -X POST repos/o/r/statuses/$(git rev-parse HEAD) -f state=success -f context=ready-check -f description=generated: CHANGELOG.md only, by Release$" "$d/log" && [ "$warned" = 0 ] \
+      && pass "ready-check: a one-commit CHANGELOG.md-only head posts once, to the SHA, with the context" || fail "ready-check posts" "rc=$rc posted=$posted $(cat "$d/log" "$d.out")"
+  else
+    [ "$rc" = 0 ] && [ "$posted" = 0 ] && grep -q "^::warning::.*$2" "$d.out" \
+      && pass "ready-check: $1, nothing posted and a warning naming it" || fail "ready-check $1" "rc=$rc posted=$posted $(cat "$d.out")"
+  fi
+  cd "$ROOT" || return
+}
+rc_good(){ echo b >> CHANGELOG.md; git commit -qam "changelog: v1"; }
+rc_two_commits(){ echo b >> CHANGELOG.md; git commit -qam one; echo c >> CHANGELOG.md; git commit -qam two; }
+rc_main_moved(){ git -C "$PWD/../o" commit -q --allow-empty -m moved; git fetch -q origin main; rc_good; }
+rc_two_files(){ echo b >> CHANGELOG.md; echo y >> other.txt; git commit -qam "changelog: v1"; }
+rc_case ok "" rc_good
+rc_case "HEAD~1 is not origin/main (two commits)" "check 1" rc_two_commits
+rc_case "HEAD~1 is not origin/main (main moved)" "check 1" rc_main_moved
+rc_case "a second file in the diff" "check 2" rc_two_files
+STUB_HEAD=0000000000000000000000000000000000000000 rc_case "the PR head differs from the local SHA" "check 3" rc_good
+STUB_BASE=develop rc_case "the PR base is not main" "check 3" rc_good
+grep -q 'post-ready-check.sh "\$PR"' "$REL_WF" && grep -q '^  statuses: write$' "$REL_WF" \
+  && pass "release.yml runs post-ready-check.sh on the PR and grants statuses: write" || fail "release.yml wiring" ""
+
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
