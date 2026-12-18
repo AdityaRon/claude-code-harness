@@ -367,7 +367,7 @@ chmod +x "$rcd/bin/gh"
 rc_case() {  # name ("ok" expects a post), warning text, edit function; STUB_HEAD and STUB_BASE pass through
   local d="$rcd/r.$PASS.$FAIL" posted warned
   rm -rf "$d"; mkdir -p "$d/o" && git -C "$d/o" init -q -b main && git -C "$d/o" config user.email t@t && git -C "$d/o" config user.name t
-  printf 'a\n' > "$d/o/CHANGELOG.md"; printf 'x\n' > "$d/o/other.txt"
+  [ -n "${BASE_NO_CHANGELOG:-}" ] || printf 'a\n' > "$d/o/CHANGELOG.md"; printf 'x\n' > "$d/o/other.txt"
   git -C "$d/o" add -A && git -C "$d/o" commit -qm base
   git clone -q "$d/o" "$d/c" 2>/dev/null && cd "$d/c" || return
   git config user.email t@t && git config user.name t
@@ -393,10 +393,12 @@ rc_good(){ echo b >> CHANGELOG.md; git commit -qam "changelog: v1"; }
 rc_two_commits(){ echo b >> CHANGELOG.md; git commit -qam one; echo c >> CHANGELOG.md; git commit -qam two; }
 rc_main_moved(){ git -C "$PWD/../o" commit -q --allow-empty -m moved; git fetch -q origin main; rc_good; }
 rc_two_files(){ echo b >> CHANGELOG.md; echo y >> other.txt; git commit -qam "changelog: v1"; }
+rc_rename(){ git mv other.txt CHANGELOG.md; git commit -qm "changelog: v1"; }
 rc_case ok "" rc_good
 rc_case "HEAD~1 is not origin/main (two commits)" "check 1" rc_two_commits
 rc_case "HEAD~1 is not origin/main (main moved)" "check 1" rc_main_moved
 rc_case "a second file in the diff" "check 2" rc_two_files
+BASE_NO_CHANGELOG=1 rc_case "another file renamed onto a new CHANGELOG.md" "check 2" rc_rename
 STUB_HEAD=0000000000000000000000000000000000000000 rc_case "the PR head differs from the local SHA" "check 3" rc_good
 STUB_BASE=develop rc_case "the PR base is not main" "check 3" rc_good
 STUB_FAIL=pr rc_case "the PR cannot be read" "could not read the PR" rc_good

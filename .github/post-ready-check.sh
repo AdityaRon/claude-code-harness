@@ -15,7 +15,8 @@ MAIN=$(git rev-parse origin/main 2>/dev/null) || warn "no origin/main"
 # 1. One commit, on top of main.
 [ "$(git rev-parse HEAD~1 2>/dev/null)" = "$MAIN" ] || warn "check 1 failed: HEAD~1 is not origin/main"
 # 2. Nothing but CHANGELOG.md. The "only CHANGELOG.md" guard in the plan step
-#    covers main since the tag, not this head.
+#    covers main since the tag, not this head. --no-renames: with rename detection,
+#    another file moved onto a new CHANGELOG.md lists as CHANGELOG.md alone.
 [ "$(git diff --no-renames --name-only origin/main HEAD)" = "CHANGELOG.md" ] || warn "check 2 failed: the diff against origin/main is not exactly CHANGELOG.md"
 # 3. The PR's head is this commit, and its base is main.
 INFO=$(gh pr view "$PR" --json headRefOid,baseRefName 2>/dev/null) || warn "check 3 failed: could not read the PR"
