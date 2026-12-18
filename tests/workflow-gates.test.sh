@@ -357,6 +357,7 @@ rcd="$TMP/rc"; mkdir -p "$rcd/bin"
 cat > "$rcd/bin/gh" <<'GH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_LOG"
+[ "${STUB_FAIL:-}" = "$1" ] && exit 1  # STUB_FAIL=pr or api: that call fails
 case "$1 $2" in
   "pr view") printf '{"headRefOid":"%s","baseRefName":"%s"}\n' "${STUB_HEAD:-$(git rev-parse HEAD)}" "${STUB_BASE:-main}" ;;
 esac
@@ -376,7 +377,10 @@ rc_case() {  # name ("ok" expects a post), warning text, edit function; STUB_HEA
   STUB_LOG="$d/log" GITHUB_REPOSITORY=o/r GH_TOKEN=x PATH="$rcd/bin:$PATH" bash "$RC_SH" 7 > "$d.out" 2>&1
   local rc=$?
   posted=$(grep -c '^api -X POST repos/o/r/statuses/' "$d/log"); warned=$(grep -c '^::warning::' "$d.out")
-  if [ "$1" = ok ]; then
+  if [ "${STUB_FAIL:-}" = api ]; then  # the post was tried and failed: the release goes on
+    [ "$rc" = 0 ] && grep -q "^::warning::.*$2" "$d.out" && ! grep -q '^Posted' "$d.out" \
+      && pass "ready-check: $1, a warning and exit 0" || fail "ready-check $1" "rc=$rc $(cat "$d.out")"
+  elif [ "$1" = ok ]; then
     [ "$rc" = 0 ] && [ "$posted" = 1 ] && grep -q "^api -X POST repos/o/r/statuses/$(git rev-parse HEAD) -f state=success -f context=ready-check -f description=generated: CHANGELOG.md only, by Release$" "$d/log" && [ "$warned" = 0 ] \
       && pass "ready-check: a one-commit CHANGELOG.md-only head posts once, to the SHA, with the context" || fail "ready-check posts" "rc=$rc posted=$posted $(cat "$d/log" "$d.out")"
   else
@@ -395,6 +399,8 @@ rc_case "HEAD~1 is not origin/main (main moved)" "check 1" rc_main_moved
 rc_case "a second file in the diff" "check 2" rc_two_files
 STUB_HEAD=0000000000000000000000000000000000000000 rc_case "the PR head differs from the local SHA" "check 3" rc_good
 STUB_BASE=develop rc_case "the PR base is not main" "check 3" rc_good
+STUB_FAIL=pr rc_case "the PR cannot be read" "could not read the PR" rc_good
+STUB_FAIL=api rc_case "the status call fails" "the status call failed" rc_good
 grep -q 'post-ready-check.sh "\$PR"' "$REL_WF" && grep -q '^  statuses: write$' "$REL_WF" \
   && pass "release.yml runs post-ready-check.sh on the PR and grants statuses: write" || fail "release.yml wiring" ""
 

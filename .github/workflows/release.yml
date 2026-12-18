@@ -175,7 +175,6 @@ jobs:
         if: always() && (steps.tag.outcome == 'success' || steps.plan.outputs.skip == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           # --tags: the tag above was made on GitHub, not in this clone.
           git fetch -q --tags origin main
