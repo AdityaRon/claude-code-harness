@@ -90,7 +90,8 @@ first runs `.github/pre-ready.sh` (the repo-layout and install-merge suites). Th
 release workflow posts it itself on its own changelog PR
 (`.github/post-ready-check.sh`).
 
-CI runs `doctor.sh` on Linux and macOS, `shellcheck`, the guard properties, a
+CI runs `doctor.sh` on Linux and macOS, `shellcheck`, the guard properties (on
+a PR that changes `hooks/` or what they check; daily on a random seed), a
 Python compile in a `python:3.9` container on Ubuntu, and the hook benchmark
 against the base branch. `.github/workflows/rerun-unstarted.yml` reruns a run
 whose only failures are jobs GitHub never started. Detail:

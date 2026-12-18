@@ -219,7 +219,7 @@ failures.
 CI (`.github/workflows/ci.yml`) runs `doctor.sh` on both Linux and macOS, with
 Python 3.12, lints the scripts and suites with `shellcheck`, and compiles every
 Python file in a `python:3.9-slim` container on Ubuntu (3.9 is the oldest
-interpreter the scripts run under; macOS's `/usr/bin/python3`), on each push and PR. On a
+interpreter the scripts run under, as macOS's `/usr/bin/python3` is), on each push and PR. On a
 PR it also runs the hook benchmark against the base branch; see
 [releases.md](releases.md).
 
