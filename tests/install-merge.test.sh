@@ -574,6 +574,8 @@ GOT=$(merge '{"autoMode":{"environment":["mine","$defaults","more"],"allow":["x"
   && pass "a user's own \$defaults keeps its position; entries land after it" || fail "user \$defaults position" "$GOT"
 GOT=$(merge '{"autoMode":{"environment":["mine"]}}' "$(frag '{"autoMode":{"environment":["new"]}}')" | jq -c '.autoMode.environment')
 [[ "$GOT" == '["$defaults","mine","new"]' ]] && pass "a user list without \$defaults gets it at the front" || fail "\$defaults added to a user list" "$GOT"
+GOT=$(merge '{"autoMode":{"environment":[]}}' "$(frag '{"autoMode":{"environment":["x","$defaults","y"]}}')" | jq -c '.autoMode.environment')
+[[ "$GOT" == '["x","$defaults","y"]' ]] && pass "an empty user list takes the fragment's own \$defaults position" || fail "fragment position into an empty list" "$GOT"
 frag '{"autoMode":{"allow":["fine",3]},"permissions":{"deny":[1]}}' >/dev/null; GOT=$(tr '\n' ' ' < "$TMP/frag.err")
 [[ "$GOT" == *"permissions.deny, autoMode.allow"* ]] && pass "a skipped fragment's error names each bad list" || fail "error names the lists" "$GOT"
 frag '{"autoMode":["x"]}' >/dev/null; GOT=$(tr '\n' ' ' < "$TMP/frag.err")
