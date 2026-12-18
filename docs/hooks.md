@@ -47,7 +47,9 @@ Every row in full: [guards.md](guards.md), the sections below, and
 ## Audit
 
 Async and non-blocking, except the SessionEnd line, which runs synchronously,
-within its own 10 s timeout, so it is written before the session exits.
+within its own 10 s timeout, so it is written before the session exits, and the
+PostModelSwitch line, which is synchronous because Claude Code shows a
+`systemMessage` to the user only from a hook that is not async.
 
 | Hook | Event | Behaviour |
 |---|---|---|
@@ -57,7 +59,7 @@ within its own 10 s timeout, so it is written before the session exits.
 | `audit` | PostToolUseFailure | Logs failed tool calls with error summary |
 | guards | PreToolUse deny / ask | Every guard decision is one line, `GUARD \| deny\|ask \| <hook> \| <command, path or URL>`, never file content; a Bash guard run by `bash-guards` logs under its own name. A denied call never reaches PostToolUse, so without it the harness's own blocks left no record: `grep ' | GUARD | ' ~/.claude/logs/audit.log`. A call a [mod](known-limitations.md) answers itself reaches neither the guards nor PostToolUse, so it leaves no line at all. |
 | `audit` | PermissionDenied | Logs a call auto mode refused: `DENIED \| <tool> \| id=<tool_use_id> mode=<permission mode> \| <command, ws URL or path> \| <reason>`. The id comes before the command, which can hold ` \| `, so a reader can join on it. Log-only: it emits no `retry`, so the denial stands. |
-| `audit` | PostModelSwitch | Logs `model_switch \| <from> -> <to>` when a session changes model, since no other line records which model was running. |
+| `audit` | PostModelSwitch | Logs `model_switch \| <from> -> <to>` when a session changes model, since no other line records which model was running. Also prints a one-line `systemMessage` asking you to run `/doctor prompt-audit` in an interactive session, which reviews CLAUDE.md, rules and skills against the new model and changes nothing until you accept. No other event prints it, and it adds no process (a literal `printf`). |
 | `audit` | ConfigChange | Logs any settings file modified mid-session |
 | `audit` | PostToolUse → `mcp__.*` | Logs every MCP tool call: the tool name and the *names* of the fields it was called with, never their values (a `send_message` payload carries the message body). No PreToolUse guard inspects MCP calls, so this line is the only record one happened. It is a census, not a control: read it with `grep ' | mcp__' ~/.claude/logs/audit.log` to see which connectors actually get used before deciding what to guard. |
 | `audit` | PostToolUse → Agent/SendMessage | Logs each subagent spawn (`type`, `model` or `inherit`, `isolation`) and each peer message (`to`, character count, `notify_when_idle`). Never the prompt, description, summary or message body. Evidence for subagent model choices and a sender-side trail for work handed between sessions: `grep -E ' \| (Agent|SendMessage) \| ' ~/.claude/logs/audit.log`. |

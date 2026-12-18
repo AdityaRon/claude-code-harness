@@ -135,6 +135,28 @@ grep -qF "| model_switch | unknown -> unknown |" "$CLAUDE_AUDIT_LOG" \
   && pass "fieldless switch still recorded" || fail "fieldless switch still recorded" "$(tail -1 "$CLAUDE_AUDIT_LOG")"
 
 echo ""
+echo "=== PostModelSwitch asks the user to rerun /doctor prompt-audit; no other event does ==="
+MSG="Model changed: run /doctor prompt-audit in an interactive session to review CLAUDE.md, rules and skills for this model."
+OUTP=$(printf '%s' '{"hook_event_name":"PostModelSwitch","from_model":"a","to_model":"b"}' | bash "$HOOK" 2>/dev/null)
+[[ "$(printf '%s' "$OUTP" | jq -r '.systemMessage // empty')" == "$MSG" ]] \
+  && pass "PostModelSwitch prints the one-line systemMessage" || fail "PostModelSwitch prints the one-line systemMessage" "$OUTP"
+[[ $(printf '%s\n' "$OUTP" | wc -l) -eq 1 ]] && pass "message is a single line of output" || fail "message is a single line of output" "$OUTP"
+for EV in '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}' \
+          '{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"/x"}}' \
+          '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"e"}' \
+          '{"hook_event_name":"PermissionDenied","tool_name":"Bash"}' \
+          '{"hook_event_name":"ConfigChange","file_path":"/x"}' \
+          '{"hook_event_name":"SessionEnd","num_turns":1}' \
+          '{"hook_event_name":"Stop","num_turns":1}'; do
+  OUTP=$(printf '%s' "$EV" | bash "$HOOK" 2>/dev/null)
+  [[ "$OUTP" != *prompt-audit* && "$OUTP" != *systemMessage* ]] \
+    && pass "no message on $(printf '%s' "$EV" | jq -r .hook_event_name)" || fail "no message on $(printf '%s' "$EV" | jq -r .hook_event_name)" "$OUTP"
+done
+[[ "$(jq -c '.hooks.PostModelSwitch[].hooks[] | select(.async == true)' config/settings.json)" == "" ]] \
+  && pass "settings.json wires PostModelSwitch synchronously (an async hook's systemMessage is not shown to the user)" \
+  || fail "settings.json wires PostModelSwitch synchronously" "$(jq -c .hooks.PostModelSwitch config/settings.json)"
+
+echo ""
 echo "=== An MCP call is recorded by name and shape, never by content ==="
 # MCP tools are the one outbound surface no PreToolUse guard inspects, so this
 # line is the whole record. It must name the tool and the fields it was given,

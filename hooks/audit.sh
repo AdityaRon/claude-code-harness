@@ -82,6 +82,10 @@ case "$EVENT" in
     FROM=$(jq_get '.from_model'); [[ -z "$FROM" ]] && FROM=$(jq_get '.fromModel')
     TO=$(jq_get '.to_model');     [[ -z "$TO" ]]   && TO=$(jq_get '.toModel')
     log_audit "$TS | model_switch | $(sanitize "${FROM:-unknown}") -> $(sanitize "${TO:-unknown}") | $DIR"
+    # One line for the user, to re-review instructions against the new model.
+    # A literal printf: no extra process. systemMessage is shown to the user only
+    # when the hook is not async, so settings.json wires this entry synchronously.
+    printf '%s\n' '{"systemMessage":"Model changed: run /doctor prompt-audit in an interactive session to review CLAUDE.md, rules and skills for this model."}'
     ;;
   ConfigChange)
     FILE=$(sanitize "$(jq_get '.file_path')")
