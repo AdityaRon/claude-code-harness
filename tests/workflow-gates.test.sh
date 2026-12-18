@@ -350,5 +350,55 @@ trig_case "$TMP/trig-close.sh" 9 0
 [[ "$ILOG" == *"issue close 9 --repo r --comment The cases ran as of https://example.invalid/run."* ]] \
   && pass "a run that ran closes the could-not-run issue" || fail "could-not-run close" "[$ILOG] $(cat "$td.out")"
 
+echo ""
+echo "=== rerun-unstarted.yml: a run is rerun only when every job that did not succeed never started ==="
+RR_WF=.github/workflows/rerun-unstarted.yml
+# The job's if: pinned by text, so loosening it (no fork check, no attempt bound) goes red.
+grep -q "github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'" "$RR_WF" \
+  && grep -q "^      github.event.workflow_run.head_repository.full_name == github.repository &&$" "$RR_WF" \
+  && grep -q "^      github.event.workflow_run.run_attempt < 3$" "$RR_WF" \
+  && pass "the rerun job runs for a failed or cancelled run of this repository, under attempt 3" || fail "rerun if" "$(grep -n 'workflow_run\.' "$RR_WF")"
+grep -q '^  actions: write$' "$RR_WF" && grep -q '^  checks: read$' "$RR_WF" && grep -q '^  contents: read$' "$RR_WF" && ! grep -q 'secrets\.' "$RR_WF" \
+  && pass "the rerun workflow uses only its token's three permissions and no secret" || fail "rerun permissions" "$(grep -n 'permissions' -A4 "$RR_WF")"
+awk '/name: Rerun the run if every non-success job never started/{f=1} f && /^        run: \|$/{on=1; next}
+     on && $0 != "" && !/^          /{exit} on' "$RR_WF" | sed 's/^          //' > "$TMP/rerun-step.sh"
+grep -q 'gh run rerun' "$TMP/rerun-step.sh" && pass "the rerun step is in $RR_WF" || fail "the rerun step is in $RR_WF" "not found"
+rd="$TMP/rerun"; mkdir -p "$rd/bin"
+# gh, stubbed: the jobs fixture for the attempt, annotations.<id> for a job's check run
+# ("[]" if none), and every call logged.
+cat > "$rd/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> gh.log
+case "$*" in
+  *"/attempts/"*"/jobs"*) cat jobs.json ;;
+  *"/check-runs/"*"/annotations"*) id=${2#*check-runs/}; id=${id%/annotations}; cat "annotations.$id" 2>/dev/null || echo '[]' ;;
+esac
+exit 0
+GH
+chmod +x "$rd/bin/gh"
+NOT_ACQ='[{"message":"The job was not acquired by Runner of type hosted even after multiple attempts","annotation_level":"failure"}]'
+OK='{"id":1,"conclusion":"success","runner_name":"GitHub Actions 1","steps":[{"name":"x"}]}'
+UNSTARTED='{"id":2,"conclusion":"cancelled","runner_name":null,"steps":[]}'
+STARTED_FAIL='{"id":3,"conclusion":"failure","runner_name":"GitHub Actions 2","steps":[{"name":"x"}]}'
+rerun_case() {  # JOBS-JSON-LIST ANNOTATIONS-FOR-JOB-2: sets RLOG (gh's calls) and RSUM (the summary line)
+  rm -f "$rd/gh.log" "$rd"/annotations.* "$rd/summary"
+  printf '{"jobs":[%s]}\n' "$1" > "$rd/jobs.json"
+  printf '%s\n' "$2" > "$rd/annotations.2"
+  ( cd "$rd" && GH_TOKEN=x REPO=o/r RUN_ID=9 ATTEMPT=1 GITHUB_STEP_SUMMARY="$rd/summary" PATH="$rd/bin:$PATH" bash "$TMP/rerun-step.sh" ) > "$rd.out" 2>&1
+  RLOG=$(cat "$rd/gh.log" 2>/dev/null); RSUM=$(cat "$rd/summary" 2>/dev/null)
+}
+rerun_case "$OK,$UNSTARTED" "$NOT_ACQ"
+[ "$(grep -c '^run rerun 9 --failed -R o/r$' <<< "$RLOG")" = 1 ] && [[ "$RSUM" == "Reran run 9"* ]] \
+  && pass "one unstarted job with the annotation, the rest success: the run is rerun once" || fail "rerun unstarted" "[$RLOG] [$RSUM] $(cat "$rd.out")"
+rerun_case "$OK,$UNSTARTED" "[]"
+[[ "$RLOG" != *"run rerun"* && "$RSUM" == "Did not rerun"* ]] \
+  && pass "a job that looks unstarted but has no annotation was cancelled by hand: no rerun" || fail "no annotation" "[$RLOG] [$RSUM]"
+rerun_case "$OK,$UNSTARTED,$STARTED_FAIL" "$NOT_ACQ"
+[[ "$RLOG" != *"run rerun"* && "$RSUM" == *"needs a fix"* ]] \
+  && pass "an unstarted job beside a job that started and failed: no rerun" || fail "started failure" "[$RLOG] [$RSUM]"
+rerun_case "$OK" "[]"
+[[ "$RLOG" != *"run rerun"* && "$RSUM" == "Did not rerun"* ]] \
+  && pass "nothing unstarted: no rerun" || fail "nothing unstarted" "[$RLOG] [$RSUM]"
+
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
