@@ -86,7 +86,9 @@ case "$EVENT" in
     # real switch only: the event also fires when a resume restores the model.
     # A literal printf: no extra process. systemMessage is shown to the user only
     # when the hook is not async, so settings.json wires this entry synchronously.
-    [[ -n "$FROM" && "$FROM" != "$TO" ]] && printf '%s\n' '{"systemMessage":"Model changed: run /doctor prompt-audit in an interactive session to review CLAUDE.md, rules and skills for this model."}'
+    if [[ -n "$FROM" && "$FROM" != "$TO" ]]; then
+      printf '%s\n' '{"systemMessage":"Model changed: run /doctor prompt-audit in an interactive session to review CLAUDE.md, rules and skills for this model."}'
+    fi
     ;;
   ConfigChange)
     FILE=$(sanitize "$(jq_get '.file_path')")
