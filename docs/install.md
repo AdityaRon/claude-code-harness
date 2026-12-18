@@ -217,8 +217,9 @@ suite stopped by a signal KILLED and one past its limit TIMEOUT, apart from
 failures.
 
 CI (`.github/workflows/ci.yml`) runs `doctor.sh` on both Linux and macOS, with
-Python 3.12, lints the scripts and suites with `shellcheck`, compiles every
-Python file with macOS's `/usr/bin/python3` (3.9), on each push and PR. On a
+Python 3.12, lints the scripts and suites with `shellcheck`, and compiles every
+Python file in a `python:3.9-slim` container on Ubuntu (3.9 is the oldest
+interpreter the scripts run under, as macOS's `/usr/bin/python3` is), on each push and PR. On a
 PR it also runs the hook benchmark against the base branch; see
 [releases.md](releases.md).
 

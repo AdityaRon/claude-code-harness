@@ -37,8 +37,14 @@ quick.
 
 - GitHub holds the CI run on a first PR from a fork until the owner approves
   it. Runs from a fork get a read-only token and no secrets.
-- `main` requires four checks: `doctor.sh` on Linux and on macOS, `shellcheck`,
-  and the hook benchmark.
+- `main` requires five checks, for admins too: `doctor.sh` on Linux and on macOS,
+  `shellcheck`, the hook benchmark, and `ready-check`. The `ready-check` status is
+  posted by the pr-review skill's `ready-check.sh --mark` once a PR is marked
+  ready, after it runs `.github/pre-ready.sh` (the repo-layout and install-merge
+  suites; you can run it by hand first). The Release workflow posts it on its own
+  changelog PR (`.github/post-ready-check.sh`).
+- A CI run whose only failures are jobs GitHub never started is rerun by
+  `.github/workflows/rerun-unstarted.yml`.
 - The owner reviews and merges every PR. Merge rights stay with the owner
   because `harness-update.sh` installs each release on the owner's machines
   within six hours.
