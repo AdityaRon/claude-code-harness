@@ -48,7 +48,7 @@ jobs:
           unstarted=""
           for id in $cands; do
             # The annotation is what tells a job GitHub never started from one a person cancelled.
-            if gh api "repos/$REPO/check-runs/$id/annotations" | jq -e 'any(.[]; (.message // "") | contains("not acquired by Runner"))' > /dev/null; then
+            if gh api "repos/$REPO/check-runs/$id/annotations" --paginate | jq -e -s 'add // [] | any(.[]; (.message // "") | contains("not acquired by Runner"))' > /dev/null; then
               unstarted="$unstarted $id"
             fi
           done
