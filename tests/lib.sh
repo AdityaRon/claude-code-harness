@@ -17,6 +17,10 @@ results() {  # the Results line, with ", T timed out" when any did; exits with t
 # No suite reaches GitHub: install.sh fetches claude-code-skills, so a suite
 # that wants the skills points HARNESS_SKILLS_URL at a local clone itself.
 export HARNESS_SKILLS_URL=/nonexistent/claude-code-skills
+# A Claude session gets push.default=nothing through these (config/settings.json
+# env); a suite's git runs as it does on CI, without them. A suite that wants
+# its own sets them after sourcing this file.
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
 # A claude-code-skills clone holding the commit config/skills.pin names, from
 # $CCH_SKILLS_CLONE or ~/.claude/skills-src: call it before moving HOME.
 skills_src() {   # REPO

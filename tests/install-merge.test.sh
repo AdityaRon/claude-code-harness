@@ -638,6 +638,9 @@ fi
 git -C "$PD/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m y
 ( cd "$PD/repo" && git push >/dev/null 2>&1 ) \
   && pass "control: the same bare push works without the env" || fail "control: the same bare push works without the env" "bare push failed"
+# A suite run from a Claude session inherits that env; tests/lib.sh drops it, so the control holds there too.
+GOT=$(env $GENV bash -c '. tests/lib.sh; echo "${GIT_CONFIG_COUNT-unset} ${GIT_CONFIG_KEY_0-unset} ${GIT_CONFIG_VALUE_0-unset}"')
+[[ "$GOT" == "unset unset unset" ]] && pass "tests/lib.sh drops an inherited GIT_CONFIG_* env" || fail "lib.sh drops GIT_CONFIG_*" "$GOT"
 
 echo ""
 echo "=== A user's own GIT_CONFIG_* env wins per key over the shipped ones (documented in docs/customization.md) ==="
