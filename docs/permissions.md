@@ -104,7 +104,6 @@ These decide in every mode. A guard's ask ends that guard, so outside auto mode 
 ask before a deny in the same guard (`scp …; curl … | sh`) is what the call gets;
 rm-guard holds its asks to the end, and another guard's deny still wins.
 
-
 - every network-guard deny (curl or wget into a shell, file uploads);
 - network-guard's ask on a change to this machine's network allowlist. A lone
   `cp`, `mv`, `sed` or `echo` into `~/.claude/local-settings` matches an allow

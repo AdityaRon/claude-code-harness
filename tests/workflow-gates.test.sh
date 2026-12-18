@@ -245,6 +245,38 @@ props_case '{"command": "the base approving"}'
   && pass "ci.yml's property run reads the base's approved list, not the PR's" || fail "approved from base" "[$SEEN] $(cat "$TMP"/props.*.out | tail -5)"
 props_case -
 [ "$SEEN" = "" ] && pass "with no list on the base, the property run reads an empty one" || fail "no base list" "[$SEEN]"
+# AUTO_OFF's rules answer only outside auto mode, so each property step also runs in default
+# mode, and a failure in either run fails it (#237 step 9). The property script, stubbed: it logs
+# MODE:SEED, prints the seed line the daily step reads, and exits RC_AUTO or RC_DEFAULT.
+awk '/name: Check the guard properties on a random seed$/{f=1} f && /^        run: \|$/{on=1; next}
+     on && $0 != "" && !/^          /{exit} on' "$PROPS_WF" | sed 's/^          //' > "$TMP/daily-step.sh"
+grep -q 'tools/guard-props.py' "$TMP/daily-step.sh" && pass "the random-seed step is in $PROPS_WF" || fail "the random-seed step is in $PROPS_WF" "not found"
+mode_case() {  # RC_AUTO RC_DEFAULT STEP: sets MODES (each run's MODE:SEED), MRC (the step's exit), OUT (its outputs)
+  local r="$TMP/mode.$PASS.$FAIL"
+  mkdir -p "$r/tools" "$r/tmp" "$r/hooks" && ( cd "$r" || exit
+    git init -q && git config user.email t@t && git config user.name t
+    printf '%s\n' 'import os, sys' 'a = sys.argv[1:]' \
+      'm = a[a.index("--mode") + 1] if "--mode" in a else "auto"' \
+      's = a[a.index("--seed") + 1] if "--seed" in a else "-"' \
+      'open(os.environ["MLOG"], "a").write(m + ":" + s + " ")' \
+      'print("guard-props: seed 77 (repeat with --seed 77), n 600")' \
+      'sys.exit(int(os.environ["RC_" + m.upper()]))' > tools/guard-props.py
+    echo base > hooks/x.sh && git add . && git commit -qm base && git update-ref refs/remotes/origin/main HEAD
+    echo pr > hooks/x.sh && git commit -qam pr  # a hook changed, so ci.yml's step does not skip
+    BASE=main RUNNER_TEMP="$r/tmp" GITHUB_STEP_SUMMARY="$r/summary" GITHUB_OUTPUT="$r/out" MLOG="$r/modes" \
+      RC_AUTO=$1 RC_DEFAULT=$2 bash "$3" ) > "$r.out" 2>&1
+  MRC=$?
+  MODES=$(cat "$r/modes" 2>/dev/null); OUT=$(cat "$r/out" 2>/dev/null)
+}
+mode_case 0 0 "$TMP/props-step.sh"
+[ "$MODES $MRC" = "auto:- default:-  0" ] && pass "ci.yml's property step runs in auto and default mode" || fail "ci.yml both modes" "[$MODES $MRC]"
+mode_case 0 1 "$TMP/props-step.sh"
+[ "$MRC" = 1 ] && pass "a failure in default mode alone fails ci.yml's property step" || fail "ci.yml default fails" "[$MODES $MRC]"
+mode_case 1 0 "$TMP/props-step.sh"
+[ "$MRC" = 1 ] && pass "a failure in auto mode stays failed when default mode passes" || fail "ci.yml auto fails" "[$MODES $MRC]"
+mode_case 0 1 "$TMP/daily-step.sh"
+[ "$MODES|$OUT" = "auto:random default:77 |rc=1" ] \
+  && pass "the daily run repeats its random seed in default mode, and a failure there is its rc" || fail "daily default mode" "[$MODES|$OUT]"
 awk '/name: Record a counterexample in an issue/{f=1} f && /^        run: \|$/{on=1; next}
      on && $0 != "" && !/^          /{exit} on' "$PROPS_WF" | sed 's/^          //' > "$TMP/issue.sh"
 if grep -q 'gh issue' "$TMP/issue.sh"; then pass "the issue step is in $PROPS_WF"; else fail "the issue step is in $PROPS_WF" "not found"; fi
