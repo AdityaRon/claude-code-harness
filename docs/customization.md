@@ -31,7 +31,7 @@ What `install.sh` does with a value you set:
 | `hooks` | the harness's entries | Yours kept; the harness's own entries rewritten |
 | `statusLine` | `~/.claude/statusline.sh` | No: rewritten on every install |
 | `sandbox` | off, with a domain allowlist | Yes, per key; a list you set replaces the shipped list |
-| `env` | audit log, transcript folder, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | Yes, per key |
+| `env` | audit log, transcript folder, `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, `GIT_CONFIG_COUNT`/`_KEY_0`/`_VALUE_0` (`push.default=nothing`) | Yes, per key |
 | `effortLevel` | `high` | Yes, after one move of an installed `xhigh` to `high` (marker `~/.claude/state/effort-high.migrated`) |
 | `autoDreamEnabled` | `true` | Yes: `false` keeps auto-dream off ([memory.md](memory.md)) |
 | `syncClaudeAiSkills`, `syncClaudeAiPlugins` | `false` | Yes |
@@ -139,6 +139,20 @@ command for that host, so each new one costs one prompt and one confirm.
 ```json
 { "env": { "CLAUDE_EDITOR_URI": "cursor://file" } }
 ```
+
+## A bare `git push` fails in Claude sessions
+
+`config/settings.json` ships `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=push.default`
+and `GIT_CONFIG_VALUE_0=nothing` in `env`, so git itself refuses a `git push` with
+no refspec in a session, even on a branch with an upstream (as is `git push origin`
+with no branch); `git push origin <branch>`, `git push origin HEAD` and `--tags`
+work. One command can still opt out with `git -c push.default=simple push`. It
+needs git 2.31 or
+later. The install merge keeps your own `env` value per key. If you already set
+`GIT_CONFIG_COUNT` with your own `GIT_CONFIG_KEY_0` and `_VALUE_0`, yours win and
+the shipped `push.default` is not set for you; if you set only `GIT_CONFIG_COUNT`
+(say to 2), the shipped slot 0 stays and slot 1 is yours to define. Add the
+`push.default` pair to your own slots to keep both.
 
 ## Auto-compact
 

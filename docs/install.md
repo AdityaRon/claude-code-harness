@@ -221,3 +221,5 @@ Python 3.12, lints the scripts and suites with `shellcheck`, compiles every
 Python file with macOS's `/usr/bin/python3` (3.9), on each push and PR. On a
 PR it also runs the hook benchmark against the base branch; see
 [releases.md](releases.md).
+
+GitHub sometimes never starts a macOS job and cancels it with "The job was not acquired by Runner". `.github/workflows/rerun-unstarted.yml` reruns such a run (failed jobs only, at most twice) when every job that did not succeed is one of those; a run with a job that started and failed, or a job cancelled by hand, is left alone.

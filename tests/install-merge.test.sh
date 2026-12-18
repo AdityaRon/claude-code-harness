@@ -537,5 +537,46 @@ MIXED=$(jq -r '.permissions | (.allow + .deny + (.ask // []))[] | select(test("^
 [[ -z "$MIXED" ]] && pass "every shipped Bash rule can match" || fail "a shipped Bash rule can never match" "$MIXED"
 
 echo ""
+echo "=== git refuses a push with no refspec in Claude sessions (push.default=nothing via GIT_CONFIG_*) ==="
+for K in GIT_CONFIG_COUNT:1 GIT_CONFIG_KEY_0:push.default GIT_CONFIG_VALUE_0:nothing; do
+  [[ "$(jq -r --arg k "${K%%:*}" '.env[$k] // empty' config/settings.json)" == "${K#*:}" ]] \
+    && pass "shipped env has ${K%%:*}=${K#*:}" || fail "shipped env has ${K%%:*}=${K#*:}" "$(jq -c '.env | keys' config/settings.json)"
+done
+PD="$TMP/pd"; mkdir -p "$PD"
+git init -q --bare "$PD/remote.git"
+git init -q -b work "$PD/repo"
+git -C "$PD/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x
+git -C "$PD/repo" remote add origin "$PD/remote.git"
+# current: a bare push would succeed here, so only the env can make it fail.
+git -C "$PD/repo" config push.default current
+# The env block from the shipped file, exported the way Claude Code does for its children.
+GENV=$(jq -r '.env | to_entries[] | select(.key | startswith("GIT_CONFIG_")) | "\(.key)=\(.value)"' config/settings.json)
+if ( cd "$PD/repo" && env $GENV git push >/dev/null 2>&1 ); then
+  fail "bare git push fails under the shipped env" "it succeeded"
+else
+  pass "bare git push fails under the shipped env"
+fi
+if ( cd "$PD/repo" && env $GENV git push origin work >/dev/null 2>&1 ) && git -C "$PD/remote.git" rev-parse -q --verify refs/heads/work >/dev/null; then
+  pass "git push origin <branch> succeeds under the shipped env"
+else
+  fail "git push origin <branch> succeeds under the shipped env" "no branch on the remote"
+fi
+# Control: without the env the same bare push works, so the failure above is the env's doing.
+git -C "$PD/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m y
+( cd "$PD/repo" && git push >/dev/null 2>&1 ) \
+  && pass "control: the same bare push works without the env" || fail "control: the same bare push works without the env" "bare push failed"
+
+echo ""
+echo "=== A user's own GIT_CONFIG_* env wins per key over the shipped ones (documented in docs/customization.md) ==="
+OUT=$(merge '{"env":{"GIT_CONFIG_COUNT":"1","GIT_CONFIG_KEY_0":"core.pager","GIT_CONFIG_VALUE_0":"cat"}}' "$(cat config/settings.json)")
+[[ "$(printf '%s' "$OUT" | jq -c '[.env.GIT_CONFIG_COUNT,.env.GIT_CONFIG_KEY_0,.env.GIT_CONFIG_VALUE_0]')" == '["1","core.pager","cat"]' ]] \
+  && pass "a user's own slot 0 replaces ours: push.default is not set for them" \
+  || fail "user GIT_CONFIG slot 0" "$(printf '%s' "$OUT" | jq -c .env)"
+OUT=$(merge '{"env":{"GIT_CONFIG_COUNT":"2"}}' "$(cat config/settings.json)")
+[[ "$(printf '%s' "$OUT" | jq -c '[.env.GIT_CONFIG_COUNT,.env.GIT_CONFIG_KEY_0]')" == '["2","push.default"]' ]] \
+  && pass "a user's COUNT alone wins and our slot 0 is kept (slot 1 is then theirs to define)" \
+  || fail "user GIT_CONFIG_COUNT alone" "$(printf '%s' "$OUT" | jq -c .env)"
+
+echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL
