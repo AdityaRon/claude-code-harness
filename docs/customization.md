@@ -144,7 +144,10 @@ command for that host, so each new one costs one prompt and one confirm.
 
 `config/settings.json` ships `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=push.default`
 and `GIT_CONFIG_VALUE_0=nothing` in `env`, so git itself refuses a `git push` with
-no refspec in a session; `git push origin <branch>` works. It needs git 2.31 or
+no refspec in a session, even on a branch with an upstream (as is `git push origin`
+with no branch); `git push origin <branch>`, `git push origin HEAD` and `--tags`
+work. One command can still opt out with `git -c push.default=simple push`. It
+needs git 2.31 or
 later. The install merge keeps your own `env` value per key. If you already set
 `GIT_CONFIG_COUNT` with your own `GIT_CONFIG_KEY_0` and `_VALUE_0`, yours win and
 the shipped `push.default` is not set for you; if you set only `GIT_CONFIG_COUNT`

@@ -141,6 +141,11 @@ OUTP=$(printf '%s' '{"hook_event_name":"PostModelSwitch","from_model":"a","to_mo
 [[ "$(printf '%s' "$OUTP" | jq -r '.systemMessage // empty')" == "$MSG" ]] \
   && pass "PostModelSwitch prints the one-line systemMessage" || fail "PostModelSwitch prints the one-line systemMessage" "$OUTP"
 [[ $(printf '%s\n' "$OUTP" | wc -l) -eq 1 ]] && pass "message is a single line of output" || fail "message is a single line of output" "$OUTP"
+# The event also fires when a resume restores the model: no reminder without a real change.
+for P in '{"hook_event_name":"PostModelSwitch","from_model":"b","to_model":"b"}' '{"hook_event_name":"PostModelSwitch","to_model":"b"}'; do
+  OUTP=$(printf '%s' "$P" | bash "$HOOK" 2>/dev/null)
+  [[ "$OUTP" != *prompt-audit* ]] && pass "no reminder without a real model change: $P" || fail "no reminder: $P" "$OUTP"
+done
 for EV in '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}' \
           '{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"/x"}}' \
           '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"e"}' \

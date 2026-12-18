@@ -3,7 +3,7 @@
 #   PostToolUse      — file edits/writes (async)
 #   PostToolUseFailure — failed tool calls (async)
 #   PermissionDenied — a tool call auto mode refused (async)
-#   PostModelSwitch  — the session changed model (async)
+#   PostModelSwitch  — the session changed model (blocking, to show its reminder)
 #   ConfigChange     — settings file modified mid-session (async)
 #   SessionEnd       — session summary, once per session (blocking)
 #   Stop             — same summary shape; accepted so the hook still works if
@@ -82,10 +82,11 @@ case "$EVENT" in
     FROM=$(jq_get '.from_model'); [[ -z "$FROM" ]] && FROM=$(jq_get '.fromModel')
     TO=$(jq_get '.to_model');     [[ -z "$TO" ]]   && TO=$(jq_get '.toModel')
     log_audit "$TS | model_switch | $(sanitize "${FROM:-unknown}") -> $(sanitize "${TO:-unknown}") | $DIR"
-    # One line for the user, to re-review instructions against the new model.
+    # One line for the user, to re-review instructions against the new model, on a
+    # real switch only: the event also fires when a resume restores the model.
     # A literal printf: no extra process. systemMessage is shown to the user only
     # when the hook is not async, so settings.json wires this entry synchronously.
-    printf '%s\n' '{"systemMessage":"Model changed: run /doctor prompt-audit in an interactive session to review CLAUDE.md, rules and skills for this model."}'
+    [[ -n "$FROM" && "$FROM" != "$TO" ]] && printf '%s\n' '{"systemMessage":"Model changed: run /doctor prompt-audit in an interactive session to review CLAUDE.md, rules and skills for this model."}'
     ;;
   ConfigChange)
     FILE=$(sanitize "$(jq_get '.file_path')")
