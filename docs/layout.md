@@ -10,7 +10,10 @@ everything else is grouped by what it is.
 install.sh  doctor.sh    ← install once per machine; run every suite in tests/
 CHANGELOG.md             ← one entry per release
 LICENSE                  ← MIT
-.github/                 ← CI workflows and their scripts; CONTRIBUTING.md and SECURITY.md, which
+.github/                 ← CI workflows (ci, release, rerun-unstarted, guard-props-daily, skill-triggers,
+                           upstream-drift, claude) and their scripts; pre-ready.sh runs the repo-layout and
+                           install-merge suites before ready-check posts; post-ready-check.sh is how Release
+                           posts that status on its changelog PR; CONTRIBUTING.md and SECURITY.md, which
                            GitHub links from new PRs and the Security tab
 .claude/skills/verify/   ← /verify in a session in this clone (doctor.sh --changed, then the stamp);
                            not installed

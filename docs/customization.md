@@ -198,7 +198,7 @@ itself, so compaction stalls while it summarises rather than swapping in.
 
 ## OS sandbox
 
-**Try the OS sandbox** (off by default). Run these yourself, with `!` as the first character of a message, or in a terminal. Once it is on, Claude cannot switch it off: a sandboxed command cannot write settings.
+**Try the OS sandbox** (off by default; the harness does not turn it on, by the owner's decision of 2026-12-18). Run these yourself, with `!` as the first character of a message, or in a terminal. Once it is on, Claude cannot switch it off: a sandboxed command cannot write settings.
 ```
 ~/.claude/sandbox.sh on        # sandbox.enabled = true in ~/.claude/settings.json (backup kept)
 ~/.claude/sandbox.sh status    # also shows managed settings, whose sandbox values win over yours

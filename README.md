@@ -61,6 +61,41 @@ from [claude-code-skills](https://github.com/AdityaRon/claude-code-skills) at a
 pinned release, and checks every hook. Requirements, updating, forks and what
 lands in `~/.claude`: [docs/install.md](docs/install.md).
 
+### What every install ships
+
+Beyond the hooks, `config/settings.json` is merged into `~/.claude/settings.json`
+with your own values winning key by key
+([customization.md](docs/customization.md)):
+
+- `autoMode.classifyAllShell: true`: in auto mode no Bash allow rule skips the
+  classifier, so every shell command goes to it, at some cost in classifier
+  calls ([permissions.md](docs/permissions.md)). It ships no `autoMode` rule
+  lists; a [local-settings fragment](docs/customization.md#allow-rules-hooks-and-hosts)
+  can add entries.
+- `GIT_CONFIG_*` env that sets `push.default=nothing`, so a bare `git push`
+  fails in a Claude session and `git push origin <branch>` works
+  ([customization.md](docs/customization.md#a-bare-git-push-fails-in-claude-sessions)).
+- A one-line reminder after a model switch to run `/doctor prompt-audit`
+  ([hooks.md](docs/hooks.md#audit)).
+- The OS sandbox stays off. The harness does not turn it on
+  ([known-limitations.md](docs/known-limitations.md)).
+
+## How a change merges, and what CI does
+
+The owner reviews and merges every PR ([CONTRIBUTING](.github/CONTRIBUTING.md)).
+`main` requires the CI checks and a `ready-check` status, for admins too. The
+`ready-check` status is posted when a PR is marked ready, by the pr-review skill
+in [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), which
+first runs `.github/pre-ready.sh` (the repo-layout and install-merge suites). The
+release workflow posts it itself on its own changelog PR
+(`.github/post-ready-check.sh`).
+
+CI runs `doctor.sh` on Linux and macOS, `shellcheck`, the guard properties, a
+Python compile in a `python:3.9` container on Ubuntu, and the hook benchmark
+against the base branch. `.github/workflows/rerun-unstarted.yml` reruns a run
+whose only failures are jobs GitHub never started. Detail:
+[install.md](docs/install.md#testing-the-harness).
+
 ## The seven Bash guards
 
 `bash-guards` parses each Bash and Monitor call once and forks these in
@@ -84,9 +119,10 @@ other hook: [docs/hooks.md](docs/hooks.md).
 
 ## Limits and not measured
 
-- Regex guards can be evaded by a determined agent; the OS sandbox is the
-  containment. Guard hardening is frozen as of 2026-11-15, so a bypass is a
-  known limitation, not a fix.
+- Regex guards can be evaded by a determined agent. The OS sandbox would be the
+  containment, but it is off by default and the harness leaves it off (owner
+  decision, 2026-12-18). Guard hardening is frozen as of 2026-11-15, so a bypass
+  is a known limitation, not a fix.
 - A guard's deny does not hold against a loaded Claude Code mod, which can
   override the guards. In auto mode the rules on the `AUTO_OFF` list
   ([permissions.md](docs/permissions.md#off-in-auto-mode)) decide nothing and
