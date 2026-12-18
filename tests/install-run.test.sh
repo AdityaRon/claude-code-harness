@@ -54,6 +54,8 @@ printf '{not json' > "$HOME/.claude/local-settings/broken.json"
 printf '%s' '{"netAllowlist":["logs.internal.example","flags.vendor.example"]}' > "$HOME/.claude/local-settings/hosts.json"
 printf '%s' '{"permissions":{"deny":["Bash(rm -rf /:*)"]}}' > "$HOME/.claude/local-settings/keep.json"
 printf '%s' '{"permissions":{"ask":["Bash(work-deploy *)"]}}' > "$HOME/.claude/local-settings/asks.json"
+printf '%s' '{"autoMode":{"environment":["Staging is stage-1."]}}' > "$HOME/.claude/local-settings/auto.json"
+printf '%s' '{"autoMode":{"allow":["fine",7]},"permissions":{"allow":["Bash(auto-bad-ok:*)"]}}' > "$HOME/.claude/local-settings/autobad.json"
 
 # Not a regular file, named like a fragment. A FIFO there would block jq's open;
 # a directory takes the same [[ -f ]] branch without risking a hung test.
@@ -247,6 +249,9 @@ ASK=$(jq -r '.permissions.ask[]' "$S" 2>/dev/null)
 grep -qxF 'Bash(kubectl * delete *)' <<<"$ASK" && grep -qxF 'Bash(my-ask *)' <<<"$ASK" && grep -qxF 'Bash(work-deploy *)' <<<"$ASK" \
   && grep -qF 'local-settings/asks.json (1 rules)' <<<"$OUT" \
   && pass "shipped, installed and fragment ask rules all land" || fail "ask rules land" "$ASK"
+[ "$(jq -c '[.autoMode.environment, .autoMode.allow, .autoMode.classifyAllShell]' "$S")" = '[["$defaults","Staging is stage-1."],null,true]' ] \
+  && grep -qF 'local-settings/autobad.json skipped' <<<"$OUT" && ! grep -qxF 'Bash(auto-bad-ok:*)' <<<"$ALLOW" \
+  && pass "an autoMode fragment lands with \$defaults first; one with a non-string entry is skipped whole" || fail "autoMode fragments" "$(jq -c .autoMode "$S")"
 [[ -x "$HOME/.claude/net-allowlist.sh" ]] \
   && pass "net-allowlist.sh installed" || fail "net-allowlist.sh installed" "missing"
 N1=$(jq '.permissions.allow | length' "$S")

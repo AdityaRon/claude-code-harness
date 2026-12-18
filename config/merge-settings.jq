@@ -7,6 +7,7 @@
 #
 # Ownership rules:
 #   - user wins for overlapping top-level keys they set themselves (env, tui, …)
+#   - autoMode.classifyAllShell: a user's explicit value wins; its lists take fragment entries
 #   - allow / ask / deny lists are unioned so users and projects can extend them
 #   - statusLine and permissions.defaultMode are harness-owned
 #   - the harness owns the hook entries it installed; yours are preserved
@@ -68,6 +69,18 @@ def keep_foreign($h):
    then .permissions.ask = ((($old.permissions.ask // []) - ($retired.permissions.ask // [] | expand_home($home)))
                             + ($new.permissions.ask // []) | expand_home($home))
    else . end)
+# autoMode: `$new * $old` already keeps a user's explicit classifyAllShell (a
+# false stays false, as with syncClaudeAiSkills), but it replaces a whole list
+# with the old one, so a fragment's entries would never land on a machine that
+# has any. Where NEW carries a non-empty autoMode list (only local-settings
+# fragments put one there; the public config ships none) the two are unioned
+# without duplicates and "$defaults" leads, so Claude Code's built-in rules
+# are never replaced by accident. A list NEW does not carry is the user's alone.
+| reduce ("environment", "allow", "soft_deny", "hard_deny") as $k (.;
+    if ($new.autoMode[$k] // []) | length > 0
+    then .autoMode[$k] = ((["$defaults"] + ($old.autoMode[$k] // []) + $new.autoMode[$k])
+                          | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end))
+    else . end)
 # Harness owns the permission mode, so a stale value can't shadow it — but
 # never write a null key if a customized source has dropped it.
 | (if $new.permissions.defaultMode

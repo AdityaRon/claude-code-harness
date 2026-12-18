@@ -530,6 +530,59 @@ GOT=$(EFFORT_WAS=xhigh merge '{"effortLevel":"medium"}' "$SHIPPED" | jq -r .effo
 [[ "$GOT" == "medium" ]] && pass "another user value is kept" || fail "another user value is kept" "$GOT"
 
 echo ""
+echo "=== autoMode: classifyAllShell ships on, a user's value wins, fragments add lists ==="
+SHIPPED=$(cat config/settings.json)
+# frag FRAGMENT_JSON [BASE_JSON] -> the base (default: shipped settings) with one
+# fragment folded in by the filter install.sh runs; non-zero when it skips it.
+frag(){
+  printf '%s' "$1" > "$TMP/frag.json"
+  printf '%s' "${2:-$SHIPPED}" > "$TMP/base.json"
+  jq --slurpfile f "$TMP/frag.json" -f config/merge-fragment.jq "$TMP/base.json" 2>"$TMP/frag.err"
+}
+GOT=$(merge '{"env":{"A":"1"}}' "$SHIPPED" | jq -c '.autoMode')
+[[ "$GOT" == '{"classifyAllShell":true}' ]] && pass "classifyAllShell lands true, and no list is shipped" || fail "classifyAllShell lands true" "$GOT"
+GOT=$(merge '{"autoMode":{"classifyAllShell":false}}' "$SHIPPED" | jq -c '.autoMode.classifyAllShell')
+[[ "$GOT" == "false" ]] && pass "an explicit user false is kept" || fail "an explicit user false is kept" "$GOT"
+GOT=$(jq -c '.autoMode.environment // [] | length' config/settings.json)
+[[ "$GOT" == "0" ]] && pass "the public config ships no environment entries" || fail "the public config ships environment entries" "$GOT"
+
+OUT=$(frag '{"autoMode":{"environment":["$defaults","Staging is stage-1."]}}')
+GOT=$(printf '%s' "$OUT" | jq -c '.autoMode.environment')
+[[ "$GOT" == '["$defaults","Staging is stage-1."]' ]] && pass "a fragment's environment entries land with \$defaults first" || fail "fragment environment lands" "$GOT"
+[[ "$(printf '%s' "$OUT" | jq -c '.autoMode.classifyAllShell')" == "true" ]] \
+  && pass "a fragment leaves classifyAllShell alone" || fail "fragment leaves classifyAllShell" "$OUT"
+OUT=$(frag '{"autoMode":{"environment":["Staging is stage-1."],"soft_deny":["x"]}}')
+GOT=$(printf '%s' "$OUT" | jq -c '[.autoMode.environment, .autoMode.soft_deny]')
+[[ "$GOT" == '[["$defaults","Staging is stage-1."],["$defaults","x"]]' ]] \
+  && pass "a fragment that omits \$defaults still gets it, in each list it fills" || fail "\$defaults added" "$GOT"
+GOT=$(printf '%s' "$OUT" | jq -c '[.autoMode.allow, .autoMode.hard_deny]')
+[[ "$GOT" == "[null,null]" ]] && pass "a list no fragment fills stays absent" || fail "empty lists stay absent" "$GOT"
+OUT=$(frag '{"autoMode":{"environment":["b","$defaults","a","b"]}}' "$(frag '{"autoMode":{"environment":["a","c"]}}')")
+GOT=$(printf '%s' "$OUT" | jq -c '.autoMode.environment')
+[[ "$GOT" == '["$defaults","a","c","b"]' ]] && pass "duplicates collapse across fragments and \$defaults stays first" || fail "duplicates collapse" "$GOT"
+OUT=$(frag '{"autoMode":{"environment":["ok"],"allow":["fine",3]}}'); RC=$?
+[[ $RC -ne 0 && -z "$OUT" ]] && pass "a non-string autoMode entry skips the fragment and adds nothing" || fail "non-string entry skipped" "rc=$RC out=$OUT"
+OUT=$(frag '{"autoMode":{"environment":"one string"}}'); RC=$?
+[[ $RC -ne 0 && -z "$OUT" ]] && pass "an autoMode list that is not a list is skipped too" || fail "non-list skipped" "rc=$RC out=$OUT"
+OUT=$(frag '{"permissions":{"allow":["Bash(x:*)"],"ask":["Bash(y *)"]}}')
+[[ "$(printf '%s' "$OUT" | jq -c '.autoMode')" == '{"classifyAllShell":true}' \
+   && "$(printf '%s' "$OUT" | jq -c '(.permissions.allow | index("Bash(x:*)")) != null and (.permissions.ask | index("Bash(y *)")) != null')" == "true" ]] \
+  && pass "a fragment with only permissions behaves as before" || fail "permissions-only fragment" "$OUT"
+OUT=$(frag '{"permissions":{"allow":[5]}}'); RC=$?
+[[ $RC -ne 0 && -z "$OUT" ]] && pass "a non-string permissions entry is still skipped" || fail "non-string permissions skipped" "rc=$RC out=$OUT"
+
+# Through the installer's merge: lists the user already has, and a fragment's
+# entries arriving in NEW (the whole of NEW is what a fragment folds into).
+NEWF=$(frag '{"autoMode":{"environment":["Staging is stage-1."]}}')
+OUT=$(merge '{"autoMode":{"environment":["mine"],"allow":["keep me"]}}' "$NEWF")
+GOT=$(printf '%s' "$OUT" | jq -c '[.autoMode.environment, .autoMode.allow, .autoMode.classifyAllShell]')
+[[ "$GOT" == '[["$defaults","mine","Staging is stage-1."],["keep me"],true]' ]] \
+  && pass "an installed list gains the fragment's entries, \$defaults first; a list the fragment lacks is the user's" || fail "installed list merged" "$GOT"
+OUT=$(merge "$(printf '%s' "$OUT")" "$NEWF")
+[[ "$(printf '%s' "$OUT" | jq -c .autoMode.environment)" == '["$defaults","mine","Staging is stage-1."]' ]] \
+  && pass "installing twice adds nothing" || fail "second install is a no-op" "$(printf '%s' "$OUT" | jq -c .autoMode.environment)"
+
+echo ""
 echo "=== no Bash rule mixes a mid-pattern * with a trailing :* ==="
 # 2.1.292 reads such a rule as a literal prefix: the * matches only a literal *,
 # so the rule never fires, and it warns on every launch.

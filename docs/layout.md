@@ -49,7 +49,7 @@ tools/                   ← run from the clone only, by CI, releases and whoeve
   verify-stamp.sh        ← a PR's commits with no Verified: trailer, for CI's job summary
   readme-figures.py      ← README.md's summary table, evidence tables and docs/figures/ charts, from
                            docs/data/readme-numbers.json and CHANGELOG.md up to the release it cites
-config/                  ← settings.json, merge-settings.jq, retired-rules.json, upstream-contract.json,
+config/                  ← settings.json, merge-settings.jq, merge-fragment.jq, retired-rules.json, upstream-contract.json,
                            skills.pin, verify-checklist.tsv, verify.conf
 hooks/                   ← one file per hook, plus lib.sh, which sources lib/: command, paths,
                            io, inline, net, host and auto-off; bash-guards.sh runs the Bash guards

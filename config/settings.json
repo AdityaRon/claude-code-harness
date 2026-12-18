@@ -5,6 +5,7 @@
   "includeCoAuthoredBy": true,
   "syncClaudeAiSkills": false,
   "syncClaudeAiPlugins": false,
+  "autoMode": {"classifyAllShell": true},
   "remoteControlAtStartup": true,
   "isolatePeerMachines": true,
   "autoDreamEnabled": true,
