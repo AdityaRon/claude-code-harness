@@ -271,12 +271,18 @@ mode_case() {  # RC_AUTO RC_DEFAULT STEP: sets MODES (each run's MODE:SEED), MRC
 mode_case 0 0 "$TMP/props-step.sh"
 [ "$MODES $MRC" = "auto:- default:-  0" ] && pass "ci.yml's property step runs in auto and default mode" || fail "ci.yml both modes" "[$MODES $MRC]"
 mode_case 0 1 "$TMP/props-step.sh"
-[ "$MRC" = 1 ] && pass "a failure in default mode alone fails ci.yml's property step" || fail "ci.yml default fails" "[$MODES $MRC]"
+[ "$MODES $MRC" = "auto:- default:-  1" ] && pass "a failure in default mode alone fails ci.yml's property step" || fail "ci.yml default fails" "[$MODES $MRC]"
 mode_case 1 0 "$TMP/props-step.sh"
-[ "$MRC" = 1 ] && pass "a failure in auto mode stays failed when default mode passes" || fail "ci.yml auto fails" "[$MODES $MRC]"
+[ "$MODES $MRC" = "auto:- default:-  1" ] && pass "a failure in auto mode stays failed when default mode passes" || fail "ci.yml auto fails" "[$MODES $MRC]"
+mode_case 2 1 "$TMP/props-step.sh"  # 2: the property script could not run
+[ "$MODES $MRC" = "auto:- default:-  2" ] && pass "ci.yml's property step keeps the first run's code, 2 over a later 1" || fail "ci.yml keeps 2" "[$MODES $MRC]"
 mode_case 0 1 "$TMP/daily-step.sh"
 [ "$MODES|$OUT" = "auto:random default:77 |rc=1" ] \
   && pass "the daily run repeats its random seed in default mode, and a failure there is its rc" || fail "daily default mode" "[$MODES|$OUT]"
+mode_case 1 0 "$TMP/daily-step.sh"
+[ "$MODES|$OUT" = "auto:random default:77 |rc=1" ] && pass "an auto-mode failure is the daily run's rc when default mode passes" || fail "daily auto fails" "[$MODES|$OUT]"
+mode_case 0 2 "$TMP/daily-step.sh"
+[ "$MODES|$OUT" = "auto:random default:77 |rc=2" ] && pass "a default-mode run that could not run is the daily run's rc" || fail "daily keeps 2" "[$MODES|$OUT]"
 awk '/name: Record a counterexample in an issue/{f=1} f && /^        run: \|$/{on=1; next}
      on && $0 != "" && !/^          /{exit} on' "$PROPS_WF" | sed 's/^          //' > "$TMP/issue.sh"
 if grep -q 'gh issue' "$TMP/issue.sh"; then pass "the issue step is in $PROPS_WF"; else fail "the issue step is in $PROPS_WF" "not found"; fi
