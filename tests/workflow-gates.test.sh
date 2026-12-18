@@ -371,7 +371,8 @@ cat > "$rd/bin/gh" <<'GH'
 printf '%s\n' "$*" >> gh.log
 case "$*" in
   *"/attempts/"*"/jobs"*) cat jobs.json; case "$*" in *--paginate*) cat jobs2.json 2>/dev/null ;; esac ;;
-  *"/check-runs/"*"/annotations"*) id=${2#*check-runs/}; id=${id%/annotations}; cat "annotations.$id" 2>/dev/null || echo '[]' ;;
+  *"/check-runs/"*"/annotations"*) id=${2#*check-runs/}; id=${id%/annotations}; cat "annotations.$id" 2>/dev/null || echo '[]'
+    case "$*" in *--paginate*) cat "annotations2.$id" 2>/dev/null ;; esac ;;
 esac
 exit 0
 GH
@@ -385,10 +386,11 @@ STARTED_FAIL='{"id":3,"conclusion":"failure","runner_name":"GitHub Actions 2","s
 NAMED='{"id":4,"conclusion":"cancelled","runner_name":"GitHub Actions 3","steps":[]}'
 STEPPED='{"id":5,"conclusion":"cancelled","runner_name":"","steps":[{"name":"x"}]}'
 SKIPPED='{"id":6,"conclusion":"skipped","runner_name":"","steps":[]}'
-rerun_case() {  # JOBS-JSON-LIST ANNOTATIONS [PAGE-2-JOBS]: sets RLOG (gh's calls) and RSUM (the summary line)
-  rm -f "$rd/gh.log" "$rd"/annotations.* "$rd/summary" "$rd/jobs2.json"
+rerun_case() {  # JOBS-JSON-LIST ANNOTATIONS [PAGE-2-JOBS] [PAGE-2-ANNOTATIONS-FOR-JOB-2]: sets RLOG and RSUM
+  rm -f "$rd/gh.log" "$rd"/annotations.* "$rd"/annotations2.* "$rd/summary" "$rd/jobs2.json"
   printf '{"jobs":[%s]}\n' "$1" > "$rd/jobs.json"
   [ -z "${3:-}" ] || printf '{"jobs":[%s]}\n' "$3" > "$rd/jobs2.json"
+  [ -z "${4:-}" ] || printf '%s\n' "$4" > "$rd/annotations2.2"
   for i in 2 4 5; do printf '%s\n' "$2" > "$rd/annotations.$i"; done
   ( cd "$rd" && GH_TOKEN=x REPO=o/r RUN_ID=9 ATTEMPT=1 GITHUB_STEP_SUMMARY="$rd/summary" PATH="$rd/bin:$PATH" bash "$TMP/rerun-step.sh" ) > "$rd.out" 2>&1
   RLOG=$(cat "$rd/gh.log" 2>/dev/null); RSUM=$(cat "$rd/summary" 2>/dev/null)
@@ -399,6 +401,9 @@ rerun_case "$OK,$UNSTARTED,$SKIPPED" "$NOT_ACQ"
 rerun_case "$OK,$UNSTARTED" '[{"message":"The run was canceled by @owner.","annotation_level":"failure"}]'
 [[ "$RLOG" != *"run rerun"* && "$RSUM" == "Did not rerun"* ]] \
   && pass "a job a person cancelled while it queued carries a different annotation: no rerun" || fail "hand cancel" "[$RLOG] [$RSUM]"
+rerun_case "$OK,$UNSTARTED" '[{"message":"Capacity notice","annotation_level":"notice"}]' "" "$NOT_ACQ"
+[ "$(grep -c '^run rerun 9 --failed -R o/r$' <<< "$RLOG")" = 1 ] \
+  && pass "the not-acquired annotation on the annotations' second page still counts" || fail "annotations page 2" "[$RLOG] [$RSUM]"
 rerun_case "$OK,$NAMED" "$NOT_ACQ"
 [[ "$RLOG" != *"run rerun"* ]] && pass "a cancelled job that got a runner is not unstarted, annotation or not" || fail "named job" "[$RLOG] [$RSUM]"
 rerun_case "$OK,$STEPPED" "$NOT_ACQ"
