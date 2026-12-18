@@ -359,11 +359,15 @@ grep -q '^hook-bench: 10 payloads x 1 pass x 2 sides, after 2 warm-up passes (4 
   && grep -q '^hook-bench: warm base: payload 1 of 2' "$TMP/p.err" && grep -q '^hook-bench: timed [a-z]*: payload [0-9]* of 10, elapsed .*left in timed' "$TMP/p.err" \
   && pass "stderr: the estimate and --quick up front, then warm and timed lines with side, n of N, elapsed" || fail "progress lines" "$(head -5 "$TMP/p.err")"
 slow_run() {   # slow_run SIGNAL [ARGS]: stop a run of the 0.2 s hook once WAITFOR shows in stderr (default: timed payload 4); sets SRC
-  : >"$TMP/e4"   # empty it here, not in the child: the last run's lines (warm-up and timed ones) would match WAITFOR at once and the signal would land before the tool installs its handler, where a background job's SIGINT is ignored
+  # Empty it first: a line left from the last run would match at once, and a signal sent
+  # before the tool installs its handler is lost (a background job ignores SIGINT).
+  : >"$TMP/e4"
   python3 "$BENCH" --repo "$F4" --corpus "$TMP/c4.jsonl" --base v0.1.0 --head v0.1.0 --progress-every 0.05 --min-calls 5 \
     --json "$TMP/o4.json" --md "$TMP/o4.md" "${@:2}" >"$TMP/o4.out" 2>"$TMP/e4" &
-  local pid=$! i
-  for i in $(seq 1 600); do grep -q "${WAITFOR:-timed [a-z]*: payload [4-9] of}" "$TMP/e4" && break; sleep 0.02; done
+  local pid=$! i seen=0
+  # Warm and timed lines print after the handler is in place; the up-front lines do not.
+  for i in $(seq 1 600); do grep -q "${WAITFOR:-timed [a-z]*: payload [4-9] of}" "$TMP/e4" && { seen=1; break; }; sleep 0.02; done
+  [ "$seen" = 1 ] || fail "slow_run $1: no progress line in 12 s, so the signal may land before the handler" "$(tail -3 "$TMP/e4")"
   kill -"$1" "$pid"; wait "$pid"; SRC=$?
 }
 slow_run INT --gate
