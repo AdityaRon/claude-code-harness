@@ -530,6 +530,79 @@ GOT=$(EFFORT_WAS=xhigh merge '{"effortLevel":"medium"}' "$SHIPPED" | jq -r .effo
 [[ "$GOT" == "medium" ]] && pass "another user value is kept" || fail "another user value is kept" "$GOT"
 
 echo ""
+echo "=== autoMode: classifyAllShell ships on, a user's value wins, fragments add lists ==="
+SHIPPED=$(cat config/settings.json)
+# frag FRAGMENT_JSON [BASE_JSON] -> the base (default: shipped settings) with one
+# fragment folded in by the filter install.sh runs; non-zero when it skips it.
+frag(){
+  printf '%s' "$1" > "$TMP/frag.json"
+  printf '%s' "${2:-$SHIPPED}" > "$TMP/base.json"
+  jq --slurpfile f "$TMP/frag.json" -f config/merge-fragment.jq "$TMP/base.json" 2>"$TMP/frag.err"
+}
+GOT=$(merge '{"env":{"A":"1"}}' "$SHIPPED" | jq -c '.autoMode')
+[[ "$GOT" == '{"classifyAllShell":true}' ]] && pass "classifyAllShell lands true, and no list is shipped" || fail "classifyAllShell lands true" "$GOT"
+GOT=$(merge '{"autoMode":{"classifyAllShell":false}}' "$SHIPPED" | jq -c '.autoMode.classifyAllShell')
+[[ "$GOT" == "false" ]] && pass "an explicit user false is kept" || fail "an explicit user false is kept" "$GOT"
+GOT=$(jq -c '.autoMode.environment // [] | length' config/settings.json)
+[[ "$GOT" == "0" ]] && pass "the public config ships no environment entries" || fail "the public config ships environment entries" "$GOT"
+
+OUT=$(frag '{"autoMode":{"environment":["$defaults","Staging is stage-1."]}}')
+GOT=$(printf '%s' "$OUT" | jq -c '.autoMode.environment')
+[[ "$GOT" == '["$defaults","Staging is stage-1."]' ]] && pass "a fragment's environment entries land with \$defaults first" || fail "fragment environment lands" "$GOT"
+[[ "$(printf '%s' "$OUT" | jq -c '.autoMode.classifyAllShell')" == "true" ]] \
+  && pass "a fragment leaves classifyAllShell alone" || fail "fragment leaves classifyAllShell" "$OUT"
+OUT=$(frag '{"autoMode":{"environment":["Staging is stage-1."],"soft_deny":["x"]}}')
+GOT=$(printf '%s' "$OUT" | jq -c '[.autoMode.environment, .autoMode.soft_deny]')
+[[ "$GOT" == '[["$defaults","Staging is stage-1."],["$defaults","x"]]' ]] \
+  && pass "a fragment that omits \$defaults still gets it, in each list it fills" || fail "\$defaults added" "$GOT"
+GOT=$(printf '%s' "$OUT" | jq -c '[.autoMode.allow, .autoMode.hard_deny]')
+[[ "$GOT" == "[null,null]" ]] && pass "a list no fragment fills stays absent" || fail "empty lists stay absent" "$GOT"
+OUT=$(frag '{"autoMode":{"environment":["b","$defaults","a","b"]}}' "$(frag '{"autoMode":{"environment":["a","c"]}}')")
+GOT=$(printf '%s' "$OUT" | jq -c '.autoMode.environment')
+[[ "$GOT" == '["$defaults","a","c","b"]' ]] && pass "duplicates collapse across fragments, and \$defaults appears once" || fail "duplicates collapse" "$GOT"
+GOT=$(frag '{"autoMode":{"environment":["b","$defaults","a"]}}' | jq -c '.autoMode.environment')
+[[ "$GOT" == '["b","$defaults","a"]' ]] && pass "a fragment's own \$defaults keeps its position" || fail "fragment \$defaults position" "$GOT"
+ALLKEYS='{"autoMode":{"environment":["e"],"allow":["a"],"soft_deny":["s"],"hard_deny":["h"]}}'
+GOT=$(frag "$ALLKEYS" | jq -c '.autoMode | [.environment, .allow, .soft_deny, .hard_deny]')
+[[ "$GOT" == '[["$defaults","e"],["$defaults","a"],["$defaults","s"],["$defaults","h"]]' ]] \
+  && pass "a fragment's environment, allow, soft_deny and hard_deny are all read" || fail "fragment reads all four keys" "$GOT"
+GOT=$(merge '{"autoMode":{"allow":["mine-a"],"hard_deny":["mine-h"]}}' "$(frag "$ALLKEYS")" | jq -c '.autoMode | [.environment, .allow, .soft_deny, .hard_deny]')
+[[ "$GOT" == '[["$defaults","e"],["$defaults","mine-a","a"],["$defaults","s"],["$defaults","mine-h","h"]]' ]] \
+  && pass "the install merge unions allow and hard_deny with an installed list, along with the others" || fail "merge reads all four keys" "$GOT"
+GOT=$(merge '{"autoMode":{"environment":["mine","$defaults","more"],"allow":["x","$defaults"]}}' "$(frag '{"autoMode":{"environment":["new"],"allow":["y"]}}')" | jq -c '.autoMode | [.environment, .allow]')
+[[ "$GOT" == '[["mine","$defaults","more","new"],["x","$defaults","y"]]' ]] \
+  && pass "a user's own \$defaults keeps its position; entries land after it" || fail "user \$defaults position" "$GOT"
+GOT=$(merge '{"autoMode":{"environment":["mine"]}}' "$(frag '{"autoMode":{"environment":["new"]}}')" | jq -c '.autoMode.environment')
+[[ "$GOT" == '["$defaults","mine","new"]' ]] && pass "a user list without \$defaults gets it at the front" || fail "\$defaults added to a user list" "$GOT"
+GOT=$(merge '{"autoMode":{"environment":[]}}' "$(frag '{"autoMode":{"environment":["x","$defaults","y"]}}')" | jq -c '.autoMode.environment')
+[[ "$GOT" == '["x","$defaults","y"]' ]] && pass "an empty user list takes the fragment's own \$defaults position" || fail "fragment position into an empty list" "$GOT"
+frag '{"autoMode":{"allow":["fine",3]},"permissions":{"deny":[1]}}' >/dev/null; GOT=$(tr '\n' ' ' < "$TMP/frag.err")
+[[ "$GOT" == *"permissions.deny, autoMode.allow"* ]] && pass "a skipped fragment's error names each bad list" || fail "error names the lists" "$GOT"
+frag '{"autoMode":["x"]}' >/dev/null; GOT=$(tr '\n' ' ' < "$TMP/frag.err")
+[[ "$GOT" == *"autoMode"* ]] && pass "a fragment whose autoMode is not an object is skipped, naming it" || fail "non-object autoMode" "$GOT"
+OUT=$(frag '{"autoMode":{"environment":["ok"],"allow":["fine",3]}}'); RC=$?
+[[ $RC -ne 0 && -z "$OUT" ]] && pass "a non-string autoMode entry skips the fragment and adds nothing" || fail "non-string entry skipped" "rc=$RC out=$OUT"
+OUT=$(frag '{"autoMode":{"environment":"one string"}}'); RC=$?
+[[ $RC -ne 0 && -z "$OUT" ]] && pass "an autoMode list that is not a list is skipped too" || fail "non-list skipped" "rc=$RC out=$OUT"
+OUT=$(frag '{"permissions":{"allow":["Bash(x:*)"],"ask":["Bash(y *)"]}}')
+[[ "$(printf '%s' "$OUT" | jq -c '.autoMode')" == '{"classifyAllShell":true}' \
+   && "$(printf '%s' "$OUT" | jq -c '(.permissions.allow | index("Bash(x:*)")) != null and (.permissions.ask | index("Bash(y *)")) != null')" == "true" ]] \
+  && pass "a fragment with only permissions behaves as before" || fail "permissions-only fragment" "$OUT"
+OUT=$(frag '{"permissions":{"allow":[5]}}'); RC=$?
+[[ $RC -ne 0 && -z "$OUT" ]] && pass "a non-string permissions entry is still skipped" || fail "non-string permissions skipped" "rc=$RC out=$OUT"
+
+# Through the installer's merge: lists the user already has, and a fragment's
+# entries arriving in NEW (the whole of NEW is what a fragment folds into).
+NEWF=$(frag '{"autoMode":{"environment":["Staging is stage-1."]}}')
+OUT=$(merge '{"autoMode":{"environment":["mine"],"allow":["keep me"]}}' "$NEWF")
+GOT=$(printf '%s' "$OUT" | jq -c '[.autoMode.environment, .autoMode.allow, .autoMode.classifyAllShell]')
+[[ "$GOT" == '[["$defaults","mine","Staging is stage-1."],["keep me"],true]' ]] \
+  && pass "an installed list gains the fragment's entries, \$defaults first; a list the fragment lacks is the user's" || fail "installed list merged" "$GOT"
+OUT=$(merge "$(printf '%s' "$OUT")" "$NEWF")
+[[ "$(printf '%s' "$OUT" | jq -c .autoMode.environment)" == '["$defaults","mine","Staging is stage-1."]' ]] \
+  && pass "installing twice adds nothing" || fail "second install is a no-op" "$(printf '%s' "$OUT" | jq -c .autoMode.environment)"
+
+echo ""
 echo "=== no Bash rule mixes a mid-pattern * with a trailing :* ==="
 # 2.1.292 reads such a rule as a literal prefix: the * matches only a literal *,
 # so the rule never fires, and it warns on every launch.
@@ -565,6 +638,9 @@ fi
 git -C "$PD/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m y
 ( cd "$PD/repo" && git push >/dev/null 2>&1 ) \
   && pass "control: the same bare push works without the env" || fail "control: the same bare push works without the env" "bare push failed"
+# A suite run from a Claude session inherits that env; tests/lib.sh drops it, so the control holds there too.
+GOT=$(env $GENV bash -c '. tests/lib.sh; echo "${GIT_CONFIG_COUNT-unset} ${GIT_CONFIG_KEY_0-unset} ${GIT_CONFIG_VALUE_0-unset}"')
+[[ "$GOT" == "unset unset unset" ]] && pass "tests/lib.sh drops an inherited GIT_CONFIG_* env" || fail "lib.sh drops GIT_CONFIG_*" "$GOT"
 
 echo ""
 echo "=== A user's own GIT_CONFIG_* env wins per key over the shipped ones (documented in docs/customization.md) ==="

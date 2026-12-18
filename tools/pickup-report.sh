@@ -25,7 +25,7 @@ map() {  # F
     # claude-code-skills' install.sh owns ~/.claude/skills (#237): a skills/ an
     # older release held is neither reported nor removed from there.
     *:skills/*) return 1 ;;
-    1:hooks/*.sh|2:hooks/lib/*.sh|1:config/settings.json|1:config/merge-settings.jq|1:config/retired-rules.json) G=LIVE ;;
+    1:hooks/*.sh|2:hooks/lib/*.sh|1:config/settings.json|1:config/merge-settings.jq|1:config/merge-fragment.jq|1:config/retired-rules.json) G=LIVE ;;
     1:rules/*.md) G=RULES ;;
     1:bin/*) G=TOOLS ;;
     *) return 1 ;;
