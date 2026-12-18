@@ -100,7 +100,10 @@ steps 4 to 9), which logged what each rule would have decided to
 `~/.claude/logs/shadow.log`. Nothing writes that file now, and nothing deletes one
 an older install left.
 
-These decide in every mode:
+These decide in every mode. A guard's ask ends that guard, so outside auto mode an
+ask before a deny in the same guard (`scp …; curl … | sh`) is what the call gets;
+rm-guard holds its asks to the end, and another guard's deny still wins.
+
 
 - every network-guard deny (curl or wget into a shell, file uploads);
 - network-guard's ask on a change to this machine's network allowlist. A lone

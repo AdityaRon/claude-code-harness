@@ -19,7 +19,9 @@ kubectl-guard's asks on a verb it does not know or an inline script it cannot re
 rm-guard's ask on a recursive `rm` away from the top of home, and network-guard's
 asks but the allowlist edit and a local admin API. In any other
 mode they ask. interpreter-guard does not run in auto mode at all. Every deny decides
-in every mode. The list and its history: [permissions.md](permissions.md#off-in-auto-mode).
+in every mode, but a guard's ask ends that guard: outside auto mode, network-guard
+asks on the `scp` in `scp …; curl … | sh` and never reaches the pipe's deny. Another
+guard's deny still wins over it, and rm-guard holds its asks to the end. The list and its history: [permissions.md](permissions.md#off-in-auto-mode).
 
 ## What each guard does
 
