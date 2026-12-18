@@ -250,7 +250,8 @@ grep -qxF 'Bash(kubectl * delete *)' <<<"$ASK" && grep -qxF 'Bash(my-ask *)' <<<
   && grep -qF 'local-settings/asks.json (1 rules)' <<<"$OUT" \
   && pass "shipped, installed and fragment ask rules all land" || fail "ask rules land" "$ASK"
 [ "$(jq -c '[.autoMode.environment, .autoMode.allow, .autoMode.classifyAllShell]' "$S")" = '[["$defaults","Staging is stage-1."],null,true]' ] \
-  && grep -qF 'local-settings/autobad.json skipped' <<<"$OUT" && ! grep -qxF 'Bash(auto-bad-ok:*)' <<<"$ALLOW" \
+  && grep -qF 'local-settings/autobad.json skipped: not a list of strings: autoMode.allow.' <<<"$OUT" \
+  && grep -qF 'local-settings/auto.json (0 rules, 1 autoMode entries)' <<<"$OUT" && ! grep -qxF 'Bash(auto-bad-ok:*)' <<<"$ALLOW" \
   && pass "an autoMode fragment lands with \$defaults first; one with a non-string entry is skipped whole" || fail "autoMode fragments" "$(jq -c .autoMode "$S")"
 [[ -x "$HOME/.claude/net-allowlist.sh" ]] \
   && pass "net-allowlist.sh installed" || fail "net-allowlist.sh installed" "missing"

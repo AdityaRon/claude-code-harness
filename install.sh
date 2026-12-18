@@ -130,13 +130,17 @@ if compgen -G "$LOCAL_SETTINGS/*.json" >/dev/null && command -v jq &>/dev/null; 
   for frag in "$LOCAL_SETTINGS"/*.json; do
     # jq blocks opening a FIFO; only a regular file (or a link to one) is read.
     [[ -f "$frag" ]] || { echo "  ⚠ local-settings/$(basename "$frag") skipped: not a regular file."; continue; }
-    if jq --slurpfile f "$frag" -f "$REPO/config/merge-fragment.jq" "$COMBINED" > "$COMBINED.next" 2>/dev/null; then
+    if why=$(jq --slurpfile f "$frag" -f "$REPO/config/merge-fragment.jq" "$COMBINED" 2>&1 >"$COMBINED.next"); then
       mv "$COMBINED.next" "$COMBINED"
       echo "  ✓ local-settings/$(basename "$frag") ($(jq -r '"\((.permissions.allow // []) + (.permissions.ask // []) + (.permissions.deny // []) | length) rules"
-        + (if (.netAllowlist | type) == "array" then ", \(.netAllowlist | length) hosts" else "" end)' "$frag"))"
+        + (if (.netAllowlist | type) == "array" then ", \(.netAllowlist | length) hosts" else "" end)
+        + (([.autoMode | objects | [.environment, .allow, .soft_deny, .hard_deny] | map(arrays | length) | add] | add // 0)
+           | if . > 0 then ", \(.) autoMode entries" else "" end)' "$frag"))"
     else
       rm -f "$COMBINED.next"
-      echo "  ⚠ local-settings/$(basename "$frag") skipped: not JSON, or a permissions or autoMode list is not a list of strings."
+      # jq's own words, cut to the reason: "not a list of strings: autoMode.allow".
+      why=$(printf '%s' "$why" | head -n 1 | sed -e 's/^jq: error (at [^)]*): //' -e 's/^jq: //')
+      echo "  ⚠ local-settings/$(basename "$frag") skipped: ${why:-not JSON, or a permissions or autoMode list is not a list of strings}."
     fi
   done
   SOURCE="$COMBINED"

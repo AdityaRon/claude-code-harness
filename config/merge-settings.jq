@@ -74,12 +74,19 @@ def keep_foreign($h):
 # with the old one, so a fragment's entries would never land on a machine that
 # has any. Where NEW carries a non-empty autoMode list (only local-settings
 # fragments put one there; the public config ships none) the two are unioned
-# without duplicates and "$defaults" leads, so Claude Code's built-in rules
-# are never replaced by accident. A list NEW does not carry is the user's alone.
+# without duplicates. "$defaults" stays where the user's list already has it
+# (the CLI inherits the built-ins at that position) and is added at the front
+# when the list lacks it, so Claude Code's built-in rules are never replaced by
+# accident. A list NEW does not carry is the user's alone.
 | reduce ("environment", "allow", "soft_deny", "hard_deny") as $k (.;
     if ($new.autoMode[$k] // []) | length > 0
-    then .autoMode[$k] = ((["$defaults"] + ($old.autoMode[$k] // []) + $new.autoMode[$k])
-                          | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end))
+    then ($old.autoMode[$k] // []) as $o
+         | def dedupe: reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end);
+           ($o + $new.autoMode[$k] | dedupe) as $u
+         # Keep an existing position: the user's own, or the fragment's when the
+         # user's list is empty. Otherwise "$defaults" goes in front of theirs.
+         | .autoMode[$k] = (if ($o | index(["$defaults"])) or ($o == [] and ($u | index(["$defaults"])))
+                            then $u else (["$defaults"] + $o + $new.autoMode[$k] | dedupe) end)
     else . end)
 # Harness owns the permission mode, so a stale value can't shadow it — but
 # never write a null key if a customized source has dropped it.

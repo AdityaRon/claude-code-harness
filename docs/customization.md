@@ -35,8 +35,8 @@ What `install.sh` does with a value you set:
 | `effortLevel` | `high` | Yes, after one move of an installed `xhigh` to `high` (marker `~/.claude/state/effort-high.migrated`) |
 | `autoDreamEnabled` | `true` | Yes: `false` keeps auto-dream off ([memory.md](memory.md)) |
 | `syncClaudeAiSkills`, `syncClaudeAiPlugins` | `false` | Yes |
-| `autoMode.classifyAllShell` | `true` | Yes: `false` keeps shell commands off the classifier except the usual patterns ([permissions.md](permissions.md)) |
-| `autoMode.environment`, `.allow`, `.soft_deny`, `.hard_deny` | none shipped | Yes: unioned with a local-settings fragment's entries, and a list a fragment adds to starts with `"$defaults"` |
+| `autoMode.classifyAllShell` | `true` | Yes. The CLI says: "every Bash/PowerShell allow rule is suspended while auto mode is active so all shell commands are routed through the classifier (higher safety, more classifier calls). Default: false." `false` restores that default ([permissions.md](permissions.md)) |
+| `autoMode.environment`, `.allow`, `.soft_deny`, `.hard_deny` | none shipped | Yes: unioned with a local-settings fragment's entries, and a list a fragment adds to keeps `"$defaults"` where it is, or gets it at the front |
 | `remoteControlAtStartup` and the other top-level switches ([permissions.md](permissions.md)) | `true` | Yes |
 
 ## Allow rules, hooks and hosts
@@ -57,7 +57,7 @@ seen by no guard at all.
 The same fragment can carry auto-mode classifier lists, which also stay on this
 machine: `autoMode.environment`, `.allow`, `.soft_deny` and `.hard_deny`, strings
 only. Entries are added to `~/.claude/settings.json` without duplicates, and any
-list that ends up non-empty starts with `"$defaults"` (added if you left it out),
+list that ends up non-empty holds `"$defaults"`, where you put it or else at the front,
 so Claude Code's built-in rules are kept and never replaced by accident. A
 fragment with a non-string entry anywhere is skipped with a warning and adds
 nothing. Like the rules, entries are only ever added: delete one from

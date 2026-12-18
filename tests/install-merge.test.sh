@@ -559,7 +559,25 @@ GOT=$(printf '%s' "$OUT" | jq -c '[.autoMode.allow, .autoMode.hard_deny]')
 [[ "$GOT" == "[null,null]" ]] && pass "a list no fragment fills stays absent" || fail "empty lists stay absent" "$GOT"
 OUT=$(frag '{"autoMode":{"environment":["b","$defaults","a","b"]}}' "$(frag '{"autoMode":{"environment":["a","c"]}}')")
 GOT=$(printf '%s' "$OUT" | jq -c '.autoMode.environment')
-[[ "$GOT" == '["$defaults","a","c","b"]' ]] && pass "duplicates collapse across fragments and \$defaults stays first" || fail "duplicates collapse" "$GOT"
+[[ "$GOT" == '["$defaults","a","c","b"]' ]] && pass "duplicates collapse across fragments, and \$defaults appears once" || fail "duplicates collapse" "$GOT"
+GOT=$(frag '{"autoMode":{"environment":["b","$defaults","a"]}}' | jq -c '.autoMode.environment')
+[[ "$GOT" == '["b","$defaults","a"]' ]] && pass "a fragment's own \$defaults keeps its position" || fail "fragment \$defaults position" "$GOT"
+ALLKEYS='{"autoMode":{"environment":["e"],"allow":["a"],"soft_deny":["s"],"hard_deny":["h"]}}'
+GOT=$(frag "$ALLKEYS" | jq -c '.autoMode | [.environment, .allow, .soft_deny, .hard_deny]')
+[[ "$GOT" == '[["$defaults","e"],["$defaults","a"],["$defaults","s"],["$defaults","h"]]' ]] \
+  && pass "a fragment's environment, allow, soft_deny and hard_deny are all read" || fail "fragment reads all four keys" "$GOT"
+GOT=$(merge '{"autoMode":{"allow":["mine-a"],"hard_deny":["mine-h"]}}' "$(frag "$ALLKEYS")" | jq -c '.autoMode | [.environment, .allow, .soft_deny, .hard_deny]')
+[[ "$GOT" == '[["$defaults","e"],["$defaults","mine-a","a"],["$defaults","s"],["$defaults","mine-h","h"]]' ]] \
+  && pass "the install merge unions allow and hard_deny with an installed list, along with the others" || fail "merge reads all four keys" "$GOT"
+GOT=$(merge '{"autoMode":{"environment":["mine","$defaults","more"],"allow":["x","$defaults"]}}' "$(frag '{"autoMode":{"environment":["new"],"allow":["y"]}}')" | jq -c '.autoMode | [.environment, .allow]')
+[[ "$GOT" == '[["mine","$defaults","more","new"],["x","$defaults","y"]]' ]] \
+  && pass "a user's own \$defaults keeps its position; entries land after it" || fail "user \$defaults position" "$GOT"
+GOT=$(merge '{"autoMode":{"environment":["mine"]}}' "$(frag '{"autoMode":{"environment":["new"]}}')" | jq -c '.autoMode.environment')
+[[ "$GOT" == '["$defaults","mine","new"]' ]] && pass "a user list without \$defaults gets it at the front" || fail "\$defaults added to a user list" "$GOT"
+frag '{"autoMode":{"allow":["fine",3]},"permissions":{"deny":[1]}}' >/dev/null; GOT=$(tr '\n' ' ' < "$TMP/frag.err")
+[[ "$GOT" == *"permissions.deny, autoMode.allow"* ]] && pass "a skipped fragment's error names each bad list" || fail "error names the lists" "$GOT"
+frag '{"autoMode":["x"]}' >/dev/null; GOT=$(tr '\n' ' ' < "$TMP/frag.err")
+[[ "$GOT" == *"autoMode"* ]] && pass "a fragment whose autoMode is not an object is skipped, naming it" || fail "non-object autoMode" "$GOT"
 OUT=$(frag '{"autoMode":{"environment":["ok"],"allow":["fine",3]}}'); RC=$?
 [[ $RC -ne 0 && -z "$OUT" ]] && pass "a non-string autoMode entry skips the fragment and adds nothing" || fail "non-string entry skipped" "rc=$RC out=$OUT"
 OUT=$(frag '{"autoMode":{"environment":"one string"}}'); RC=$?
