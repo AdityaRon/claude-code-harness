@@ -153,8 +153,7 @@ jobs:
     # A syntax error in a script no test imports fails nothing else. The oldest
     # interpreter any of them runs under is macOS's /usr/bin/python3 (3.9), so
     # compile with that version, in a Linux container: a macOS runner can wait and
-    # be cancelled unacquired, which this job was 32 times in the 30 days to
-    # 2026-12-18 (skills made the same move in its #33).
+    # be cancelled unacquired (skills made the same move in its #33).
     name: python compile
     runs-on: ubuntu-latest
     container: python:3.9-slim
