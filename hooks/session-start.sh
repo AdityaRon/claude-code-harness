@@ -82,6 +82,83 @@ claim() {
   [[ ${#old[@]} -eq 0 ]] || rm -f "${old[@]}"
 }
 
+# hook_clock FILE: HC_NOW (epoch) and HC_DAY (local date) with no process. printf's
+# %()T is bash 4.2 and later; macOS's /bin/bash is 3.2, whose one clock is the time
+# history stamps on an entry, read back through FILE, since $( ) would fork. Neither
+# (FILE not writable): one date.
+hook_clock() {
+  HC_NOW="" HC_DAY=""
+  if printf -v HC_NOW '%(%s)T' -1 2>/dev/null; then
+    printf -v HC_DAY '%(%Y-%m-%d)T' -1
+  else
+    local HISTTIMEFORMAT='%Y-%m-%d %s ' HISTFILE='' HISTIGNORE='' HISTCONTROL='' HISTSIZE=1 _n
+    set -o history; history -s clock
+    { history 1 > "$1"; } 2>/dev/null
+    set +o history; history -c
+    { read -r _n HC_DAY HC_NOW _n; } 2>/dev/null < "$1"
+  fi
+  [[ "$HC_NOW" =~ ^[0-9]+$ && "$HC_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+    || read -r HC_DAY HC_NOW < <(date '+%Y-%m-%d %s' 2>/dev/null)
+}
+
+# --- the machine restarted under this session ----------------------------------
+# state/boot/<id> holds the boot this session last started in. When it changed, the
+# status bin/mem-monitor.py last copied (state/session-status/<id>) says whether the
+# session was working when the machine went down. Not idle: on macOS a latch holds
+# Bash and Monitor (bash-guards.sh) through the first turn, until the user answers
+# (latch-lift.sh); on Linux, the text only.
+# Outside the budget, as a safety notice. One sysctl on macOS, none on Linux.
+HSTATE=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}; HSTATE=${HSTATE/#\~/$HOME}
+B_OS=${CLAUDE_OSTYPE:-$OSTYPE} B_ID="" B_AT="" B_WHEN=""
+if [[ "$SESSION_ID" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ ]]; then
+  if [[ -n "${CLAUDE_BOOT_ID_FILE:-}" ]]; then   # test seam: id, epoch, the time as text
+    { IFS= read -r B_ID; IFS= read -r B_AT; IFS= read -r B_WHEN; } 2>/dev/null < "$CLAUDE_BOOT_ID_FILE"
+  elif [[ "$B_OS" == darwin* ]]; then   # { sec = 1797670850, usec = 838409 } Sat Dec 19 01:00:50 2026
+    B_SYSCTL=/usr/sbin/sysctl; command -v sysctl >/dev/null && B_SYSCTL=sysctl
+    { IFS= read -r B_ID; IFS= read -r B_WHEN; } < <("$B_SYSCTL" -n kern.bootsessionuuid kern.boottime 2>/dev/null)
+    B_AT=${B_WHEN#*sec = }; B_AT=${B_AT%%,*}; B_WHEN=${B_WHEN#*\} }
+  elif [[ -r /proc/sys/kernel/random/boot_id ]]; then
+    IFS= read -r B_ID < /proc/sys/kernel/random/boot_id
+    while read -r _k _v; do [[ "$_k" == btime ]] && { B_AT=$_v; break; }; done < /proc/stat
+  fi
+fi
+if [[ -n "$B_ID" && "$B_ID" != *[!A-Za-z0-9-]* ]]; then
+  B_PREV="" B_ST="" B_HELD=""
+  [[ -f "$HSTATE/boot/$SESSION_ID" ]] && { IFS= read -r B_PREV; } 2>/dev/null < "$HSTATE/boot/$SESSION_ID"
+  [[ -f "$HSTATE/session-status/$SESSION_ID" ]] && { IFS= read -r B_ST; } 2>/dev/null < "$HSTATE/session-status/$SESSION_ID"
+  if [[ "$B_PREV" != "$B_ID" ]]; then   # read before this write: mem-monitor waits for it
+    [[ -d "$HSTATE/boot" ]] || mkdir -p "$HSTATE/boot" 2>/dev/null
+    { printf '%s\n' "$B_ID" > "$HSTATE/boot/$SESSION_ID"; } 2>/dev/null
+  fi
+  if [[ -n "$B_PREV" && "$B_PREV" != "$B_ID" ]]; then
+    if [[ -z "$B_WHEN" && "$B_AT" =~ ^[0-9]+$ ]]; then B_WHEN=$(date -d "@$B_AT" 2>/dev/null || date -r "$B_AT" 2>/dev/null); fi
+    B_WHEN=${B_WHEN:-a time not read}
+    case "$B_ST" in
+      idle|ended) out "The machine restarted at $B_WHEN since this session last started; it was $B_ST then, so none of its work was cut off." ;;
+      *)
+        if [[ "$B_ST" == busy ]]; then B_WAS=busy; else B_WAS="not recorded as idle (status: ${B_ST:-none copied})"; fi
+        if [[ "$B_OS" == darwin* ]]; then
+          B_NOW=${EPOCHSECONDS:-}; [[ "$B_NOW" =~ ^[0-9]+$ ]] || B_NOW=$(date +%s)
+          [[ -d "$HSTATE/reboot-latch" ]] || mkdir -p "$HSTATE/reboot-latch" 2>/dev/null
+          if { printf '%s\n%s\n' "$((B_NOW + 21600))" "this Mac restarted at $B_WHEN while this session was $B_WAS" \
+                 > "$HSTATE/reboot-latch/$SESSION_ID"; } 2>/dev/null; then
+            B_HELD=" Bash and Monitor calls are denied for this turn, until the user answers ($HSTATE/reboot-latch/$SESSION_ID; it expires in 6 h)."
+          fi
+        fi
+        out ""
+        out "## The machine restarted at $B_WHEN"
+        out "This session was $B_WAS when it went down, so what it was running was cut off. List what was in flight (commands, test runs, background jobs, commits not made) and ask the user before restarting any of it.$B_HELD"
+        # One desktop notification per boot, through hooks/notify.sh.
+        if [[ -n "$HAVE_JQ" ]] && claim "$HSTATE/boot/notice" "$B_ID"; then
+          _hd=${0%/*}; [[ "$_hd" == "$0" ]] && _hd=.
+          jq -nc --arg m "The machine restarted at $B_WHEN while a Claude Code session was working (${TITLE:-$SESSION_ID}). Sessions that were busy ask before restarting their work." \
+            --arg c "${LAUNCH_DIR:-$PWD}" '{hook_event_name:"Notification", message:$m, cwd:$c}' \
+            | run_bounded 10 bash "$_hd/notify.sh" 1>&2
+        fi ;;
+    esac
+  fi
+fi
+
 # Skipped on startup: the CLI's own system prompt already carries branch,
 # main branch, status and `git log --oneline -n 5` (its gitStatus block), so
 # this was a second copy. A cleared conversation gets a fresh gitStatus too.
@@ -230,6 +307,39 @@ if [[ "$ATT" == 1 && -f "$LATEST_FILE" && -f "$VERSION_FILE" ]] && in_budget rel
   fi
 fi
 
+# --- the memory monitor stopped watching (macOS) -------------------------------
+# An unattended install that drops its agent says so only in a log. Once one has run
+# here (a heartbeat exists): once a day, builtins only, so a healthy start costs nothing.
+MM_DIR="$HSTATE/mem-monitor"
+MM_PLIST=${CLAUDE_MEM_MONITOR_PLIST:-$HOME/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist}
+if [[ "$B_OS" == darwin* && "$ATT" == 1 && -f "$MM_DIR/heartbeat" && ! -e "$HSTATE/mem-monitor.off" ]] \
+   && in_budget mem-monitor; then
+  MM_E="" MM_G="" MM_WHY=""
+  hook_clock "$MM_DIR/start-clock"
+  { IFS= read -r MM_E; IFS= read -r MM_G; } 2>/dev/null < "$MM_DIR/heartbeat"
+  if [[ ! -f "$MM_PLIST" ]]; then MM_WHY="its launchd agent is not installed"
+  elif [[ ! "$MM_E" =~ ^[0-9]+$ ]]; then MM_WHY="its heartbeat cannot be read"
+  elif [[ "$HC_NOW" =~ ^[0-9]+$ ]] && (( HC_NOW - 10#$MM_E > 600 )); then MM_WHY="its heartbeat is $(( (HC_NOW - 10#$MM_E) / 60 )) min old"
+  elif [[ "$MM_G" == "gauges not read" ]]; then MM_WHY="its last poll could not read the compressor's gauges"
+  fi
+  if [[ -n "$MM_WHY" && -n "$HC_DAY" ]] && claim "$MM_DIR/start-notice" "$HC_DAY"; then
+    MM_REPO="$HOME/.claude/harness-src"
+    if [[ -f "$VERSION_FILE" ]]; then
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" == repo=?* ]] && { MM_REPO=${line#repo=}; break; }
+      done < "$VERSION_FILE"
+    fi
+    out ""
+    out "The memory monitor (bin/mem-monitor.py) is not watching: $MM_WHY, so nothing warns as memory runs short. Tell the user, with the command whose MEM-MONITOR line names the fix: bash $MM_REPO/doctor.sh --smoke"
+    if [[ -n "$HAVE_JQ" ]]; then
+      _hd=${0%/*}; [[ "$_hd" == "$0" ]] && _hd=.
+      jq -nc --arg m "The memory monitor is not watching: $MM_WHY. For the fix: bash $MM_REPO/doctor.sh --smoke" \
+        --arg c "${LAUNCH_DIR:-$PWD}" '{hook_event_name:"Notification", message:$m, cwd:$c}' \
+        | run_bounded 10 bash "$_hd/notify.sh" 1>&2
+    fi
+  fi
+fi
+
 # --- job folders and Bazel output bases past a size -------------------------
 # harness-update.sh measures once a day (disk-space.py stamp); this reads its
 # stamp with builtins and sizes nothing. Over a threshold, one warning per
@@ -310,7 +420,8 @@ if [[ -f "$DISK_STAMP" ]] && in_budget disk-warning; then
   # measurement, one detached find removes the ones a day old.
   if (( D_AT > 0 )) && [[ -d "$STATE_DIR/lint-pending" ]] && claim "$STATE_DIR/lint-pending-prune" "$D_AT"; then
     ( find "$STATE_DIR/lint-pending" -type f -mtime +0 -delete
-      find "$STATE_DIR/handoffs" -type f -mtime +90 -delete ) >/dev/null 2>&1 &
+      find "$STATE_DIR/handoffs" -type f -mtime +90 -delete
+      find "$HSTATE/boot" "$HSTATE/session-status" -type f -mtime +30 -delete ) >/dev/null 2>&1 &
   fi
   D_GL=${CLAUDE_GUARD_P90_WARN_MS:-1000}
   [[ "$D_GL" =~ ^[0-9]{1,7}$ ]] || D_GL=1000
@@ -336,6 +447,15 @@ TIMING_LOG=$(expand_tilde "${CLAUDE_GUARD_TIMING_LOG:-$HOME/.claude/logs/guard-t
 if [[ -f "$TIMING_LOG" ]] && in_budget guard-timing; then
   ( [[ -n "$(find "$TIMING_LOG" -size +10240k 2>/dev/null)" ]] && mv -f "$TIMING_LOG" "$TIMING_LOG.1" ) >/dev/null 2>&1 &
 fi
+
+# --- kill and reboot latches past their 6 h --------------------------------------
+# Every start, outside the budget, since without mem-monitor nothing else removes
+# them: a glob, and one detached find only when either folder holds a file.
+for _l in "$HSTATE"/kill-latch/* "$HSTATE"/reboot-latch/*; do
+  [[ -e "$_l" ]] || continue
+  ( find "$HSTATE/kill-latch" "$HSTATE/reboot-latch" -type f -mmin +360 -delete ) >/dev/null 2>&1 &
+  break
+done
 
 # Resume-drift detection. Only meaningful for source=resume, and only when
 # jq and a prior snapshot both exist.

@@ -20,6 +20,16 @@ export HOME="$TMP/home"
 unset XDG_CONFIG_HOME XDG_DATA_HOME
 export HARNESS_SCHEDULER=launchd   # harness-update.sh --scheduled then reads a file under this HOME, not a crontab
 mkdir -p "$HOME/.claude/rules"
+# Every install here finds a launchctl that only logs: an agent loaded from this
+# HOME would run on the machine (install.sh's mem-monitor section).
+mkdir -p "$TMP/bin"; printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TMP/launchctl.log" > "$TMP/bin/launchctl"; chmod +x "$TMP/bin/launchctl"
+# And a notifier that only logs what hooks/notify.sh would be given, a line a notification.
+printf 'cat >> "%s"\n' "$TMP/notified" > "$TMP/notify-stub"; export CCH_NOTIFY="$TMP/notify-stub"
+# And a python3 that is not /usr/bin/python3, as a pyenv shim would be: the plist must not pin it.
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v python3)" > "$TMP/bin/python3"; chmod +x "$TMP/bin/python3"
+# And an xcode-select that says the Command Line Tools are there, on any OS, until $TMP/xs.fail exists.
+printf '#!/bin/sh\n[ -e "%s" ] && exit 2\necho /Library/Developer/CommandLineTools\n' "$TMP/xs.fail" > "$TMP/bin/xcode-select"; chmod +x "$TMP/bin/xcode-select"
+export PATH="$TMP/bin:$PATH"
 
 # A machine-local rule, and a stray file the installer has never heard of.
 SENTINEL='# local rule — names a cluster and a person, must never leave this machine'
@@ -78,6 +88,23 @@ OUT=$(cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); RC=$?
 [ ! -e "$HOME/.claude/harness-contract.version" ] \
   && pass "an old install's contract pin is removed" || fail "an old install's contract pin is removed" "still there"
 [ "$RC" -eq 0 ] && pass "installer exits 0" || fail "installer exits 0" "rc=$RC: $(printf '%s' "$OUT" | tail -3)"
+
+echo ""
+echo "=== mem-monitor: a KeepAlive launchd agent on macOS, not loaded from a throwaway HOME ==="
+MMP="$HOME/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist"
+if [[ "$(uname -s)" == Darwin ]]; then
+  grep -qF '<key>KeepAlive</key><true/>' "$MMP" 2>/dev/null && grep -qF "<string>$HOME/.claude/mem-monitor.py</string>" "$MMP" \
+    && grep -qF "<string>$HOME/.claude/logs/mem-monitor.log</string>" "$MMP" \
+    && pass "the plist runs ~/.claude/mem-monitor.py, KeepAlive, logging to logs/" || fail "mem-monitor plist" "$(cat "$MMP" 2>&1)"
+  grep -qF '<array><string>/usr/bin/python3</string>' "$MMP" 2>/dev/null \
+    && pass "with /usr/bin/python3, not whichever python3 PATH finds" || fail "pinned python" "$(grep -F ProgramArguments "$MMP" 2>&1)"
+  plutil -lint "$MMP" >/dev/null 2>&1 && pass "plutil reads the plist" || fail "plutil -lint" "$(plutil -lint "$MMP" 2>&1)"
+  grep -qF "not loaded: HOME is not this user's home" <<<"$OUT" && [ ! -s "$TMP/launchctl.log" ] \
+    && pass "this HOME is not the user's own: written, and launchctl never called" || fail "no load from a test HOME" "$(cat "$TMP/launchctl.log" 2>&1) $(grep mem-monitor <<<"$OUT")"
+else
+  grep -qF "mem-monitor: macOS only, skipped" <<<"$OUT" && [ ! -e "$MMP" ] \
+    && pass "Linux: skipped, no plist" || fail "Linux skip" "$(grep mem-monitor <<<"$OUT")"
+fi
 
 echo ""
 echo "=== settings.json backups are pruned to the newest ten ==="
@@ -309,6 +336,94 @@ OUT5=$(export HOME="$HD" XDG_CONFIG_HOME=""; cd "$REPO" && CCH_SKIP_SELFTEST=1 b
 AFTER=$(grep -A1 '✓ hooks/' <<<"$OUT5" | tail -1)
 [[ "$AFTER" == "  ! state/install-history not written" ]] \
   && pass "the history is written right after the hooks are installed" || fail "history placement" "$AFTER"
+
+echo ""
+echo "=== mem-monitor: given a launchctl, booted out, then bootstrapped (any OS, through the seams) ==="
+rm -f "$TMP/launchctl.log"
+OUT6=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
+LC=$(cat "$TMP/launchctl.log" 2>/dev/null)
+[[ "$LC" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor"$'\n'"bootstrap gui/$(id -u) $MMP" ]] \
+  && grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT6" \
+  && pass "the agent is booted out, then bootstrapped from its plist" || fail "mem-monitor load" "[$LC] $(grep mem-monitor <<<"$OUT6")"
+
+echo ""
+echo "=== mem-monitor: --uninstall-mem-monitor removes it, and installs and updates keep it off ==="
+rm -f "$TMP/launchctl.log"; [ -e "$MMP" ] || : > "$MMP"
+BEFORE=$(ls -l "$HOME/.claude/hooks" | wc -l)
+OUT7=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" bash install.sh --uninstall-mem-monitor 2>&1); RC=$?
+[[ "$RC" == 0 && -e "$HOME/.claude/state/mem-monitor.off" && ! -e "$MMP" ]] \
+  && pass "the flag: exit 0, the opt-out marker written, the plist deleted" || fail "uninstall flag" "rc=$RC $OUT7 $(ls "$HOME/.claude/state")"
+[[ "$(cat "$TMP/launchctl.log" 2>/dev/null)" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor" ]] \
+  && pass "and the agent booted out, nothing bootstrapped" || fail "uninstall launchctl" "$(cat "$TMP/launchctl.log" 2>&1)"
+[[ "$OUT7" != *"Installing"* && "$BEFORE" == "$(ls -l "$HOME/.claude/hooks" | wc -l)" ]] \
+  && pass "and nothing else installed" || fail "uninstall ran an install" "$OUT7"
+rm -f "$TMP/launchctl.log"
+OUT8=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
+[[ ! -e "$MMP" && ! -s "$TMP/launchctl.log" ]] && grep -qF "mem-monitor: off ($HOME/.claude/state/mem-monitor.off)" <<<"$OUT8" \
+  && pass "a later install (harness-update.sh runs the same): no plist, no launchctl, says it is off" \
+  || fail "install with the marker" "[$(cat "$TMP/launchctl.log" 2>&1)] $(grep mem-monitor <<<"$OUT8")"
+: > "$MMP"
+OUT9=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
+[[ ! -e "$MMP" && "$(cat "$TMP/launchctl.log" 2>/dev/null)" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor" ]] \
+  && pass "a marker written by hand: the next install boots the agent out and deletes it" || fail "marker by hand" "[$(cat "$TMP/launchctl.log" 2>&1)] $(grep mem-monitor <<<"$OUT9")"
+rm -f "$HOME/.claude/state/mem-monitor.off"
+
+echo ""
+echo "=== mem-monitor: a python that cannot run (the Command Line Tools' stub) is no agent ==="
+# CCH_MM_PYTHON stands in for /usr/bin/python3: it logs each run, and fails while $TMP/py.fail exists.
+printf '#!/bin/sh\necho "$*" >> "%s"\n[ -e "%s" ] && exit 1\nexit 0\n' "$TMP/py.calls" "$TMP/py.fail" > "$TMP/mmpy"; chmod +x "$TMP/mmpy"
+mmi() { (cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_MM_PYTHON="$TMP/mmpy" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); }
+rm -f "$TMP/launchctl.log" "$TMP/py.calls" "$TMP/notified"
+OUT10=$(mmi); RC=$?
+[[ "$RC" == 0 && -e "$MMP" && "$(cat "$TMP/py.calls" 2>/dev/null)" == "-c 1" ]] && grep -qF "<string>$TMP/mmpy</string>" "$MMP" \
+  && pass "a python that runs (-c 1): the agent is installed with it" || fail "python runs" "rc=$RC [$(cat "$TMP/py.calls" 2>&1)] $(grep mem-monitor <<<"$OUT10")"
+[[ ! -e "$TMP/notified" ]] && pass "and no notification" || fail "notified on a good install" "$(cat "$TMP/notified")"
+# The one notification, through notify.sh's payload: its message names WHY and the doctor.
+notified_once() {  # LABEL WHAT
+  [[ "$(wc -l < "$TMP/notified" 2>/dev/null | tr -d ' ')" == 1 \
+     && "$(jq -r '[.hook_event_name, .message, .cwd] | join("|")' "$TMP/notified" 2>/dev/null)" == "Notification|The memory monitor $2. For the fix: bash $REPO/doctor.sh --smoke|$REPO" ]] \
+    && pass "$1: one desktop notification naming why, and doctor.sh" || fail "$1: notification" "$(cat "$TMP/notified" 2>&1)"
+  rm -f "$TMP/notified"
+}
+rm -f "$TMP/launchctl.log" "$TMP/py.calls"; : > "$TMP/xs.fail"
+OUT11=$(mmi); RC=$?
+[[ "$RC" == 0 && ! -e "$MMP" && "$(cat "$TMP/launchctl.log" 2>/dev/null)" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor" ]] \
+  && grep -qF "⚠ mem-monitor: not installed, since xcode-select -p fails, so $TMP/mmpy is the Command Line Tools' stub. xcode-select --install, then re-run install.sh" <<<"$OUT11" \
+  && pass "xcode-select -p fails: the earlier agent booted out and deleted, nothing bootstrapped, and it says why" \
+  || fail "no CLT" "rc=$RC [$(cat "$TMP/launchctl.log" 2>&1)] $(grep mem-monitor <<<"$OUT11")"
+[[ ! -e "$TMP/py.calls" ]] && pass "and the stub never ran (it would offer to install the tools)" || fail "stub ran" "$(cat "$TMP/py.calls")"
+notified_once "xcode-select -p fails" "is not installed, since xcode-select -p fails, so $TMP/mmpy is the Command Line Tools' stub"
+mkdir -p "$HOME/.claude/state"; : > "$HOME/.claude/state/mem-monitor.off"
+OUT11B=$(mmi)
+[[ ! -e "$TMP/notified" ]] && grep -qF "mem-monitor: off (" <<<"$OUT11B" \
+  && pass "the same, turned off (mem-monitor.off): no notification" || fail "notified while off" "$(cat "$TMP/notified" 2>&1) $(grep mem-monitor <<<"$OUT11B")"
+rm -f "$HOME/.claude/state/mem-monitor.off" "$TMP/notified"
+# A test's HOME is not this user's own: with no CCH_NOTIFY seam, no notification is
+# built. A jq ahead on PATH logs the one mm_notify would build (notify.sh puts the
+# system's folders first, so an osascript stub would not be reached), and the dry run
+# keeps a missed guard from reaching the desktop.
+mkdir -p "$TMP/mmjq"
+printf '#!/bin/sh\ncase "$*" in *"The memory monitor"*) echo built >> "%s";; esac\nexec "%s" "$@"\n' \
+  "$TMP/mmjq.calls" "$(command -v jq)" > "$TMP/mmjq/jq"; chmod +x "$TMP/mmjq/jq"
+( unset CCH_NOTIFY; export CLAUDE_NOTIFY_DRY_RUN=1 PATH="$TMP/mmjq:$PATH"; mmi >/dev/null )
+[[ ! -e "$TMP/mmjq.calls" ]] && pass "the same, a test HOME and no notify seam: no notification built" \
+  || fail "a test HOME built a notification" "$(cat "$TMP/mmjq.calls")"
+( export CLAUDE_NOTIFY_DRY_RUN=1 PATH="$TMP/mmjq:$PATH"; mmi >/dev/null )   # CCH_NOTIFY is still set here
+[[ -s "$TMP/mmjq.calls" ]] && pass "and with the seam, the same run builds one (so the jq log can see it)" \
+  || fail "the jq log saw no notification with the seam" "none"
+rm -f "$TMP/mmjq.calls" "$TMP/notified"
+rm -f "$TMP/xs.fail" "$TMP/launchctl.log"; : > "$TMP/py.fail"
+OUT12=$(mmi); RC=$?
+[[ "$RC" == 0 && ! -e "$MMP" && ! -s "$TMP/launchctl.log" ]] && grep -qF "not installed, since $TMP/mmpy -c 1 fails" <<<"$OUT12" \
+  && pass "python -c 1 fails: not installed, and it says why" || fail "python -c 1 fails" "rc=$RC [$(cat "$TMP/launchctl.log" 2>&1)] $(grep mem-monitor <<<"$OUT12")"
+notified_once "python -c 1 fails" "is not installed, since $TMP/mmpy -c 1 fails"
+rm -f "$TMP/py.fail" "$TMP/py.calls" "$TMP/launchctl.log"
+printf '#!/bin/sh\n[ "$1" = bootstrap ] && exit 5\nexit 0\n' > "$TMP/lc-fail"; chmod +x "$TMP/lc-fail"
+OUT13=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/lc-fail" CCH_MM_PYTHON="$TMP/mmpy" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); RC=$?
+[[ "$RC" == 0 ]] && grep -qF "⚠ mem-monitor: launchctl bootstrap failed" <<<"$OUT13" \
+  && pass "launchctl bootstrap fails: the install goes on, and says so" || fail "bootstrap fails" "rc=$RC $(grep mem-monitor <<<"$OUT13")"
+notified_once "launchctl bootstrap fails" "may not be running, since launchctl bootstrap failed"
+rm -f "$TMP/py.calls"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

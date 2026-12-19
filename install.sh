@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # Installs the Claude Code harness to ~/.claude
 # Run once per machine: bash install.sh   (--full: verify with every suite, not the smoke set)
+# bash install.sh --uninstall-mem-monitor: remove the macOS memory monitor and keep it off
 #
 # Safe to re-run: existing settings.json is backed up; custom keys are
 # preserved when the user has jq installed and a mergeable file.
 
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-echo "Installing Claude Code harness..."
 
 # Live sessions run or read these files while this runs: a hook on every tool
 # call, the status line, a skill's tick. cp rewrites a file in place, so a reader
@@ -22,6 +21,53 @@ place() {  # SRC DEST [MODE]
   rm -f "$tmp"
   return 1
 }
+
+# The memory monitor's launchd agent (macOS; its install is further down). launchctl
+# is called for this user's own HOME only, or through the seam: CCH_LAUNCHCTL, and
+# CCH_OS for uname. --uninstall-mem-monitor boots it out, deletes it and leaves the
+# opt-out marker that every later install and harness-update.sh run honours.
+MM_LABEL=com.claude-code-harness.mem-monitor
+MM_PLIST="$HOME/Library/LaunchAgents/$MM_LABEL.plist"
+MM_OFF="$HOME/.claude/state/mem-monitor.off"
+mm_own_home() {  # HOME is this user's own, not a test's
+  local u h=""
+  u=$(id -un 2>/dev/null) && [[ "$u" =~ ^[A-Za-z0-9._-]+$ ]] && eval "h=~$u"
+  [[ -n "$h" && "$HOME" == "$h" ]]
+}
+mm_may_load() { [[ -n "${CCH_LAUNCHCTL:-}" ]] || mm_own_home; }
+mm_remove() {
+  if mm_may_load; then "${CCH_LAUNCHCTL:-launchctl}" bootout "gui/$(id -u)/$MM_LABEL" >/dev/null 2>&1 || true; fi
+  rm -f "$MM_PLIST"
+}
+# Why the agent's python cannot run, or nothing; doctor.sh has the same check. Without
+# the Command Line Tools /usr/bin/python3 is a stub that offers to install them, so
+# it runs only after xcode-select -p. Here and in doctor, never in a hook.
+MM_PY=${CCH_MM_PYTHON:-/usr/bin/python3}
+mm_python_why() {
+  if [[ ! -x "$MM_PY" ]]; then echo "there is no $MM_PY"
+  elif ! xcode-select -p >/dev/null 2>&1; then echo "xcode-select -p fails, so $MM_PY is the Command Line Tools' stub"
+  elif ! "$MM_PY" -c 1 >/dev/null 2>&1; then echo "$MM_PY -c 1 fails"
+  fi
+}
+# One desktop notification, through hooks/notify.sh, when the agent is skipped or
+# removed for a reason other than the opt-out marker: harness-update.sh runs this
+# unattended, so the ⚠ line reaches only its log. Needs jq, as notify.sh does.
+# CCH_NOTIFY (a script, run with bash) is the test seam; a HOME that is not this
+# user's own (a test's) gets no notification without it.
+mm_notify() {  # WHAT, the sentence after "The memory monitor"
+  [[ -n "${CCH_NOTIFY:-}" ]] || mm_own_home || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  jq -nc --arg m "The memory monitor $1. For the fix: bash $REPO/doctor.sh --smoke" --arg c "$REPO" \
+    '{hook_event_name:"Notification", message:$m, cwd:$c}' | bash "${CCH_NOTIFY:-$REPO/hooks/notify.sh}" >/dev/null 2>&1 || true
+}
+if [[ "${1:-}" == --uninstall-mem-monitor ]]; then
+  mkdir -p "${MM_OFF%/*}" && : > "$MM_OFF"
+  if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then mm_remove; fi
+  echo "mem-monitor: removed, and off for later installs and updates ($MM_OFF; delete it and re-run install.sh to turn it on)"
+  exit 0
+fi
+
+echo "Installing Claude Code harness..."
 
 # ---- Directories ------------------------------------------------------
 mkdir -p ~/.claude/hooks ~/.claude/logs ~/.claude/transcripts ~/.claude/state/sessions ~/.claude/state/plans ~/.claude/state/workflows ~/.claude/plans-html ~/.claude/skills
@@ -75,6 +121,57 @@ for f in "$REPO"/bin/*; do
   place "$f" ~/.claude/"$b" 755
   echo "  ✓ $b"
 done
+
+# ---- Memory monitor: a launchd agent, macOS only ----------------------
+# mem-monitor.py (copied above) runs resident and restarts if it dies (KeepAlive),
+# as harness-update.sh's agent is loaded: bootout, then bootstrap, so each install
+# runs the new copy. A HOME that is not this user's own (a test's) gets the plist
+# and no load, and no notification: the agent was never meant to run for it.
+# ~/.claude/state/mem-monitor.off (--uninstall-mem-monitor) keeps it off, silently.
+# /usr/bin/python3, not PATH's: a pyenv shim or Homebrew python can go away.
+if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then
+  if [[ -e "$MM_OFF" ]]; then
+    [[ ! -e "$MM_PLIST" ]] || mm_remove
+    echo "  - mem-monitor: off ($MM_OFF); delete that file and re-run install.sh to turn it on"
+  elif MM_WHY=$(mm_python_why) && [[ -n "$MM_WHY" ]]; then
+    # An agent left from before would keep restarting into the stub (KeepAlive): removed.
+    [[ ! -e "$MM_PLIST" ]] || mm_remove
+    echo "  ⚠ mem-monitor: not installed, since $MM_WHY. xcode-select --install, then re-run install.sh"
+    mm_notify "is not installed, since $MM_WHY"
+  else
+    mkdir -p "$HOME/Library/LaunchAgents" ~/.claude/logs
+    cat > "$MM_PLIST.part" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$MM_LABEL</string>
+  <key>ProgramArguments</key><array><string>$MM_PY</string><string>$HOME/.claude/mem-monitor.py</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>$HOME/.claude/logs/mem-monitor.log</string>
+  <key>StandardErrorPath</key><string>$HOME/.claude/logs/mem-monitor.log</string>
+</dict>
+</plist>
+EOF
+    mv -f "$MM_PLIST.part" "$MM_PLIST"
+    if ! mm_may_load; then
+      echo "  ✓ mem-monitor plist written, not loaded: HOME is not this user's home ($MM_PLIST)"
+    else
+      MM_LC=${CCH_LAUNCHCTL:-launchctl}
+      "$MM_LC" bootout "gui/$(id -u)/$MM_LABEL" >/dev/null 2>&1 || true
+      if "$MM_LC" bootstrap "gui/$(id -u)" "$MM_PLIST"; then
+        echo "  ✓ mem-monitor (launchd agent $MM_LABEL; log: ~/.claude/logs/mem-monitor.log)"
+      else
+        echo "  ⚠ mem-monitor: launchctl bootstrap failed; agent file is $MM_PLIST"
+        mm_notify "may not be running, since launchctl bootstrap failed"
+      fi
+    fi
+  fi
+else
+  echo "  - mem-monitor: macOS only, skipped"
+fi
 
 # Nothing reads the contract pin an older install wrote.
 rm -f ~/.claude/harness-contract.version

@@ -30,6 +30,34 @@ joined_pass "$CMD"   # the command as bash joins its lines too (lib/io.sh)
 # tr, not ${CMD//…}: bash 3.2's substitution took 30 s on an 8,000-byte command.
 # Under the dispatcher its jq already made that text (cmd_bare, lib/io.sh).
 cmd_bare "$CMD" && R=$BARE || R=$(printf '%s' "$CMD" | tr -d '"'\''\\')
+# A memory kill latched for this session (tcc-check.sh, bin/mem-monitor.py): a git
+# command naming commit or push, and a gh command naming merge, are denied until
+# latch-lift.sh lifts the latch at the user's next prompt. A deny tells the model,
+# so it arms the latch, but not a subagent's (agent_id): its parent was not told.
+# With no latch on the machine this is one glob; the session id is the dispatcher's.
+case "$R" in *[Gg][Ii][Tt]*|*[Gg][Hh]*)
+  GG_KL=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}/kill-latch; GG_KL=${GG_KL/#\~/$HOME}
+  for GG_F in "$GG_KL"/*; do
+    [[ -e "$GG_F" ]] || break
+    jq_set GG_SID .session_id
+    GG_F="$GG_KL/$GG_SID" GG_EXP="" GG_WHO="" GG_ARMED="" GG_NOW=${BG_AT:-}
+    [[ "$GG_SID" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ && -f "$GG_F" ]] || break
+    { IFS= read -r GG_EXP; IFS= read -r GG_WHO
+      while IFS= read -r GG_L; do [[ "$GG_L" == armed ]] && GG_ARMED=1; done; } 2>/dev/null < "$GG_F"
+    [[ "$GG_NOW" =~ ^[0-9]+$ ]] || GG_NOW=$(date +%s)
+    [[ "$GG_EXP" =~ ^[0-9]+$ && "$GG_NOW" =~ ^[0-9]+$ ]] && (( GG_EXP > GG_NOW )) || break
+    shopt -s nocasematch
+    if [[ "$R" == *git* && "$R" =~ (^|[^A-Za-z0-9_.-])(commit|push)([^A-Za-z0-9_.-]|$) ]] \
+       || [[ "$R" =~ (^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-]|$) && "$R" =~ (^|[^A-Za-z0-9_.-])merge([^A-Za-z0-9_.-]|$) ]]; then
+      GG_AG=""; [[ -z "$GG_ARMED" && "$INPUT" == *'"agent_id"'* ]] && jq_set GG_AG .agent_id
+      [[ -n "$GG_ARMED$GG_AG" ]] || { printf 'armed\n' >> "$GG_F"; } 2>/dev/null
+      emit_deny "Blocked: a memory kill was recorded for this session ($GG_F, written by ${GG_WHO:-?}), so git commit, git push and gh pr merge are denied. Do not commit, push or merge work that ran while memory ran out: report to the user what was killed and end the turn. The latch lifts at the user's next prompt and expires $(( (GG_EXP - GG_NOW + 59) / 60 )) min from now; the user can delete that file to lift it sooner."
+      exit 0
+    fi
+    shopt -u nocasematch
+    break
+  done ;;
+esac
 [[ "$R" == *[Gg][Ii][Tt]* ]] || exit 0
 # The same for the words of the gate further down ("Each check below contains
 # one of these"), where git status, log, diff, show, commit and fetch end after

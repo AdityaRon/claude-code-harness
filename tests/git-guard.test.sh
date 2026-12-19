@@ -831,6 +831,59 @@ check "a script's ask, then a hard reset: deny" deny  "python3 -c \"import os; o
 check "node joins a force push with +"        deny  "node -e \"require('child_process').execSync('git pu' + 'sh --force origin main')\""
 check "ruby joins a force push with +"        deny  "ruby -e \"system('git pu' + 'sh --force origin main')\""
 check "bun joins a force push with +"         deny  "bun -e \"require('child_process').execSync('git pu' + 'sh --force origin main')\""
+
+echo ""
+echo "=== a memory kill latched for this session: no commit, push or gh merge until the next prompt ==="
+export CLAUDE_HARNESS_STATE="$TMP/hstate"
+mkdir -p "$CLAUDE_HARNESS_STATE/kill-latch"
+latched() {   # latched LABEL EXPECT COMMAND [SID] [HOOK]: the call from session SID (k1)
+  local out got
+  out=$(jq -nc --arg c "$3" --arg s "${4:-k1}" '{tool_name:"Bash", tool_input:{command:$c}, session_id:$s}' | bash "${5:-$HOOK}" 2>/dev/null)
+  got=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // "allow"' 2>/dev/null); got=${got:-allow}
+  LAST_WHY=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""' 2>/dev/null)
+  if [[ "$got" == "$2" ]]; then echo "  OK ($2): $1"; PASS=$((PASS+1)); else echo "  FAIL (expected=$2 got=$got): $1"; FAIL=$((FAIL+1)); fi
+}
+printf '%s\ntcc-check 2026-12-19T08:47:30Z\nExit code 137 from: python3 -m pytest\n' "$(( $(date +%s) + 3600 ))" > "$CLAUDE_HARNESS_STATE/kill-latch/k1"
+latched "git commit while latched"            deny  "git commit -m 'wip'"
+[[ "$LAST_WHY" == *"$CLAUDE_HARNESS_STATE/kill-latch/k1"* && "$LAST_WHY" == *"lifts at the user's next prompt"* ]] \
+  && { echo "  OK: the deny names the latch and how it lifts"; PASS=$((PASS+1)); } || { echo "  FAIL: deny text  [$LAST_WHY]"; FAIL=$((FAIL+1)); }
+[[ "$(grep -c '^armed$' "$CLAUDE_HARNESS_STATE/kill-latch/k1")" == 1 ]] \
+  && { echo "  OK: the deny told the model, so it armed the latch"; PASS=$((PASS+1)); } || { echo "  FAIL: armed  [$(cat "$CLAUDE_HARNESS_STATE/kill-latch/k1")]"; FAIL=$((FAIL+1)); }
+latched "git push while latched"              deny  "git push origin feature"
+[[ "$(grep -c '^armed$' "$CLAUDE_HARNESS_STATE/kill-latch/k1")" == 1 ]] \
+  && { echo "  OK: armed once, not again"; PASS=$((PASS+1)); } || { echo "  FAIL: armed once  [$(cat "$CLAUDE_HARNESS_STATE/kill-latch/k1")]"; FAIL=$((FAIL+1)); }
+latched "git -C dir commit while latched"     deny  "git -C /w commit -am x"
+latched "through the dispatcher too"          deny  "git commit -m x" k1 hooks/bash-guards.sh
+latched "gh pr merge while latched"           deny  "gh pr merge 42 --squash"
+latched "gh pr merge, through the dispatcher" deny  "gh pr merge 42 --squash" k1 hooks/bash-guards.sh
+latched "gh -R repo pr merge while latched"   deny  "gh -R o/r pr merge 42"
+latched "gh api merge while latched"          deny  "gh api -X PUT repos/o/r/pulls/42/merge"
+latched "gh pr view while latched"            allow "gh pr view 42"
+latched "git status while latched"            allow "git status"
+latched "git log while latched"               allow "git log --oneline -5"
+latched "another session: commit runs"        allow "git commit -m x" k2
+latched "another session, dispatcher"         allow "git commit -m x" k2 hooks/bash-guards.sh
+latched "another session: gh pr merge runs"   allow "gh pr merge 42" k2
+printf '%s\nx\ny\n' "$(( $(date +%s) - 5 ))" > "$CLAUDE_HARNESS_STATE/kill-latch/k1"
+latched "an expired latch: commit runs"       allow "git commit -m x"
+printf 'garbage\n' > "$CLAUDE_HARNESS_STATE/kill-latch/k1"
+latched "a latch it cannot read: fails open"  allow "git commit -m x"
+# A subagent's call carries the parent's session_id and its own agent_id: denied,
+# but its deny told only the subagent, so it leaves the latch for latch-lift to tell.
+for h in "$HOOK" hooks/bash-guards.sh; do
+  printf '%s\nmem-monitor x\nMemory: pid 1\n' "$(( $(date +%s) + 3600 ))" > "$CLAUDE_HARNESS_STATE/kill-latch/k1"
+  out=$(jq -nc '{tool_name:"Bash", tool_input:{command:"git commit -m x"}, session_id:"k1", agent_id:"a1b2c3", agent_type:"Explore"}' | bash "$h" 2>/dev/null)
+  if [[ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // "allow"' 2>/dev/null)" == deny \
+        && "$(grep -c '^armed$' "$CLAUDE_HARNESS_STATE/kill-latch/k1")" == 0 ]]; then
+    echo "  OK: a subagent's commit while latched ($h): denied, the latch left unarmed"; PASS=$((PASS+1))
+  else echo "  FAIL: subagent commit ($h)  [$out] $(cat "$CLAUDE_HARNESS_STATE/kill-latch/k1")"; FAIL=$((FAIL+1)); fi
+done
+latched "the main session's commit: denied"   deny  "git commit -m x"
+[[ "$(grep -c '^armed$' "$CLAUDE_HARNESS_STATE/kill-latch/k1")" == 1 ]] \
+  && { echo "  OK: and that deny arms it"; PASS=$((PASS+1)); } || { echo "  FAIL: main arms  [$(cat "$CLAUDE_HARNESS_STATE/kill-latch/k1")]"; FAIL=$((FAIL+1)); }
+rm -f "$CLAUDE_HARNESS_STATE/kill-latch/k1"
+unset CLAUDE_HARNESS_STATE
+
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL

@@ -50,8 +50,12 @@ than trusted.
 | 2 | could not confirm something: a settings key the CLI no longer mentions, or memory limits that could not be read | verify by hand; the daily run hands it to Claude |
 | 3 | the check itself could not run | install `jq` / the CLI |
 
-`config/upstream-contract.json` holds the two assumptions that are not already in
-`config/settings.json`: `expected_default_mode` and `memory_index_limits`. The hook
+`config/upstream-contract.json` holds the assumptions that are not already in
+`config/settings.json`: `expected_default_mode`, `memory_index_limits`, and
+`session_files`, the undocumented `~/.claude/sessions/<pid>.json` fields
+`bin/mem-monitor.py` reads (`sessionId`, `name`, `cwd`, `status`). CI has no live
+session files, so this check cannot read those; the monitor records on each copy
+whether they were there, and `doctor.sh` names a drift. The hook
 events checked are the ones `settings.json` registers, so adopting a new event needs
 no edit there. An event upstream adds, a tool, a setting or a release that breaks
 nothing is not a signal, and nothing records a decision about it.

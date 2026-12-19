@@ -79,6 +79,10 @@ with your own values winning key by key
   ([hooks.md](docs/hooks.md#audit)).
 - The OS sandbox stays off. The harness does not turn it on
   ([known-limitations.md](docs/known-limitations.md)).
+- On macOS, a memory monitor runs as a launchd agent: it names the session
+  behind a runaway process, stops that session's commits, pauses the process
+  before the kernel's low-swap kill, and after a restart has a busy session ask
+  before restarting its work ([hooks.md](docs/hooks.md#memory-kills-and-restarts)).
 
 ## How a change merges, and what CI does
 

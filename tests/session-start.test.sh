@@ -23,6 +23,11 @@ export CLAUDE_HARNESS_VERSION="$TMP/no-version"
 export CLAUDE_DISK_STAMP="$TMP/no-disk-stamp"
 # And the Bash guards' timing log, which the hook rotates.
 export CLAUDE_GUARD_TIMING_LOG="$TMP/guard-timing.log"
+# And the boot stamps, status copies and reboot latches: a stamp left in the real
+# state from a run before a restart would latch a session here after it.
+export CLAUDE_HARNESS_STATE="$TMP/hstate"
+# And the memory monitor's agent file, checked once a heartbeat is in that state.
+export CLAUDE_MEM_MONITOR_PLIST="$TMP/mm.plist"
 # Room for every run: a loaded machine can spend the hook's 3 s budget on its
 # first sections, and a case about a later one would then fail for the budget's
 # sake. The cases about the budget set their own, from this machine's speed.
@@ -526,6 +531,23 @@ rm -rf "$CLAUDE_STATE_DIR/lint-pending" "$CLAUDE_STATE_DIR/lint-pending-prune.cl
 rm -f "$DSTAMP"
 
 echo ""
+echo "=== kill and reboot latches past their 6 h: every start, with no disk stamp or pending list ==="
+# Nothing else removes them on a machine without mem-monitor.
+HL="$CLAUDE_HARNESS_STATE"; mkdir -p "$HL/kill-latch" "$HL/reboot-latch"
+for d in kill-latch reboot-latch; do
+  printf '1\nx\n' > "$HL/$d/old"; touch -t "$(date -v-7H +%Y%m%d%H%M 2>/dev/null || date -d '7 hours ago' +%Y%m%d%H%M)" "$HL/$d/old"
+  printf '9999999999\nx\n' > "$HL/$d/new"
+done
+[[ ! -e "$CLAUDE_STATE_DIR/lint-pending" ]] && pass "(no pending list, so the daily prune does not run)" || fail "setup" "lint-pending exists"
+run_tree sess-clean CLAUDE_DISK_STAMP="$TMP/none" >/dev/null
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$HL/reboot-latch/old" ] || break; sleep 0.3; done
+check_eq "kill and reboot latches written over 6 h ago are deleted" "gone gone" \
+  "$(for d in kill-latch reboot-latch; do [ -e "$HL/$d/old" ] && printf 'kept ' || printf 'gone '; done | sed 's/ $//')"
+check_eq "and newer ones stay" "kept kept" \
+  "$(for d in kill-latch reboot-latch; do [ -e "$HL/$d/new" ] && printf 'kept ' || printf 'gone '; done | sed 's/ $//')"
+rm -rf "$HL/kill-latch" "$HL/reboot-latch"
+
+echo ""
 echo "=== a large transcript: its own session is nudged on resume, once per measurement ==="
 tstamp() {  # SECONDS_AGO: a stamp under every threshold, listing two sessions' transcripts
   dstamp 0 0 "$1"; printf 'transcript=sess-clean 612000000 13\ntranscript=other-sess 414000000 2\n' >> "$DSTAMP"
@@ -765,7 +787,7 @@ check_eq "and is plain text" "no" "$(not_json "$OUT")"
 # Budgets are the counts before this change, for a startup with no state: one jq reads the
 # input, nothing else starts, and 8 subshells are entered.
 XSH="$TMP/xshim"; XLOG="$TMP/xlog"; mkdir -p "$XSH" "$TMP/x/hooks"; cp -R hooks/. "$TMP/x/hooks/"
-for n in jq git date head wc tr rm find mv sort ps sed awk cat basename dirname readlink; do
+for n in jq git date head wc tr rm find mv sort ps sed awk cat basename dirname readlink sysctl; do
   r=$(command -v "$n" 2>/dev/null) || continue
   printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$n" "$XLOG" "$r" > "$XSH/$n"; chmod +x "$XSH/$n"
 done
@@ -776,13 +798,18 @@ xcount() {  # sets XE (programs started) and XS (subshells entered)
   printf '%s' "$pl" | env CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_HOST_BIN=/bin/sh CLAUDE_DISK_STAMP="$TMP/none" \
     bash "$TMP/x/hooks/session-start.sh" >/dev/null 2>&1
   XE=$(wc -l < "$XLOG" | tr -d ' ')
-  XS=$(printf '%s' "$pl" | env CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_HOST_BIN=/bin/sh CLAUDE_DISK_STAMP="$TMP/none" \
-    PS4='+@${BASH_SUBSHELL}@ ' bash -x "$TMP/x/hooks/session-start.sh" 2>&1 >/dev/null \
-    | sed -n 's/^+*@\([0-9]*\)@.*/\1/p' | awk 'BEGIN { p = 0 } { if ($1 > p) n += $1 - p; p = $1 } END { print n + 0 }')
+  local tr; tr=$(printf '%s' "$pl" | env CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_HOST_BIN=/bin/sh CLAUDE_DISK_STAMP="$TMP/none" \
+    PS4='+@${BASH_SUBSHELL}@ ' bash -x "$TMP/x/hooks/session-start.sh" 2>&1 >/dev/null)
+  # No marker: this bash ignored PS4 from the environment (it does as root). Unread,
+  # so each subshell check fails rather than comparing two zeros.
+  grep -q '^+*@[0-9]*@ ' <<<"$tr" || { XS=unread; return; }
+  XS=$(printf '%s\n' "$tr" | sed -n 's/^+*@\([0-9]*\)@.*/\1/p' | awk 'BEGIN { p = 0 } { if ($1 > p) n += $1 - p; p = $1 } END { print n + 0 }')
 }
 rm -f "$DSTAMP"
 xcount
-[ "$XE" -le 1 ] && pass "a plain start runs $XE program (the input's jq; before this change: 1)" || fail "plain start execs" "$XE programs: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
+# On macOS the restart check reads the boot id with one sysctl; Linux reads a file.
+XB=1; [[ "$OSTYPE" == darwin* ]] && XB=2
+[ "$XE" -le "$XB" ] && pass "a plain start runs $XE program(s) (the input's jq, and sysctl on macOS; before this change: 1)" || fail "plain start execs" "$XE programs: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
 [ "$XS" -le 8 ] && pass "and enters $XS subshells in a trace (before this change: 8)" || fail "plain start subshells" "$XS subshells"
 
 echo ""
@@ -863,6 +890,121 @@ printf '# ledger\n\nrows\n' > "$TMP/trackers/ledger.md"; wrote sid-a "$TMP/track
 check_contains "a ledger is not a handoff and records nothing" "Handoff: $TMP/trackers/second.md" "$(begin startup "my work")"
 rm -f "$TMP/trackers/second.md"
 check_not_contains "a handoff since deleted: nothing said" "Handoff:" "$(begin startup "my work")"
+
+echo ""
+echo "=== the machine restarted: busy or unknown holds Bash on macOS until the user answers; idle is one line ==="
+HS="$CLAUDE_HARNESS_STATE" BOOTF="$TMP/boot-id"
+boot() { printf '%s\n1797670850\nSat Dec 19 01:00:50 2026\n' "$1" > "$BOOTF"; }
+restart() {  # restart SID OSTYPE: a resume, the hook's stdout; its stderr (the notification) to $TMP/notify.out
+  jq -nc --arg s "$1" '{source:"resume", session_id:$s, session_title:"mutants", cwd:"/w", hook_event_name:"SessionStart"}' \
+    | env CLAUDE_BOOT_ID_FILE="$BOOTF" CLAUDE_OSTYPE="$2" CLAUDE_NOTIFY_DRY_RUN=1 bash "$HOOK" 2>"$TMP/notify.out"
+}
+boot BOOT-A
+OUT=$(restart sess-r1 darwin26)
+check_eq "a first start writes the stamp" "BOOT-A" "$(head -1 "$HS/boot/sess-r1" 2>/dev/null)"
+check_not_contains "and says nothing of a restart" "restarted" "$OUT"
+check_not_contains "the same boot again: nothing" "restarted" "$(restart sess-r1 darwin26)"
+mkdir -p "$HS/session-status"; printf 'busy\nBOOT-A\nmutants\n/w\n' > "$HS/session-status/sess-r1"
+boot BOOT-B
+T0=$(date +%s); OUT=$(restart sess-r1 darwin26)
+check_contains "a new boot, busy: says so with the time" "## The machine restarted at Sat Dec 19 01:00:50 2026" "$OUT"
+check_contains "and what to do" "List what was in flight" "$OUT"
+check_contains "and ask before restarting" "ask the user before restarting any of it" "$OUT"
+check_contains "and that Bash waits" "Bash and Monitor calls are denied for this turn, until the user answers" "$OUT"
+EXP=$(head -1 "$HS/reboot-latch/sess-r1" 2>/dev/null)
+[[ "$EXP" =~ ^[0-9]+$ ]] && (( EXP >= T0 + 21600 - 5 && EXP <= T0 + 21600 + 60 )) \
+  && pass "macOS: the reboot latch, expiring in 6 h" || fail "reboot latch" "[$EXP]"
+check_contains "the latch says why, for the deny" "restarted at Sat Dec 19 01:00:50 2026 while this session was busy" "$(sed -n 2p "$HS/reboot-latch/sess-r1")"
+check_eq "the stamp now names the new boot" "BOOT-B" "$(head -1 "$HS/boot/sess-r1")"
+check_contains "one desktop notification, through notify.sh" "The machine restarted at Sat Dec 19 01:00:50 2026 while a Claude Code session was working (mutants)" "$(cat "$TMP/notify.out")"
+check_not_contains "the same session again: no second notice" "restarted" "$(restart sess-r1 darwin26)"
+printf 'BOOT-A\n' > "$HS/boot/sess-r2"
+OUT=$(restart sess-r2 darwin26)
+check_contains "another session, no status copied: unknown counts as busy" "not recorded as idle (status: none copied)" "$OUT"
+[ -f "$HS/reboot-latch/sess-r2" ] && pass "and it is latched too" || fail "unknown latched" "no latch"
+check_eq "but the boot's one notification was already sent" "" "$(cat "$TMP/notify.out")"
+printf 'BOOT-A\n' > "$HS/boot/sess-r3"; printf 'idle\nBOOT-A\nx\n/w\n' > "$HS/session-status/sess-r3"
+OUT=$(restart sess-r3 darwin26)
+check_contains "idle: one line" "it was idle then, so none of its work was cut off" "$OUT"
+check_not_contains "and no heading" "## The machine restarted" "$OUT"
+[ ! -e "$HS/reboot-latch/sess-r3" ] && pass "idle: no latch" || fail "idle latched" "latch written"
+printf 'BOOT-A\n' > "$HS/boot/sess-r4"; printf 'ended\nBOOT-A\nx\n/w\n' > "$HS/session-status/sess-r4"
+OUT=$(restart sess-r4 darwin26)
+check_contains "ended counts as idle" "it was ended then" "$OUT"
+[ ! -e "$HS/reboot-latch/sess-r4" ] && pass "ended: no latch" || fail "ended latched" "latch written"
+printf 'BOOT-A\n' > "$HS/boot/sess-r5"; printf 'busy\nBOOT-A\nx\n/w\n' > "$HS/session-status/sess-r5"
+OUT=$(restart sess-r5 linux-gnu)
+check_contains "Linux, busy: the text" "List what was in flight" "$OUT"
+check_not_contains "but no deny" "Bash and Monitor calls are denied" "$OUT"
+[ ! -e "$HS/reboot-latch/sess-r5" ] && pass "and no latch on Linux" || fail "Linux latched" "latch written"
+printf 'BOOT-A\n' > "$HS/boot/../evil"; OUT=$(restart ../evil darwin26)
+check_not_contains "a session id that is a path: ignored" "restarted" "$OUT"
+rm -f "$BOOTF"
+
+echo ""
+echo "=== the memory monitor stopped watching: one line and one notification a day, on macOS ==="
+MMD="$HS/mem-monitor" MMP="$CLAUDE_MEM_MONITOR_PLIST" MMN="The memory monitor (bin/mem-monitor.py) is not watching"
+mkdir -p "$MMD"
+mmhb() { printf '%s\n%s\n' "$(( $(date +%s) - $1 ))" "$2" > "$MMD/heartbeat"; }   # AGE-SECONDS GAUGES-LINE
+mmstart() {  # [VAR=value...]: a startup's stdout; its notification (notify.sh's dry run) to $TMP/notify.out
+  jq -nc '{source:"startup", session_id:"sess-mm", cwd:"/w", hook_event_name:"SessionStart"}' \
+    | env CLAUDE_OSTYPE=darwin26 CLAUDE_NOTIFY_DRY_RUN=1 CLAUDE_CODE_SESSION_ATTENDED=1 "$@" bash "$HOOK" 2>"$TMP/notify.out"
+}
+mmnew() { rm -f "$MMD"/start-notice.claim.*; }   # a new day, as far as the claim can tell
+mmone() {  # LABEL WHY OUT: the one line and the one notification, each naming WHY
+  check_eq "$1: one line" "1" "$(printf '%s\n' "$3" | grep -cF "$MMN: $2, so nothing warns")"
+  check_contains "$1: it tells the model to tell the user, with doctor" "Tell the user, with the command whose MEM-MONITOR line names the fix: bash $HOME/.claude/harness-src/doctor.sh --smoke" "$3"
+  check_eq "$1: one notification, through notify.sh" "1" "$(grep -cF "The memory monitor is not watching: $2. For the fix: bash $HOME/.claude/harness-src/doctor.sh --smoke" "$TMP/notify.out")"
+}
+: > "$MMP"; mmhb 0 "gauges read"
+OUT=$(mmstart)
+check_not_contains "a healthy monitor: no line" "memory monitor" "$OUT"
+check_eq "and no notification" "" "$(cat "$TMP/notify.out")"
+mmhb 500 "gauges not polled yet"
+check_not_contains "a heartbeat 8 min old, gauges not polled yet: still healthy" "memory monitor" "$(mmstart)"
+rm -f "$MMP"; mmhb 0 "gauges read"
+mmone "the agent gone, not turned off" "its launchd agent is not installed" "$(mmstart)"
+OUT=$(mmstart)
+check_not_contains "a second start the same day: no line" "memory monitor" "$OUT"
+check_eq "and no notification" "" "$(cat "$TMP/notify.out")"
+: > "$MMP"; mmhb 700 "gauges read"; mmnew
+mmone "a heartbeat 11 min old" "its heartbeat is 11 min old" "$(mmstart)"
+mmhb 0 "gauges not read"; mmnew
+mmone "the last poll without the gauges" "its last poll could not read the compressor's gauges" "$(mmstart)"
+printf 'version=v1\nrepo=/x/clone\n' > "$TMP/mm-version"; mmnew
+check_contains "the doctor named is the installed clone's" "bash /x/clone/doctor.sh --smoke" "$(mmstart CLAUDE_HARNESS_VERSION="$TMP/mm-version")"
+rm -f "$MMP"; : > "$HS/mem-monitor.off"; mmnew
+OUT=$(mmstart)
+check_not_contains "turned off (mem-monitor.off): no line" "memory monitor" "$OUT"
+check_eq "and no notification" "" "$(cat "$TMP/notify.out")"
+rm -f "$HS/mem-monitor.off"
+check_not_contains "an unattended start: no line" "memory monitor" "$(mmstart CLAUDE_CODE_SESSION_ATTENDED=0)"
+check_eq "and no claim taken from the attended ones" "0" "$(ls "$MMD"/start-notice.claim.* 2>/dev/null | wc -l | tr -d ' ')"
+check_not_contains "Linux: nothing" "memory monitor" "$(mmstart CLAUDE_OSTYPE=linux-gnu)"
+mv "$MMD/heartbeat" "$MMD/heartbeat.kept"
+check_not_contains "no monitor has run here (no heartbeat): nothing" "memory monitor" "$(mmstart)"
+mv "$MMD/heartbeat.kept" "$MMD/heartbeat"
+# The hot path, counted as above (xcount): a healthy monitor, and one already reported
+# today, start no program and enter no subshell more than a plain start. The restart
+# check's sysctl runs too, since this forces the macOS path.
+export CLAUDE_OSTYPE=darwin26
+# Latches left by the restart cases above would start session-start's detached prune,
+# which the count can catch: cleared so only this start's programs are counted.
+rm -rf "${HS:?}/kill-latch" "${HS:?}/reboot-latch"
+: > "$MMP"; mmhb 0 "gauges read"; mmnew
+# The plain start, counted on this machine: with no heartbeat the monitor's block is
+# skipped. Fixed numbers were macOS's; Linux's bash starts one more subshell elsewhere.
+mv "$MMD/heartbeat" "$MMD/heartbeat.kept"
+xcount; XE0=$XE XS0=$XS
+mv "$MMD/heartbeat.kept" "$MMD/heartbeat"
+xcount
+[ "$XE" -le "$XE0" ] && pass "a healthy monitor: $XE program(s), as a plain start's $XE0" || fail "healthy monitor execs" "$XE programs, plain start $XE0: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
+[ "$XS" -le "$XS0" ] && pass "and $XS subshells, as a plain start's $XS0" || fail "healthy monitor subshells" "$XS subshells, plain start $XS0"
+rm -f "$MMP"; mmstart >/dev/null
+xcount
+[ "$XE" -le "$XE0" ] && pass "reported already today: $XE program(s), as a plain start's $XE0" || fail "reported execs" "$XE programs, plain start $XE0: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
+[ "$XS" -le "$XS0" ] && pass "and $XS subshells, as a plain start's $XS0" || fail "reported subshells" "$XS subshells, plain start $XS0"
+unset CLAUDE_OSTYPE
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

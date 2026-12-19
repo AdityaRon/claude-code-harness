@@ -17,6 +17,9 @@ results() {  # the Results line, with ", T timed out" when any did; exits with t
 # No suite reaches GitHub: install.sh fetches claude-code-skills, so a suite
 # that wants the skills points HARNESS_SKILLS_URL at a local clone itself.
 export HARNESS_SKILLS_URL=/nonexistent/claude-code-skills
+# Nor shows a desktop notification: install.sh sends one through hooks/notify.sh when
+# it cannot install the memory monitor. A suite that tests it points this at a stub.
+export CCH_NOTIFY=/dev/null
 # A Claude session gets push.default=nothing through these (config/settings.json
 # env); a suite's git runs as it does on CI, without them. A suite that wants
 # its own sets them after sourcing this file.

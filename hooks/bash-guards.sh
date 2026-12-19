@@ -86,6 +86,22 @@ BG_AT=${BG_F[9]:-}; BG_AT=${BG_AT//[!0-9]/} BG_S0=$SECONDS
 unset BG_F bg_f
 # A payload that does not parse is denied once, here, under this hook's name.
 [[ "$PRESET_OK" == ok ]] || { BG_DONE=1; require_parsable_or_deny; BG_DONE=""; exit 1; }
+# The Mac restarted while this session was busy (session-start.sh wrote the
+# latch): Bash and Monitor wait for the user's answer, when latch-lift.sh lifts
+# it, or 6 h. A deny tells the model, so it arms the latch, as the first prompt
+# after the restart does. One builtin test when there is none; a bad file is ignored.
+BG_RL=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}/reboot-latch/$PRESET_SID; BG_RL=${BG_RL/#\~/$HOME}
+if [[ "$PRESET_SID" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ && -f "$BG_RL" ]]; then
+  bg_exp="" bg_why="" bg_armed=""
+  { IFS= read -r bg_exp; IFS= read -r bg_why
+    while IFS= read -r bg_l; do [[ "$bg_l" == armed ]] && bg_armed=1; done; } 2>/dev/null < "$BG_RL"
+  if [[ "$bg_exp" =~ ^[0-9]+$ && "$BG_AT" =~ ^[0-9]+$ ]] && (( bg_exp > BG_AT )); then
+    BG_DONE=1
+    [[ -n "$bg_armed" ]] || { printf 'armed\n' >> "$BG_RL"; } 2>/dev/null
+    GUARD_NAME=bash-guards emit_deny "Blocked: ${bg_why:-this Mac restarted while this session was busy}. Bash and Monitor calls are held until the user answers: list what was in flight before the restart and ask the user before restarting any of it, then end the turn. The latch ($BG_RL) lifts at the user's next prompt and expires $(( (bg_exp - BG_AT + 59) / 60 )) min from now."
+    exit 0
+  fi
+fi
 
 # The command with its lines joined as bash joins them, made once here for
 # every guard's second run on it (joined_pass, lib/io.sh). The same jq gives that

@@ -15,6 +15,7 @@ tests/pre-compact.test.sh
 tests/secret-scanner.test.sh
 tests/sensitive-file-guard.test.sh
 tests/session-snapshot.test.sh
+tests/latch-lift.test.sh
 tests/session-start.test.sh
 tests/subagent-cache-guard.test.sh
 tests/host-binary.test.sh

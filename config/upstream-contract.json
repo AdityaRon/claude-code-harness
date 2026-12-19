@@ -44,5 +44,22 @@
     },
     "unreadable_since": "2.1.341",
     "changelog_memory_mentions": 8
+  },
+  "session_files": {
+    "_comment": [
+      "Undocumented: Claude Code keeps one file per running session in ~/.claude/sessions,",
+      "named <pid>.json for the session's claude process, gone after a restart.",
+      "bin/mem-monitor.py reads only the fields below: every 30 s it copies status into",
+      "state/session-status/ for session-start.sh's restart check, and it maps a claude",
+      "pid to its session by the file name. CI has no live session files, so",
+      "upstream-check.sh cannot check this; mem-monitor records in",
+      "state/mem-monitor/contract whether sessionId, cwd and status were there (name is",
+      "absent until a session is named), and doctor.sh says so on drift. Status values",
+      "seen on 2026-12-19 (CLI 2.1.353): busy, idle. Anything but idle counts as busy."
+    ],
+    "dir": "~/.claude/sessions",
+    "file_name": "<pid>.json",
+    "fields": ["sessionId", "name", "cwd", "status"],
+    "status_values_seen": ["busy", "idle"]
   }
 }
