@@ -207,9 +207,13 @@ case "$TOOL" in
     # Not a script file or json.tool reading the download as data: `curl … |
     # python3 parse.py`, `| python3 -m json.tool`. Any option before the file
     # (-c, -s, -) keeps the deny.
+    # One pipeline only: past ; & or && the pipe reads another command's output,
+    # unless a group closer sits right before it ({ curl U; } | sh, …; done | sh).
+    # SCAN: |& is a pipe, and a redirection's & (2>&1, &>, <&3) ends nothing.
     INTERP='(bash|sh|zsh|ksh|dash|fish|python3?|perl|ruby|node|php)'
     DATA_ONLY="\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}[[:space:]]+([^[:space:]-][^[:space:]]*\.(sh|bash|py|pl|rb|js|mjs|cjs|php)|-m[[:space:]]+json\.tool)([[:space:])]|\$)"
-    if herestr "$CMD" grep -oE "\b(curl|wget)\b[^|]*\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}\b[^|;&]*" 2>/dev/null | grep -qvE "$DATA_ONLY"; then
+    SCAN=$(herestr "$CMD" sed -E 's/\|&/|/g; s/[0-9]*[<>]&[0-9-]*//g; s/&>>?//g')
+    if herestr "$SCAN" grep -oE "\b(curl|wget)\b([^|;&]*|[^|]*(\}|\)|\b(done|fi|esac))[[:space:]]*)\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}\b[^|;&]*" 2>/dev/null | grep -qvE "$DATA_ONLY"; then
       emit_deny "Blocked: piping curl/wget output into a shell/interpreter (remote code execution). Download to a file, inspect it, then run."
       exit 0
     fi
