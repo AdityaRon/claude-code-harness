@@ -210,7 +210,7 @@ case "$TOOL" in
     INTERP='(bash|sh|zsh|ksh|dash|fish|python3?|perl|ruby|node|php)'
     DATA_ONLY="\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}[[:space:]]+([^[:space:]-][^[:space:]]*\.(sh|bash|py|pl|rb|js|mjs|cjs|php)|-m[[:space:]]+json\.tool)([[:space:])]|\$)"
     if herestr "$CMD" grep -oE "\b(curl|wget)\b[^|]*\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}\b[^|;&]*" 2>/dev/null | grep -qvE "$DATA_ONLY"; then
-      emit_deny "Blocked: piping curl/wget output into a shell/interpreter (remote code execution). Download to a file, inspect it, then run."
+      emit_deny "Blocked: piping curl/wget output into a shell/interpreter (remote code execution). Download to a file, inspect it, then run. If curl or wget is only named in an earlier command (a grep pattern, say), run that command on its own first."
       exit 0
     fi
     #   bash <(curl …)   sh <(wget …)   — process substitution
