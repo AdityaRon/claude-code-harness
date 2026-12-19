@@ -337,8 +337,8 @@ block() {   # block WHY MATCH [RULE] [HINT]: a RULE off in auto mode returns, an
   local m hint=${4:-}
   # A leading $( is a boundary; a lone $ starts the match (`${SECRET}`).
   m=$(herestr "${2%%$'\n'*}" sed -E 's/^([|&;`([:space:]]|\$\()+//; s/[|&;`)>[:space:]]+$//' | cut -c1-80)
-  [[ -z "$hint" && "$CMD" =~ $HEREDOC_INTERP && "$CMD" =~ $WORD_APOS ]] \
-    && hint=" If \`$m\` is not a line your script runs (an apostrophe in a heredoc body can make this guard misread a later line), start the command with the interpreter alone on its line (\`python3 - <<'EOF'\`, nothing before it or after the <<), whose quoted body this guard does not read, or write it to a file and run it (\`python3 -I f.py\`)."
+  [[ ( -z "$hint" || "$hint" == "$CLAUDE_JSON_HINT" ) && "$CMD" =~ $HEREDOC_INTERP && "$CMD" =~ $WORD_APOS ]] \
+    && hint="$hint If \`$m\` is not a line your script runs (an apostrophe in a heredoc body can make this guard misread a later line), start the command with the interpreter alone on its line (\`python3 - <<'EOF'\`, nothing before it or after the <<), whose quoted body this guard does not read, or write it to a file and run it (\`python3 -I f.py\`)."
   decide deny "${3:-}" "Blocked: \`$m\` $1. Reference variables by name in code; do not print, dump, or transmit their values.$hint"
 }
 
@@ -385,7 +385,9 @@ if herestr "$SCAN_LC" grep -qE "$ALLP"; then
       # Spaced, so `$GITHUB_TOKEN${X:+y}` still ends the name: it prints the value.
       while [[ "$T" =~ $ISSET_RE ]]; do T="${BASH_REMATCH[1]} ISSET ${BASH_REMATCH[2]}"; done
     fi
-    M=$(printf '%s\n' "$T" | grep -oE "$P") && block "${WHY[$i]}" "$M" "${RULE[$i]}"
+    M=$(printf '%s\n' "$T" | grep -oE "$P") || continue
+    H=""; match_names_home_claude_json "$M" "$T" && H=$CLAUDE_JSON_HINT
+    block "${WHY[$i]}" "$M" "${RULE[$i]}" "$H"
   done
 fi
 
@@ -421,7 +423,9 @@ case "$SCAN" in *jq*|*yq*)
     for w in "${W[@]:$i}"; do
       # Spaces plus filter syntax: a nested filter, as in <(jq '… ["~/.ssh"]'), not a path.
       case "$w" in *[[:space:]]*) case "$w" in *'{'*|*'['*|*'('*|*'='*|*'|'*|*%7C*) continue ;; esac ;; esac
-      herestr "$w" grep -qE "$DOTFILES" && block "reads a credential file" "jq … $w"
+      herestr "$w" grep -qE "$DOTFILES" || continue
+      H=""; names_home_claude_json "$w" && H=$CLAUDE_JSON_HINT
+      block "reads a credential file" "jq … $w" "" "$H"
     done
   done < <(exec 2>/dev/null; printf '%s\n' "$SCAN" | grep -oE "${A}(jq|yq)\s[^|;&]*")
 esac
