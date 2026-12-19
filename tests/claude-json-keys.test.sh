@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests for bin/claude-json-keys.py: it prints only the typed keys /doctor checks,
-# nothing planted elsewhere in ~/.claude.json reaches its output or its errors,
-# and the guards' denies of that file name it. Fixtures are invented.
-# A mutation run points CCH_CLAUDE_JSON_KEYS_PY at a changed copy.
+# counts what it leaves out, nothing planted elsewhere in ~/.claude.json reaches
+# its output or its errors, and the guards' denies of that file name it.
+# Fixtures are invented. A mutation run points CCH_CLAUDE_JSON_KEYS_PY at a changed copy.
 set -u
 PASS=0; FAIL=0
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -20,13 +20,13 @@ run() { OUT=$(HOME="$H" python3 "$CJ" "$@" 2>"$TMP/err"); RC=$?; ERR=$(cat "$TMP
 check_eq() { if [ "$3" = "$2" ]; then pass "$1"; else fail "$1" "expect=$2 got=$3"; fi; }
 no_leak() {   # LABEL: nothing planted reaches stdout or stderr
   case "$OUT$ERR" in
-    *SECRET*|*ghp_*|*sk-ant*|*xoxb*|*project-server*|*Traceback*) fail "$1" "leaked into: $OUT $ERR" ;;
+    *SECRET*|*ghp_*|*sk-ant*|*xoxb*|*AKIA*|*eyJ*|*project-server*|*Traceback*) fail "$1" "leaked into: $OUT $ERR" ;;
     *) pass "$1" ;;
   esac
 }
 q() { printf '%s' "$OUT" | jq -c "$1" 2>/dev/null; }
 
-echo "=== Only the typed keys /doctor checks ==="
+echo "=== Only the typed keys /doctor checks, and a count of what was left out ==="
 cat > "$F" <<JSON
 {
   "installMethod": "native",
@@ -43,7 +43,8 @@ cat > "$F" <<JSON
     "as-a-list": [1, "SECRET-in-a-list"],
     "deep": {"a": {"b": {"c": 7}}},
     "flag": true,
-    "not-a-number": {"usageCount": NaN}
+    "not-a-number": {"usageCount": NaN},
+    "infinite": {"usageCount": Infinity}
   },
   "pluginUsage": {"claude-code-harness@AdityaRon": {"usageCount": 2}, "other@market": 5},
   "mcpServers": {
@@ -58,26 +59,46 @@ JSON
 run
 check_eq "exit 0" 0 "$RC"
 no_leak "no planted value, token-shaped name or project server in the output"
-check_eq "exactly the five keys" '["installMethod","mcpServers","numStartups","pluginUsage","skillUsage"]' "$(q 'keys')"
+check_eq "the five keys and the count" '["installMethod","mcpServers","numStartups","omitted","pluginUsage","skillUsage"]' "$(q 'keys')"
 check_eq "installMethod" '"native"' "$(q '.installMethod')"
 check_eq "numStartups" '42' "$(q '.numStartups')"
 check_eq "a skill's numbers, its string dropped" '{"lastUsedAt":1734000000000,"usageCount":3}' "$(q '.skillUsage["pr-review"]')"
 check_eq "skill names kept: safe ones with numbers only" '["plugin:skill_x","pr-review"]' "$(q '.skillUsage | keys')"
 check_eq "plugin usage, nested and flat" '{"claude-code-harness@AdityaRon":{"usageCount":2},"other@market":5}' "$(q '.pluginUsage')"
 check_eq "server names only, token-shaped ones dropped" '["claude_ai_Drive","remote"]' "$(q '.mcpServers')"
+check_eq "each name left out is counted (7 skills, 2 servers)" '{"mcpServers":2,"skillUsage":7}' "$(q '.omitted')"
 
 echo ""
-echo "=== A value of the wrong type is left out ==="
+echo "=== Names: the character set, the length cap, credential prefixes ==="
+L65=$(printf 'ab-%.0s' $(seq 1 21))ab      # 65 characters, no run past 2
+cat > "$F" <<JSON
+{"mcpServers": {"ok-server": {}, "has space": {}, "has\\"quote": {}, "$L65": {},
+  "sk${ZZ}-oat01-ab-cd-ef": {}, "AKIA${ZZ}ABCDEFGHIJKLMNOP": {}, "eyJ${ZZ}hbGc.eyJzdWI.sig": {},
+  "123e4567-e89b-12d3-a456-426614174000": {}}}
+JSON
+run
+check_eq "only the safe names, a UUID among them" '["123e4567-e89b-12d3-a456-426614174000","ok-server"]' "$(q '.mcpServers')"
+check_eq "six left out, counted" '{"mcpServers":6}' "$(q '.omitted')"
+no_leak "no credential-prefixed name printed"
+printf '%s' '{"installMethod": "abc-def-ghi-jkl-mno-pqr-stu-vwx-y"}' > "$F"   # 33 characters
+run
+check_eq "an installMethod past 32 characters: left out, counted" '{"omitted":{"installMethod":1}}' "$(q '.')"
+
+echo ""
+echo "=== A value of the wrong type is left out and counted ==="
 cat > "$F" <<'JSON'
 {"installMethod": "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345", "numStartups": "42",
  "skillUsage": ["SECRET-list"], "pluginUsage": "SECRET-string", "mcpServers": ["SECRET-name"]}
 JSON
 run
-check_eq "all of them: {}" '{}' "$(q '.')"
+check_eq "all five: only counts" '{"omitted":{"installMethod":1,"mcpServers":1,"numStartups":1,"pluginUsage":1,"skillUsage":1}}' "$(q '.')"
 no_leak "nothing printed from them"
 printf '%s' '{"numStartups": true, "installMethod": "npm global"}' > "$F"
 run
-check_eq "a boolean count and a spaced word: {}" '{}' "$(q '.')"
+check_eq "a boolean count and a spaced word: counted" '{"omitted":{"installMethod":1,"numStartups":1}}' "$(q '.')"
+printf '%s' '{"theme": "dark"}' > "$F"
+run
+check_eq "none of the keys present: {}" '{}' "$(q '.')"
 
 echo ""
 echo "=== A file it cannot read prints no content ==="
@@ -101,7 +122,19 @@ rm -f "$F"; printf 'machine x login SECRET-netrc\n' > "$H/.netrc"; ln -s "$H/.ne
 run
 check_eq "a link to a file that is not JSON: exit 1" 1 "$RC"
 no_leak "a link to a file that is not JSON: nothing printed"
-rm -f "$F"
+rm -f "$F"; ln -s /dev/zero "$F"
+run
+check_eq "a link to a device: exit 1, not read" 1 "$RC"
+rm -f "$F"; mkfifo "$F"
+( HOME="$H" python3 "$CJ" >/dev/null 2>&1; echo "$?" > "$TMP/fifo.rc" ) & FP=$!
+for _ in $(seq 1 50); do kill -0 "$FP" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$FP" 2>/dev/null; then
+  exec 3<>"$F"; exec 3>&-   # a writer, then EOF, frees the stuck reader
+  fail "a FIFO at the path is never opened" "it hung"
+else
+  check_eq "a FIFO at the path is never opened: exit 1" 1 "$(cat "$TMP/fifo.rc")"
+fi
+wait "$FP" 2>/dev/null; rm -f "$F"
 run
 check_eq "no file: exit 1" 1 "$RC"
 printf '%s' '{"installMethod": "native"}' > "$F"
@@ -120,18 +153,25 @@ reason() {   # HOOK TOOL INPUT-JSON -> decision and reason, one line; no output 
 }
 hint_is() {   # LABEL WANT(yes|no) HOOK TOOL INPUT
   local r; r=$(reason "$3" "$4" "$5")
-  if [[ "$2" == yes && "$r" == deny*claude-json-keys.py* ]] || [[ "$2" == no && "$r" == deny* && "$r" != *claude-json-keys* ]]; then
+  if [[ "$2" == yes && "$r" == deny*"python3 -I ~/.claude/claude-json-keys.py"* ]] || [[ "$2" == no && "$r" == deny* && "$r" != *claude-json-keys* ]]; then
     pass "$1"
   else
     fail "$1" "$r"
   fi
 }
-hint_is "env-guard: /doctor's jq read"        yes env-guard.sh Bash '{"command":"jq '"'"'.installMethod'"'"' ~/.claude.json"}'
-hint_is "env-guard: cat of the file"          yes env-guard.sh Bash '{"command":"cat ~/.claude.json"}'
-hint_is "env-guard: another dotfile, no hint" no  env-guard.sh Bash '{"command":"cat ~/.netrc"}'
-hint_is "Read of the file"                    yes sensitive-file-guard.sh Read "{\"file_path\":\"$H/.claude.json\"}"
-hint_is "Read of another dotfile, no hint"    no  sensitive-file-guard.sh Read "{\"file_path\":\"$H/.netrc\"}"
-check_eq "the reader's own command passes env-guard" "allow " "$(reason env-guard.sh Bash '{"command":"python3 ~/.claude/claude-json-keys.py"}')"
+hint_is "env-guard: /doctor's jq read"            yes env-guard.sh Bash '{"command":"jq '"'"'.installMethod'"'"' ~/.claude.json"}'
+hint_is "env-guard: cat of the file"              yes env-guard.sh Bash '{"command":"cat ~/.claude.json"}'
+hint_is "env-guard: \$HOME spelling"               yes env-guard.sh Bash '{"command":"cat $HOME/.claude.json"}'
+hint_is "env-guard: another dotfile, no hint"     no  env-guard.sh Bash '{"command":"cat ~/.netrc"}'
+hint_is "env-guard: a project's file, no hint"    no  env-guard.sh Bash '{"command":"cat repo/.claude.json"}'
+hint_is "env-guard: the .backup copy, no hint"    no  env-guard.sh Bash '{"command":"cat ~/.claude.json.backup"}'
+hint_is "Read of the file"                        yes sensitive-file-guard.sh Read "{\"file_path\":\"$H/.claude.json\"}"
+hint_is "Edit of the file, no hint"               no  sensitive-file-guard.sh Edit "{\"file_path\":\"$H/.claude.json\",\"old_string\":\"a\",\"new_string\":\"b\"}"
+hint_is "Read of another dotfile, no hint"        no  sensitive-file-guard.sh Read "{\"file_path\":\"$H/.netrc\"}"
+R=$(reason env-guard.sh Bash "$(jq -nc --arg c "$(printf "python3 - <<EOF\nprint(\"it's\")\nEOF\ncat ~/.claude.json")" '{command:$c}')")
+if [[ "$R" == deny*claude-json-keys.py*"an apostrophe in a heredoc body"* ]]; then pass "a heredoc's apostrophe: both hints"
+else fail "a heredoc's apostrophe: both hints" "$R"; fi
+check_eq "the reader's own command passes env-guard" "allow " "$(reason env-guard.sh Bash '{"command":"python3 -I ~/.claude/claude-json-keys.py"}')"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
