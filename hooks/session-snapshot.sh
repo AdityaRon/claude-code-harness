@@ -7,15 +7,6 @@ if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   #
 
 read_input
 SESSION_ID=$(jq_get '.session_id')
-# The end of a turn lifts this session's memory-kill and reboot latches (written
-# by tcc-check.sh, bin/mem-monitor.py and session-start.sh). Stop only: SessionEnd
-# leaves them to expire.
-LS=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}; LS=${LS/#\~/$HOME}
-if [[ "$SESSION_ID" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ ]] \
-   && [[ -e "$LS/kill-latch/$SESSION_ID" || -e "$LS/reboot-latch/$SESSION_ID" ]] \
-   && [[ "$(jq_get '.hook_event_name')" == Stop ]]; then
-  rm -f -- "$LS/kill-latch/$SESSION_ID" "$LS/reboot-latch/$SESSION_ID" 2>/dev/null
-fi
 TRANSCRIPT=$(jq_get '.transcript_path')
 CWD=$(jq_get '.cwd')
 [[ -z "$CWD" ]] && CWD=$(pwd)

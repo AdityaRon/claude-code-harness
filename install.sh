@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # Installs the Claude Code harness to ~/.claude
 # Run once per machine: bash install.sh   (--full: verify with every suite, not the smoke set)
+# bash install.sh --uninstall-mem-monitor: remove the macOS memory monitor and keep it off
 #
 # Safe to re-run: existing settings.json is backed up; custom keys are
 # preserved when the user has jq installed and a mergeable file.
 
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-echo "Installing Claude Code harness..."
 
 # Live sessions run or read these files while this runs: a hook on every tool
 # call, the status line, a skill's tick. cp rewrites a file in place, so a reader
@@ -22,6 +21,32 @@ place() {  # SRC DEST [MODE]
   rm -f "$tmp"
   return 1
 }
+
+# The memory monitor's launchd agent (macOS; its install is further down). launchctl
+# is called for this user's own HOME only, or through the seam: CCH_LAUNCHCTL, and
+# CCH_OS for uname. --uninstall-mem-monitor boots it out, deletes it and leaves the
+# opt-out marker that every later install and harness-update.sh run honours.
+MM_LABEL=com.claude-code-harness.mem-monitor
+MM_PLIST="$HOME/Library/LaunchAgents/$MM_LABEL.plist"
+MM_OFF="$HOME/.claude/state/mem-monitor.off"
+mm_may_load() {
+  local u h=""
+  [[ -n "${CCH_LAUNCHCTL:-}" ]] && return 0
+  u=$(id -un 2>/dev/null) && [[ "$u" =~ ^[A-Za-z0-9._-]+$ ]] && eval "h=~$u"
+  [[ -n "$h" && "$HOME" == "$h" ]]
+}
+mm_remove() {
+  if mm_may_load; then "${CCH_LAUNCHCTL:-launchctl}" bootout "gui/$(id -u)/$MM_LABEL" >/dev/null 2>&1 || true; fi
+  rm -f "$MM_PLIST"
+}
+if [[ "${1:-}" == --uninstall-mem-monitor ]]; then
+  mkdir -p "${MM_OFF%/*}" && : > "$MM_OFF"
+  if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then mm_remove; fi
+  echo "mem-monitor: removed, and off for later installs and updates ($MM_OFF; delete it and re-run install.sh to turn it on)"
+  exit 0
+fi
+
+echo "Installing Claude Code harness..."
 
 # ---- Directories ------------------------------------------------------
 mkdir -p ~/.claude/hooks ~/.claude/logs ~/.claude/transcripts ~/.claude/state/sessions ~/.claude/state/plans ~/.claude/state/workflows ~/.claude/plans-html ~/.claude/skills
@@ -80,13 +105,15 @@ done
 # mem-monitor.py (copied above) runs resident and restarts if it dies (KeepAlive),
 # as harness-update.sh's agent is loaded: bootout, then bootstrap, so each install
 # runs the new copy. A HOME that is not this user's own (a test's) gets the plist
-# and no load. Seams: CCH_OS for uname, CCH_LAUNCHCTL for launchctl.
-MM_LABEL=com.claude-code-harness.mem-monitor
+# and no load. ~/.claude/state/mem-monitor.off (--uninstall-mem-monitor) keeps it off.
+# /usr/bin/python3, not PATH's: a pyenv shim or Homebrew python can go away.
 if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then
-  MM_PY=$(command -v python3 || true)
-  MM_PLIST="$HOME/Library/LaunchAgents/$MM_LABEL.plist"
-  if [[ -z "$MM_PY" ]]; then
-    echo "  ⚠ mem-monitor: no python3 on PATH; agent not installed"
+  MM_PY=/usr/bin/python3
+  if [[ -e "$MM_OFF" ]]; then
+    [[ ! -e "$MM_PLIST" ]] || mm_remove
+    echo "  - mem-monitor: off ($MM_OFF); delete that file and re-run install.sh to turn it on"
+  elif [[ ! -x "$MM_PY" ]]; then
+    echo "  ⚠ mem-monitor: no $MM_PY; agent not installed"
   else
     mkdir -p "$HOME/Library/LaunchAgents" ~/.claude/logs
     cat > "$MM_PLIST.part" <<EOF
@@ -105,8 +132,7 @@ if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then
 </plist>
 EOF
     mv -f "$MM_PLIST.part" "$MM_PLIST"
-    MM_HOME=$("$MM_PY" -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)
-    if [[ -z "${CCH_LAUNCHCTL:-}" && "$HOME" != "$MM_HOME" ]]; then
+    if ! mm_may_load; then
       echo "  ✓ mem-monitor plist written, not loaded: HOME is not this user's home ($MM_PLIST)"
     else
       MM_LC=${CCH_LAUNCHCTL:-launchctl}

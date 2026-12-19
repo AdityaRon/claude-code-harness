@@ -125,22 +125,16 @@ P=$(jq -r '[.edited_files[].path] | join(",")' "$CLAUDE_STATE_DIR/sess-nb.json")
 [[ "$P" == *"s.txt"* ]] && pass "a subagent's write recorded" || fail "subagent write recorded" "$P"
 
 echo ""
-echo "=== Stop lifts this session's memory-kill and reboot latches; SessionEnd leaves them ==="
+echo "=== Stop and SessionEnd leave the memory-kill and reboot latches (latch-lift.sh lifts them) ==="
+# Another Stop hook can continue the turn (memory-lint-stop.sh), so a latch lifted
+# at Stop would be gone for the rest of it.
 export CLAUDE_HARNESS_STATE="$TMP/hstate"
 HS="$CLAUDE_HARNESS_STATE"; mkdir -p "$HS/kill-latch" "$HS/reboot-latch"
-latches() { for s in l1 l2; do printf '9999999999\nx\n' > "$HS/kill-latch/$s"; printf '9999999999\nx\n' > "$HS/reboot-latch/$s"; done; }
-ev() {   # ev EVENT SID [TRANSCRIPT]
-  jq -nc --arg e "$1" --arg s "$2" --arg t "${3:-}" '{hook_event_name:$e, session_id:$s, transcript_path:$t, cwd:"/w"}' \
-    | bash "$HOOK" >/dev/null 2>&1
-}
-latches
-ev SessionEnd l1
-[[ -e "$HS/kill-latch/l1" && -e "$HS/reboot-latch/l1" ]] && pass "SessionEnd: both stay" || fail "SessionEnd keeps latches" "$(ls "$HS"/*)"
-ev Stop l1
-[[ ! -e "$HS/kill-latch/l1" && ! -e "$HS/reboot-latch/l1" ]] && pass "Stop with no transcript: both gone" || fail "Stop lifts latches" "$(ls "$HS"/*)"
-[[ -e "$HS/kill-latch/l2" && -e "$HS/reboot-latch/l2" ]] && pass "another session's stay" || fail "other session's latches" "$(ls "$HS"/*)"
-ev Stop ..
-[[ -d "$HS/kill-latch" && -d "$HS/reboot-latch" ]] && pass "a session id that is a path removes nothing" || fail "path id" "$(ls "$HS")"
+printf '9999999999\nx\narmed\n' > "$HS/kill-latch/l1"; printf '9999999999\nx\narmed\n' > "$HS/reboot-latch/l1"
+for e in Stop SessionEnd; do
+  jq -nc --arg e "$e" '{hook_event_name:$e, session_id:"l1", transcript_path:"", cwd:"/w"}' | bash "$HOOK" >/dev/null 2>&1
+  [[ -e "$HS/kill-latch/l1" && -e "$HS/reboot-latch/l1" ]] && pass "$e: both latches stay" || fail "$e keeps latches" "$(ls "$HS"/*)"
+done
 unset CLAUDE_HARNESS_STATE
 
 echo "--- Results: $PASS passed, $FAIL failed ---"

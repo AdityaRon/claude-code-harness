@@ -86,7 +86,8 @@ claim() {
 # state/boot/<id> holds the boot this session last started in. When it changed, the
 # status bin/mem-monitor.py last copied (state/session-status/<id>) says whether the
 # session was working when the machine went down. Not idle: on macOS a latch holds
-# Bash and Monitor until the turn ends (bash-guards.sh); on Linux, the text only.
+# Bash and Monitor (bash-guards.sh) through the first turn, until the user answers
+# (latch-lift.sh); on Linux, the text only.
 # Outside the budget, as a safety notice. One sysctl on macOS, none on Linux.
 HSTATE=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}; HSTATE=${HSTATE/#\~/$HOME}
 B_OS=${CLAUDE_OSTYPE:-$OSTYPE} B_ID="" B_AT="" B_WHEN=""
@@ -122,7 +123,7 @@ if [[ -n "$B_ID" && "$B_ID" != *[!A-Za-z0-9-]* ]]; then
           [[ -d "$HSTATE/reboot-latch" ]] || mkdir -p "$HSTATE/reboot-latch" 2>/dev/null
           if { printf '%s\n%s\n' "$((B_NOW + 21600))" "this Mac restarted at $B_WHEN while this session was $B_WAS" \
                  > "$HSTATE/reboot-latch/$SESSION_ID"; } 2>/dev/null; then
-            B_HELD=" Bash and Monitor calls are denied until this turn ends ($HSTATE/reboot-latch/$SESSION_ID, removed at Stop, or 6 h)."
+            B_HELD=" Bash and Monitor calls are denied for this turn, until the user answers ($HSTATE/reboot-latch/$SESSION_ID; it expires in 6 h)."
           fi
         fi
         out ""
@@ -364,11 +365,13 @@ if [[ -f "$DISK_STAMP" ]] && in_budget disk-warning; then
   fi
   # memory-lint's pending lists (hooks/memory-lint-stop.sh clears them at Stop). A
   # turn that ended by interrupt never reaches Stop, so its list stays: once per
-  # measurement, one detached find removes the ones a day old.
+  # measurement, one detached find removes the ones a day old, and kill and reboot
+  # latches past their 6 h (on a machine without mem-monitor, nothing else does).
   if (( D_AT > 0 )) && [[ -d "$STATE_DIR/lint-pending" ]] && claim "$STATE_DIR/lint-pending-prune" "$D_AT"; then
     ( find "$STATE_DIR/lint-pending" -type f -mtime +0 -delete
       find "$STATE_DIR/handoffs" -type f -mtime +90 -delete
-      find "$HSTATE/boot" "$HSTATE/session-status" -type f -mtime +30 -delete ) >/dev/null 2>&1 &
+      find "$HSTATE/boot" "$HSTATE/session-status" -type f -mtime +30 -delete
+      find "$HSTATE/kill-latch" "$HSTATE/reboot-latch" -type f -mmin +360 -delete ) >/dev/null 2>&1 &
   fi
   D_GL=${CLAUDE_GUARD_P90_WARN_MS:-1000}
   [[ "$D_GL" =~ ^[0-9]{1,7}$ ]] || D_GL=1000

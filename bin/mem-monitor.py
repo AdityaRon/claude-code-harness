@@ -9,22 +9,26 @@ no process.
 
 At 10% of the limit, or pressure level 2 (warning) or more, it finds the
 largest process by footprint (proc_pid_rusage, in-process), names the Claude
-Code session it runs under (CLAUDE_CODE_SESSION_ID in its environment, else its
-parent chain up to a claude process and that process's sessions/<pid>.json),
-notifies through hooks/notify.sh, and writes state/kill-latch/<session id>,
-which hooks/tcc-check.sh and hooks/git-guard.sh read.
+Code session it runs under and notifies through hooks/notify.sh. The session is
+confirmed only by the parent chain: a live claude process above it whose
+sessions/<pid>.json names it. CLAUDE_CODE_SESSION_ID in an environment only
+names a session in the alert, since a process that left its tree (Bazel, tmux,
+`code .`) or outlived its session still carries it.
 
-At 40%, when that process belongs to a session and holds more than half of
-what the compressor holds, it stops it with SIGSTOP and shows an alert that
-stays until dismissed, naming kill -CONT and kill. It never signals a claude
-process. CLAUDE_MEM_MONITOR_PAUSE=off, in its environment or in settings.json
-env, keeps it to alerts.
+For a confirmed session it writes state/kill-latch/<session id>, which
+hooks/tcc-check.sh and hooks/git-guard.sh read, when the process holds more than
+half of what the compressor holds at 10% or more of the limit. Pressure alone
+only notifies. At 40%, under the same conditions, it stops the process with
+SIGSTOP and shows an alert that stays until dismissed, naming kill -CONT and
+kill. It never signals a claude process. CLAUDE_MEM_MONITOR_PAUSE=off, in its
+environment or in settings.json env, keeps it to alerts.
 
 Every 30 s it copies each session's status from ~/.claude/sessions/*.json into
 state/session-status/<session id> for hooks/session-start.sh, since those files
 do not survive a restart. It reads only sessionId, name, cwd and status
 (config/upstream-contract.json), and records in state/mem-monitor/contract
-whether they were there.
+whether they were there. state/mem-monitor/heartbeat holds the time and whether
+the last poll read the gauges; doctor.sh reads both.
 
   mem-monitor.py            run (the launchd agent)
   mem-monitor.py --bench    time the reads on this Mac and print them
@@ -45,9 +49,9 @@ import subprocess
 import sys
 import time
 
-ALERT = 0.10   # of the compressor limit: alert, latch
+ALERT = 0.10   # of the compressor limit: alert; latch when one process holds most of it
 CLEAR = 0.08   # below this, with pressure under 2, an episode ends
-PAUSE = 0.40   # of the limit: SIGSTOP, under the conditions above
+PAUSE = 0.40   # of the limit: SIGSTOP, under the latch's conditions
 SLOW, FAST, STATUS_EVERY = 5.0, 1.0, 30.0
 LATCH_TTL = 6 * 3600
 SID_RE = re.compile(r'^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$')
@@ -297,11 +301,13 @@ class Monitor(object):
         self.state = opts['state']
         self.boot = opts['boot_id'] or self.os.boot_id() or '-'
         self.notified = set()    # (pid, session id) told this episode
+        self.latched = set()     # (pid, start, session id) latched this episode
         self.stopped = set()     # (pid, start) stopped once: never again
         self.episode = False
         self.children = []
         self.pause_on = True
         self.last_prune = 0.0
+        self.gauges_read = None  # the last poll's: True, False, or None before the first
 
     # --- gauges and processes -------------------------------------------------
     def gauges(self):
@@ -319,7 +325,9 @@ class Monitor(object):
 
     def processes(self):
         """pid -> Proc. From --procs (tab-separated: pid, ppid, footprint bytes, name,
-        session id or - to read the real process's environment, argv) or the OS."""
+        session id or - to read the real process's environment, argv, and optionally
+        its start time, - or absent to read it from the OS now, as a scan does) or
+        the OS."""
         if not self.o['procs']:
             return {p.pid: p for p in self.os.scan()}
         raw = read_small(self.o['procs']) or b''
@@ -328,8 +336,14 @@ class Monitor(object):
             f = line.split('\t')
             if len(f) < 6 or not (f[0].isdigit() and f[1].isdigit() and f[2].isdigit()):
                 continue
+            pid = int(f[0])
             sid = None if f[4] == '-' else f[4]
-            out[int(f[0])] = Proc(int(f[0]), int(f[1]), int(f[2]), [f[3]] + f[5].split()[1:], f[3], None, sid)
+            if len(f) > 6 and f[6].strip().isdigit():
+                start = int(f[6])
+            else:
+                now = self.os.identity(pid)
+                start = now[2] if now else None
+            out[pid] = Proc(pid, int(f[1]), int(f[2]), [f[3]] + f[5].split()[1:], f[3], start, sid)
         return out
 
     def proc_args(self, p):
@@ -408,7 +422,11 @@ class Monitor(object):
         path = os.path.join(self.state, 'mem-monitor', 'contract')
         if first_line(path) != note:
             write_atomic(path, note + '\n')
-        write_atomic(os.path.join(self.state, 'mem-monitor', 'heartbeat'), '%d\n' % time.time())
+
+    def heartbeat(self, now):
+        """The time, and whether the last poll read the gauges (doctor.sh warns if not)."""
+        read = {True: 'gauges read', False: 'gauges not read'}.get(self.gauges_read, 'gauges not polled yet')
+        write_atomic(os.path.join(self.state, 'mem-monitor', 'heartbeat'), '%d\n%s\n' % (now, read))
 
     def status_copy(self, sid):
         lines = (read_small(os.path.join(self.state, 'session-status', sid)) or b'').decode('utf-8', 'replace').split('\n')
@@ -429,11 +447,12 @@ class Monitor(object):
         self.pause_on = str(v).strip().lower() != 'off' if v is not None else True
 
     def prune(self, now):
-        """Hourly: expired kill latches, and boot stamps and status copies 30 days old."""
+        """Hourly: expired kill and reboot latches, and boot stamps and status copies 30 days old."""
         if now - self.last_prune < 3600:
             return
         self.last_prune = now
-        for path in glob.glob(os.path.join(self.state, 'kill-latch', '*')):
+        for path in glob.glob(os.path.join(self.state, 'kill-latch', '*')) + \
+                glob.glob(os.path.join(self.state, 'reboot-latch', '*')):
             exp = first_line(path)
             if exp and exp.isdigit() and int(exp) < now:
                 try:
@@ -450,28 +469,34 @@ class Monitor(object):
 
     # --- attribution and action -------------------------------------------------
     def attribute(self, top, procs, sess):
-        """The session id top runs under, or None. Its own environment first, then
-        each parent's, up to a claude process, whose sessions/<pid>.json names it.
-        A claude process itself is not attributed: it is the session, not its work."""
+        """(named, confirmed): the session id to name in the alert, and the one to latch
+        and pause, or None. Confirmed only when the parent chain reaches a live claude
+        process whose sessions/<pid>.json names that session. The nearest
+        CLAUDE_CODE_SESSION_ID on the way only names one: a process that left its
+        tree, or outlived its session, still carries it. A claude process itself is
+        not attributed: it is the session, not its work."""
         if self.claude(top):
-            return None
-        p, depth = top, 0
+            return None, None
+        env, p, depth = None, top, 0
         while p is not None and depth < 64:
             if p is not top and self.claude(p):
                 s = sess.get(p.pid)
-                return s['sid'] if s else None
+                chain = s['sid'] if s else None
+                if chain and env in (None, chain):
+                    return chain, chain
+                return env or chain, None
             self.proc_args(p)
-            if p.sid:
-                return p.sid
+            if env is None and p.sid:
+                env = p.sid
             if p.ppid <= 1:
-                return None
+                break
             p = procs.get(p.ppid)
             depth += 1
-        return None
+        return env, None
 
     def safe_to_stop(self, p):
         """Never a claude process, pid 1, this monitor or its parent; the pid must still
-        be the process that was scanned."""
+        be the process that was scanned, by its start time."""
         if p.pid <= 1 or p.pid in (os.getpid(), os.getppid()):
             return False
         now = self.os.identity(p.pid)
@@ -480,7 +505,7 @@ class Monitor(object):
         argv, exe, start = now
         if is_claude(argv, exe) or self.claude(p):
             return False
-        return p.start is None or start == p.start
+        return p.start is not None and start == p.start
 
     def notify(self, msg, cwd):
         """Through hooks/notify.sh, as the Notification hook does."""
@@ -524,10 +549,21 @@ class Monitor(object):
         except OSError as e:
             log('alert failed: %s' % e)
 
+    def save(self, path, text):
+        """A state write that cannot stop the alert it follows: a failure is logged."""
+        try:
+            write_atomic(path, text)
+        except (OSError, ValueError) as e:
+            log('not written: %s: %s' % (path, e))
+
     def latch(self, sid, text, now):
-        write_atomic(os.path.join(self.state, 'kill-latch', sid),
-                     '%d\nmem-monitor %s\n%s\n' % (now + LATCH_TTL, time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(now)),
-                                                   one_line(text, 600)))
+        self.save(os.path.join(self.state, 'kill-latch', sid),
+                  '%d\nmem-monitor %s\n%s\n' % (now + LATCH_TTL, time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(now)),
+                                                one_line(text, 600)))
+
+    def last_alert(self, now, sid, text):
+        """For tcc-check.sh, which quotes it only to the session it names."""
+        self.save(os.path.join(self.state, 'mem-monitor', 'last-alert'), '%d\n%s\n%s\n' % (now, sid or '-', one_line(text, 600)))
 
     def act(self, g, frac, now):
         procs = self.processes()
@@ -536,14 +572,16 @@ class Monitor(object):
             return
         top = max(cand, key=lambda p: p.fp)
         sess, _ = self.sessions()
-        sid = self.attribute(top, procs, sess)
+        named, sid = self.attribute(top, procs, sess)
         live = {s['sid']: s for s in sess.values()}
-        s = live.get(sid) or (self.status_copy(sid) if sid else None)
-        name = (s and s['name']) or (sid[:8] if sid else '')
+        s = live.get(named) or (self.status_copy(named) if named else None)
+        name = (s and s['name']) or (named[:8] if named else '')
         comp = g['compressed'] * g['pagesize']
         cmd = one_line(' '.join(top.argv or []) or top.exe or '?', 120)
         if sid:
             owner = 'session %s (%s)' % (name, sid[:8])
+        elif named:
+            owner = 'session %s (%s) by its environment only, with no live Claude Code process above it' % (name, named[:8])
         elif self.claude(top):
             owner = 'a Claude Code process itself'
         else:
@@ -553,10 +591,12 @@ class Monitor(object):
             ', pressure %s' % PRESSURE.get(g['pressure'], g['pressure']) if g['pressure'] >= 2 else '')
         text = '%s Largest process: pid %d, %.1f GiB, %s, %s. To end it: kill %d' % (
             head, top.pid, top.fp / GIB, cmd, owner, top.pid)
+        # A latch and a pause need a confirmed session and a process holding most of
+        # what the compressor holds; pressure alone only notifies.
+        most = bool(sid) and frac >= ALERT and top.fp > comp / 2
         # The pause first: at 8 GiB/s a notification's 300 ms is 2.4 GiB.
         key = (top.pid, top.start)
-        if (frac >= PAUSE and sid and top.fp > comp / 2 and self.pause_on and key not in self.stopped
-                and self.safe_to_stop(top)):
+        if most and frac >= PAUSE and self.pause_on and key not in self.stopped and self.safe_to_stop(top):
             try:
                 os.kill(top.pid, signal.SIGSTOP)
             except OSError as e:
@@ -568,22 +608,26 @@ class Monitor(object):
                     top.pid, cmd, top.fp / GIB, owner, frac * 100, top.pid, top.pid)
                 log('PAUSED ' + msg)
                 self.alert('Claude Code harness: process paused', msg)
-                write_atomic(os.path.join(self.state, 'mem-monitor', 'last-alert'), '%d\n%s\n' % (now, one_line(msg, 600)))
+                self.notified.add((top.pid, named))
+                self.latched.add(key + (sid,))
+                self.last_alert(now, named, msg)
                 self.latch(sid, msg, now)
-                self.notified.add((top.pid, sid))
                 return
-        if (top.pid, sid) in self.notified:
-            return
-        self.notified.add((top.pid, sid))
-        log('ALERTED ' + text)
-        write_atomic(os.path.join(self.state, 'mem-monitor', 'last-alert'), '%d\n%s\n' % (now, one_line(text, 600)))
-        if sid:
+        if (top.pid, named) not in self.notified:
+            log('ALERTED ' + text)
+            self.notify(text, s and s['cwd'])
+            self.notified.add((top.pid, named))
+            self.last_alert(now, named, text)
+        if most and key + (sid,) not in self.latched:
+            self.latched.add(key + (sid,))
+            log('LATCHED %s for pid %d' % (sid, top.pid))
             self.latch(sid, text, now)
-        self.notify(text, s and s['cwd'])
 
     def poll(self, now):
         g = self.gauges()
-        if not g or not g.get('limit'):
+        self.gauges_read = bool(g) and all(isinstance(g.get(k), int) for k in ('compressed', 'limit', 'pressure')) \
+            and g['limit'] > 0
+        if not self.gauges_read:
             return 0.0
         frac = float(g['compressed']) / g['limit']
         if frac >= ALERT or g['pressure'] >= 2:
@@ -592,6 +636,7 @@ class Monitor(object):
         elif self.episode and frac < CLEAR:
             self.episode = False
             self.notified.clear()
+            self.latched.clear()
         return frac
 
     def reap(self):
@@ -604,16 +649,20 @@ class Monitor(object):
         polls = self.o['polls']
         while True:
             now = time.time()
+            # Each step alone, logged and passed over when it fails (a launchd agent):
+            # a status copy that fails every time (a full disk) must not stop the poll.
             try:
-                if now >= next_status:
-                    self.settings()
-                    self.copy_status()
-                    self.prune(now)
-                    next_status = now + STATUS_EVERY
                 frac = self.poll(now)
-            except Exception as e:   # a launchd agent: log and keep watching
-                log('error: %s: %s' % (type(e).__name__, e))
+            except Exception as e:
+                log('poll error: %s: %s' % (type(e).__name__, e))
                 frac = 0.0
+            if now >= next_status:
+                next_status = now + STATUS_EVERY
+                for step in (self.settings, self.copy_status, lambda: self.prune(now), lambda: self.heartbeat(now)):
+                    try:
+                        step()
+                    except Exception as e:
+                        log('status error: %s: %s' % (type(e).__name__, e))
             self.reap()
             if polls is not None:
                 polls -= 1
@@ -648,10 +697,14 @@ def bench():
     print('one poll (4 reads): %.2f us' % per_poll)
     print('one scan: %d processes readable of %d, median %.2f ms, max %.2f ms (10 runs)' % (
         len(procs), len(d.pids()), sorted(scans)[5], max(scans)))
+    print('this process: footprint %.1f MB, max resident %.1f MB' % (
+        (me or 0) / 1e6, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6))
+    unread = [k for k in ('compressed', 'limit', 'pressure') if not isinstance(g.get(k), int)]
+    if unread or not g['limit']:
+        print('compressor: not read (%s)' % ', '.join(unread or ['limit 0']))
+        return 1
     print('compressor now: %d of %d pages (%.1f%%), pressure %s, page %d bytes' % (
         g['compressed'], g['limit'], 100.0 * g['compressed'] / g['limit'], g['pressure'], g['pagesize']))
-    print('this process: footprint %.1f MB, max resident %.1f MB' % (
-        me / 1e6, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6))
     return 0
 
 

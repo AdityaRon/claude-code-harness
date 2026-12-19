@@ -195,11 +195,14 @@ kp() {   # kp EVENT SID STDOUT|ERROR [TOOL]: rc and stderr of one payload
 OUT=$(kp PostToolUseFailure k1 $'Exit code 137\nKilled: 9')
 fires "Exit code 137: exit 2" "$OUT"
 has "says SIGKILL" "ended by SIGKILL (Exit code 137)" "$OUT"
-has "says do not re-run or commit, end the turn" "Do not re-run the command, its tests or mutants, and do not commit or push" "$OUT"
+has "says do not re-run, commit, push or merge, end the turn" "Do not re-run the command, its tests or mutants, and do not commit, push or merge" "$OUT"
 has "names the latch" "$KLD/k1" "$OUT"
+has "and how it lifts" "The latch lifts at the user's next prompt, or expires 6 h after it was written." "$OUT"
 [[ "$(sed -n 2p "$KLD/k1" 2>/dev/null)" == "tcc-check "* && "$(sed -n 3p "$KLD/k1")" == "Exit code 137 from: python3 -m pytest tests/mutants" ]] \
   && pass "and writes it, for git-guard" || fail "137 latch" "$(cat "$KLD/k1" 2>&1)"
+[[ "$(sed -n 4p "$KLD/k1" 2>/dev/null)" == armed ]] && pass "armed: the model was told, so the next prompt lifts it" || fail "137 latch armed" "$(cat "$KLD/k1" 2>&1)"
 fires "the latch: the next call in that session, a clean one, is told too" "$(kp PostToolUse k1 ok)"
+[[ "$(grep -c '^armed$' "$KLD/k1")" == 1 ]] && pass "and the latch is armed once, not again" || fail "armed once" "$(cat "$KLD/k1")"
 silent "another session: silent" "$(kp PostToolUse k2 ok)"
 silent "exit 137 only in the output's text: silent" "$(kp PostToolUseFailure k2 $'Exit code 1\nFAIL test_x: got=137')"
 silent "a 137 quoted in stdout: silent" "$(kp PostToolUse k2 '"error":"Exit code 137')"
@@ -208,13 +211,20 @@ silent "not a Bash call: silent" "$(kp PostToolUse k1 ok Read)"
 printf '%s\nmem-monitor 2026-12-19T00:47:00-0800\nMemory: the compressor holds 41%% of its limit. Largest process: pid 45288\n' "$(( $(date +%s) + 600 ))" > "$KLD/k3"
 OUT=$(kp PostToolUse k3 ok)
 fires "the monitor's latch: exit 2" "$OUT"
-has "says the monitor found it" "mem-monitor found the memory compressor near its limit" "$OUT"
+has "says the monitor found it" "mem-monitor found a process in this session's work holding more than half of what the memory compressor holds" "$OUT"
 has "and quotes its alert" "mem-monitor's alert: Memory: the compressor holds 41% of its limit. Largest process: pid 45288" "$OUT"
+[[ "$(sed -n 4p "$KLD/k3")" == armed ]] && pass "telling the model arms the monitor's latch" || fail "monitor latch armed" "$(cat "$KLD/k3")"
 mkdir -p "$CLAUDE_HARNESS_STATE/mem-monitor"
-printf '%s\nMemory: pid 70245, 30.1 GiB\n' "$(( $(date +%s) - 120 ))" > "$CLAUDE_HARNESS_STATE/mem-monitor/last-alert"
-has "a 137 with a recent monitor alert: quotes it" "mem-monitor's last alert (2 min ago): Memory: pid 70245, 30.1 GiB" "$(kp PostToolUseFailure k4 'Exit code 137')"
+printf '%s\nk4\nMemory: pid 70245, 30.1 GiB\n' "$(( $(date +%s) - 120 ))" > "$CLAUDE_HARNESS_STATE/mem-monitor/last-alert"
+has "a 137 with a recent monitor alert naming this session: quotes it" "mem-monitor's last alert (2 min ago): Memory: pid 70245, 30.1 GiB" "$(kp PostToolUseFailure k4 'Exit code 137')"
+OUT=$(kp PostToolUseFailure k7 'Exit code 137')
+fires "a 137 in another session: stops it" "$OUT"
+lacks "but never quotes an alert that names a different session" "70245" "$OUT"
+printf '%s\n-\nMemory: pid 70245, 30.1 GiB\n' "$(( $(date +%s) - 120 ))" > "$CLAUDE_HARNESS_STATE/mem-monitor/last-alert"
+lacks "nor one that names no session" "70245" "$(kp PostToolUseFailure k8 'Exit code 137')"
 printf '%s\nmem-monitor x\nold\n' "$(( $(date +%s) - 1 ))" > "$KLD/k5"
 silent "an expired latch: silent" "$(kp PostToolUse k5 ok)"
+[[ ! -e "$KLD/k5" ]] && pass "and deleted, so this session's next calls start no jq" || fail "expired latch deleted" "still there"
 printf 'garbage\n' > "$KLD/k6"
 silent "a latch it cannot read: silent (fails open)" "$(kp PostToolUse k6 ok)"
 # Counted, not timed: with no latch on the machine, a result or a failure starts no
@@ -242,7 +252,12 @@ for ev in PostToolUse PostToolUseFailure; do
   [[ "$XE" == 0 && "$XS" == 0 ]] && pass "$ev, no latch on the machine: no program, no subshell" \
     || fail "$ev, no latch: process count" "$XE programs ($XW), $XS subshells"
 done
-mv "$KLD.aside" "$KLD"
+mkdir -p "$KLD"; printf '%s\nmem-monitor x\nold\n' "$(( $(date +%s) - 1 ))" > "$KLD/k9"
+xcount PostToolUse
+[[ ! -e "$KLD/k9" && "$XW" == *rm* ]] && pass "the session's own expired latch: deleted" || fail "own expired latch" "$XE programs ($XW)"
+xcount PostToolUse
+[[ "$XE" == 0 ]] && pass "and its next call starts no program" || fail "after the expired latch" "$XE programs ($XW)"
+rm -rf "$KLD"; mv "$KLD.aside" "$KLD"
 xcount PostToolUse
 [[ "$XE" == 1 && "$XW" == *"1 jq"* ]] && pass "another session's latch: one jq, to read the session id" || fail "other session's latch: process count" "$XE programs ($XW)"
 unset CLAUDE_HARNESS_STATE

@@ -159,10 +159,22 @@ OUT=$(mmd Darwin)
 date +%s > "$MH/state/mem-monitor/heartbeat"; printf 'ok 3\n' > "$MH/state/mem-monitor/contract"
 OUT=$(mmd Darwin)
 [[ "$OUT" != *MEM-MONITOR* ]] && pass "alive, fields there: silent" || fail "alive" "$OUT"
+printf '%s\ngauges read\n' "$(date +%s)" > "$MH/state/mem-monitor/heartbeat"
+OUT=$(mmd Darwin)
+[[ "$OUT" != *MEM-MONITOR* ]] && pass "its last poll read the gauges: silent" || fail "gauges read" "$OUT"
+printf '%s\ngauges not read\n' "$(date +%s)" > "$MH/state/mem-monitor/heartbeat"
+OUT=$(mmd Darwin)
+[[ "$OUT" == *"MEM-MONITOR: running but its last poll could not read the compressor's gauges"* ]] \
+  && pass "alive but blind (a sysctl it cannot read): named" || fail "gauges not read" "$OUT"
+printf '%s\ngauges read\n' "$(date +%s)" > "$MH/state/mem-monitor/heartbeat"
 printf 'drift: status missing in 2 of 3 session files\n' > "$MH/state/mem-monitor/contract"
 OUT=$(mmd Darwin)
 [[ "$OUT" == *"MEM-MONITOR: Claude Code's session files changed shape, drift: status missing in 2 of 3"* ]] && pass "drift: named" || fail "drift" "$OUT"
 rm -f "$MH/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist"
+mkdir -p "$MH/.claude/state"; : > "$MH/.claude/state/mem-monitor.off"
+OUT=$(mmd Darwin)
+[[ "$OUT" != *MEM-MONITOR* ]] && pass "turned off (install.sh --uninstall-mem-monitor): not installed is not said" || fail "opted out" "$OUT"
+rm -f "$MH/.claude/state/mem-monitor.off"
 OUT=$(mmd Linux)
 [[ "$OUT" != *MEM-MONITOR* ]] && pass "Linux: nothing said" || fail "Linux" "$OUT"
 

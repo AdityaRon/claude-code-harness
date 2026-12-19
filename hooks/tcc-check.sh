@@ -15,8 +15,10 @@ read_input
 # --- a SIGKILL, or the kernel's memory kill ------------------------------------
 # Two triggers, never the output's text (got=137 printed by a test is text): this
 # session's latch from bin/mem-monitor.py, and an .error starting "Exit code 137".
-# A 137 writes the latch too, so git-guard.sh denies commit and push until Stop
-# (session-snapshot.sh) or 6 h. Fails open.
+# A 137 writes the latch too, so git-guard.sh denies commit, push and gh pr merge.
+# Telling the model arms the latch (an `armed` line), and latch-lift.sh lifts an
+# armed one at the user's next prompt; it expires after 6 h, and an expired one
+# is deleted here. Fails open.
 KL_STATE=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}; KL_STATE=${KL_STATE/#\~/$HOME}
 KL_ANY="" KL_137=""
 for KL_F in "$KL_STATE"/kill-latch/*; do [[ -e "$KL_F" ]] && KL_ANY=1; break; done
@@ -24,40 +26,47 @@ case "$INPUT" in *'"error":"Exit code 137'*|*'"error": "Exit code 137'*) KL_137=
 if [[ -n "$KL_ANY$KL_137" ]] && command -v jq &>/dev/null; then
   KT="" KSID="" KX="" KCMD=""
   eval "$(printf '%s\n' "$INPUT" | jq -r '@sh "KT=\(.tool_name // "" | strings) KSID=\(.session_id // "" | strings) KX=\(.error // "" | strings | test("^Exit code 137($|\n)") | tostring) KCMD=\(.tool_input.command // "" | strings | gsub("[[:cntrl:]]+"; " ") | .[0:160])"' 2>/dev/null)" 2>/dev/null
-  KL_LATCH="" KL_EXP="" KL_WHO="" KL_TEXT="" KL_NOW=""
-  if [[ "$KT" == Bash && "$KSID" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ ]]; then
-    KL_LATCH="$KL_STATE/kill-latch/$KSID"
+  KL_LATCH="" KL_EXP="" KL_WHO="" KL_TEXT="" KL_ARMED="" KL_NOW=""
+  if [[ "$KT" == Bash && "$KSID" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ ]] \
+     && [[ "$KX" == true || -f "$KL_STATE/kill-latch/$KSID" ]]; then
+    KL_LATCH="$KL_STATE/kill-latch/$KSID" KL_NOW=${EPOCHSECONDS:-}
+    [[ "$KL_NOW" =~ ^[0-9]+$ ]] || KL_NOW=$(date +%s)
     if [[ -f "$KL_LATCH" ]]; then
-      { IFS= read -r KL_EXP; IFS= read -r KL_WHO; IFS= read -r KL_TEXT; } 2>/dev/null < "$KL_LATCH"
-      KL_NOW=$(date +%s)
+      { IFS= read -r KL_EXP; IFS= read -r KL_WHO; IFS= read -r KL_TEXT
+        while IFS= read -r KL_L; do [[ "$KL_L" == armed ]] && KL_ARMED=1; done; } 2>/dev/null < "$KL_LATCH"
+      [[ "$KL_TEXT" == armed ]] && KL_ARMED=1 KL_TEXT=""
+      if [[ "$KL_EXP" =~ ^[0-9]+$ && "$KL_NOW" =~ ^[0-9]+$ ]] && (( KL_EXP <= KL_NOW )); then
+        rm -f -- "$KL_LATCH" 2>/dev/null   # expired: no jq on this session's next calls
+      fi
       [[ "$KL_EXP" =~ ^[0-9]+$ && "$KL_NOW" =~ ^[0-9]+$ ]] && (( KL_EXP > KL_NOW )) || KL_EXP=""
     fi
     if [[ -n "$KL_EXP" || "$KX" == true ]]; then
-      [[ -n "$KL_NOW" ]] || KL_NOW=$(date +%s)
       if [[ -z "$KL_EXP" && "$KL_NOW" =~ ^[0-9]+$ ]]; then
-        KL_EXP=$((KL_NOW + 21600)) KL_WHO="tcc-check $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        KL_EXP=$((KL_NOW + 21600)) KL_WHO="tcc-check $(date -u +%Y-%m-%dT%H:%M:%SZ)" KL_ARMED=1
         KL_TEXT="Exit code 137 from: $KCMD"
-        { mkdir -p "${KL_LATCH%/*}" && printf '%s\n%s\n%s\n' "$KL_EXP" "$KL_WHO" "$KL_TEXT" > "$KL_LATCH.$$" \
+        { mkdir -p "${KL_LATCH%/*}" && printf '%s\n%s\n%s\narmed\n' "$KL_EXP" "$KL_WHO" "$KL_TEXT" > "$KL_LATCH.$$" \
             && mv -f "$KL_LATCH.$$" "$KL_LATCH"; } 2>/dev/null || rm -f "$KL_LATCH.$$" 2>/dev/null
       fi
-      # The monitor's last alert, when the latch is not its own: at most an hour old.
-      KL_LAST="" KL_LAT=""
+      [[ -n "$KL_ARMED" ]] || { printf 'armed\n' >> "$KL_LATCH"; } 2>/dev/null
+      # The monitor's last alert, when the latch is not its own: at most an hour
+      # old, and only when it names this session.
+      KL_LAST="" KL_LAT="" KL_LSID=""
       if [[ "$KL_WHO" != mem-monitor* && -f "$KL_STATE/mem-monitor/last-alert" ]]; then
-        { IFS= read -r KL_LAT; IFS= read -r KL_LAST; } 2>/dev/null < "$KL_STATE/mem-monitor/last-alert"
-        [[ "$KL_LAT" =~ ^[0-9]+$ && "$KL_NOW" =~ ^[0-9]+$ ]] && (( KL_NOW - KL_LAT < 3600 )) || KL_LAST=""
+        { IFS= read -r KL_LAT; IFS= read -r KL_LSID; IFS= read -r KL_LAST; } 2>/dev/null < "$KL_STATE/mem-monitor/last-alert"
+        [[ "$KL_LSID" == "$KSID" && "$KL_LAT" =~ ^[0-9]+$ && "$KL_NOW" =~ ^[0-9]+$ ]] && (( KL_NOW - KL_LAT < 3600 )) || KL_LAST=""
       fi
       {
         if [[ "$KX" == true ]]; then
           echo "memory-stop: this command was ended by SIGKILL (Exit code 137), which is how macOS and Linux end a process when memory runs out."
         elif [[ "$KL_WHO" == mem-monitor* ]]; then
-          echo "memory-stop: mem-monitor found the memory compressor near its limit, with the largest process in this session's work."
+          echo "memory-stop: mem-monitor found a process in this session's work holding more than half of what the memory compressor holds."
         else
           echo "memory-stop: an earlier command in this session was ended by SIGKILL ($KL_TEXT; $KL_WHO)."
         fi
-        echo "Do not re-run the command, its tests or mutants, and do not commit or push: git-guard denies both while $KL_LATCH exists. End the turn now and report to the user what was running and what was killed or paused."
+        echo "Do not re-run the command, its tests or mutants, and do not commit, push or merge: git-guard denies git commit, git push and gh pr merge while $KL_LATCH exists. End the turn now and report to the user what was running and what was killed or paused."
         [[ "$KL_WHO" == mem-monitor* && -n "$KL_TEXT" ]] && echo "mem-monitor's alert: $KL_TEXT"
         [[ -n "$KL_LAST" ]] && echo "mem-monitor's last alert ($(( (KL_NOW - KL_LAT) / 60 )) min ago): $KL_LAST"
-        echo "The latch is removed when this turn ends (Stop), or expires 6 h after it was written."
+        echo "The latch lifts at the user's next prompt, or expires 6 h after it was written."
       } >&2
       exit 2
     fi

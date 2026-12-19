@@ -173,16 +173,20 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 # machine is no reason to hold a harness release back.
 STALE=$(stale_hosts)
 [[ -z "$STALE" ]] || echo "HOSTS: $(printf '%s\n' "$STALE" | wc -l | tr -d ' ') running claude process(es) have lost their binary to an upgrade (not counted above): bash doctor.sh --hosts"
-# The memory monitor (bin/mem-monitor.py), a launchd agent on macOS: installed, alive
-# (it stamps its heartbeat every 30 s), and the session-file fields it reads still there.
-# Advisory, as above. CLAUDE_HARNESS_STATE and CCH_OS are the test seams.
-if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then
+# The memory monitor (bin/mem-monitor.py), a launchd agent on macOS: installed unless
+# turned off, alive (it stamps its heartbeat every 30 s), reading the compressor's
+# gauges, and the session-file fields it reads still there. Advisory, as above.
+# CLAUDE_HARNESS_STATE and CCH_OS are the test seams.
+if [[ "${CCH_OS:-$(uname -s)}" == Darwin && ! -e "$HOME/.claude/state/mem-monitor.off" ]]; then
   MM_STATE=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}
   MM_C=$(head -1 "$MM_STATE/mem-monitor/contract" 2>/dev/null)
+  MM_G=$(sed -n 2p "$MM_STATE/mem-monitor/heartbeat" 2>/dev/null)
   if [[ ! -f "$HOME/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist" ]]; then
-    echo "MEM-MONITOR: not installed (not counted above): bash install.sh adds the launchd agent"
+    echo "MEM-MONITOR: not installed (not counted above): bash install.sh adds the launchd agent; bash install.sh --uninstall-mem-monitor keeps it off"
   elif [[ -z "$(find "$MM_STATE/mem-monitor/heartbeat" -mmin -3 2>/dev/null)" ]]; then
     echo "MEM-MONITOR: installed but no heartbeat in 3 min (not counted above): launchctl print gui/$(id -u)/com.claude-code-harness.mem-monitor; log: ~/.claude/logs/mem-monitor.log"
+  elif [[ "$MM_G" == "gauges not read" ]]; then
+    echo "MEM-MONITOR: running but its last poll could not read the compressor's gauges, so it cannot alert (not counted above): python3 ~/.claude/mem-monitor.py --bench"
   elif [[ "$MM_C" == drift:* ]]; then
     echo "MEM-MONITOR: Claude Code's session files changed shape, $MM_C (not counted above): config/upstream-contract.json session_files"
   fi

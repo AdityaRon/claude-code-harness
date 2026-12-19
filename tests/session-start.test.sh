@@ -520,12 +520,23 @@ check_eq "and the measurement is recorded as warned" "$(sed -n 's/^measured=//p'
 mkdir -p "$CLAUDE_STATE_DIR/lint-pending"
 printf '1 /x/memory/a.md\n' > "$CLAUDE_STATE_DIR/lint-pending/old-session"; touch -t "$(date -v-2d +%Y%m%d%H%M 2>/dev/null || date -d '2 days ago' +%Y%m%d%H%M)" "$CLAUDE_STATE_DIR/lint-pending/old-session"
 printf '1 /x/memory/b.md\n' > "$CLAUDE_STATE_DIR/lint-pending/new-session"
+# Kill and reboot latches past their 6 h, which nothing else removes without mem-monitor.
+HL="$CLAUDE_HARNESS_STATE"; mkdir -p "$HL/kill-latch" "$HL/reboot-latch"
+for d in kill-latch reboot-latch; do
+  printf '1\nx\n' > "$HL/$d/old"; touch -t "$(date -v-7H +%Y%m%d%H%M 2>/dev/null || date -d '7 hours ago' +%Y%m%d%H%M)" "$HL/$d/old"
+  printf '9999999999\nx\n' > "$HL/$d/new"
+done
 dstamp 20000000000 0 3600
 dstart >/dev/null
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$CLAUDE_STATE_DIR/lint-pending/old-session" ] || break; sleep 0.3; done
 check_eq "a pending list over a day old is deleted at the daily measurement" "gone" "$([ -e "$CLAUDE_STATE_DIR/lint-pending/old-session" ] && echo kept || echo gone)"
 check_eq "and one from today stays" "kept" "$([ -e "$CLAUDE_STATE_DIR/lint-pending/new-session" ] && echo kept || echo gone)"
-rm -rf "$CLAUDE_STATE_DIR/lint-pending" "$CLAUDE_STATE_DIR/lint-pending-prune.claim."*
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$HL/reboot-latch/old" ] || break; sleep 0.3; done
+check_eq "kill and reboot latches written over 6 h ago are deleted too" "gone gone" \
+  "$(for d in kill-latch reboot-latch; do [ -e "$HL/$d/old" ] && printf 'kept ' || printf 'gone '; done | sed 's/ $//')"
+check_eq "and newer ones stay" "kept kept" \
+  "$(for d in kill-latch reboot-latch; do [ -e "$HL/$d/new" ] && printf 'kept ' || printf 'gone '; done | sed 's/ $//')"
+rm -rf "$CLAUDE_STATE_DIR/lint-pending" "$CLAUDE_STATE_DIR/lint-pending-prune.claim."* "$HL/kill-latch" "$HL/reboot-latch"
 rm -f "$DSTAMP"
 
 echo ""
@@ -870,7 +881,7 @@ rm -f "$TMP/trackers/second.md"
 check_not_contains "a handoff since deleted: nothing said" "Handoff:" "$(begin startup "my work")"
 
 echo ""
-echo "=== the machine restarted: busy or unknown holds Bash on macOS until Stop; idle is one line ==="
+echo "=== the machine restarted: busy or unknown holds Bash on macOS until the user answers; idle is one line ==="
 HS="$CLAUDE_HARNESS_STATE" BOOTF="$TMP/boot-id"
 boot() { printf '%s\n1797670850\nSat Dec 19 01:00:50 2026\n' "$1" > "$BOOTF"; }
 restart() {  # restart SID OSTYPE: a resume, the hook's stdout; its stderr (the notification) to $TMP/notify.out
@@ -888,7 +899,7 @@ T0=$(date +%s); OUT=$(restart sess-r1 darwin26)
 check_contains "a new boot, busy: says so with the time" "## The machine restarted at Sat Dec 19 01:00:50 2026" "$OUT"
 check_contains "and what to do" "List what was in flight" "$OUT"
 check_contains "and ask before restarting" "ask the user before restarting any of it" "$OUT"
-check_contains "and that Bash waits" "Bash and Monitor calls are denied until this turn ends" "$OUT"
+check_contains "and that Bash waits" "Bash and Monitor calls are denied for this turn, until the user answers" "$OUT"
 EXP=$(head -1 "$HS/reboot-latch/sess-r1" 2>/dev/null)
 [[ "$EXP" =~ ^[0-9]+$ ]] && (( EXP >= T0 + 21600 - 5 && EXP <= T0 + 21600 + 60 )) \
   && pass "macOS: the reboot latch, expiring in 6 h" || fail "reboot latch" "[$EXP]"

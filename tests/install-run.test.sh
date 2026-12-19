@@ -23,6 +23,8 @@ mkdir -p "$HOME/.claude/rules"
 # Every install here finds a launchctl that only logs: an agent loaded from this
 # HOME would run on the machine (install.sh's mem-monitor section).
 mkdir -p "$TMP/bin"; printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TMP/launchctl.log" > "$TMP/bin/launchctl"; chmod +x "$TMP/bin/launchctl"
+# And a python3 that is not /usr/bin/python3, as a pyenv shim would be: the plist must not pin it.
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v python3)" > "$TMP/bin/python3"; chmod +x "$TMP/bin/python3"
 export PATH="$TMP/bin:$PATH"
 
 # A machine-local rule, and a stray file the installer has never heard of.
@@ -90,6 +92,8 @@ if [[ "$(uname -s)" == Darwin ]]; then
   grep -qF '<key>KeepAlive</key><true/>' "$MMP" 2>/dev/null && grep -qF "<string>$HOME/.claude/mem-monitor.py</string>" "$MMP" \
     && grep -qF "<string>$HOME/.claude/logs/mem-monitor.log</string>" "$MMP" \
     && pass "the plist runs ~/.claude/mem-monitor.py, KeepAlive, logging to logs/" || fail "mem-monitor plist" "$(cat "$MMP" 2>&1)"
+  grep -qF '<array><string>/usr/bin/python3</string>' "$MMP" 2>/dev/null \
+    && pass "with /usr/bin/python3, not whichever python3 PATH finds" || fail "pinned python" "$(grep -F ProgramArguments "$MMP" 2>&1)"
   plutil -lint "$MMP" >/dev/null 2>&1 && pass "plutil reads the plist" || fail "plutil -lint" "$(plutil -lint "$MMP" 2>&1)"
   grep -qF "not loaded: HOME is not this user's home" <<<"$OUT" && [ ! -s "$TMP/launchctl.log" ] \
     && pass "this HOME is not the user's own: written, and launchctl never called" || fail "no load from a test HOME" "$(cat "$TMP/launchctl.log" 2>&1) $(grep mem-monitor <<<"$OUT")"
@@ -337,6 +341,28 @@ LC=$(cat "$TMP/launchctl.log" 2>/dev/null)
 [[ "$LC" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor"$'\n'"bootstrap gui/$(id -u) $MMP" ]] \
   && grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT6" \
   && pass "the agent is booted out, then bootstrapped from its plist" || fail "mem-monitor load" "[$LC] $(grep mem-monitor <<<"$OUT6")"
+
+echo ""
+echo "=== mem-monitor: --uninstall-mem-monitor removes it, and installs and updates keep it off ==="
+rm -f "$TMP/launchctl.log"; [ -e "$MMP" ] || : > "$MMP"
+BEFORE=$(ls -l "$HOME/.claude/hooks" | wc -l)
+OUT7=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" bash install.sh --uninstall-mem-monitor 2>&1); RC=$?
+[[ "$RC" == 0 && -e "$HOME/.claude/state/mem-monitor.off" && ! -e "$MMP" ]] \
+  && pass "the flag: exit 0, the opt-out marker written, the plist deleted" || fail "uninstall flag" "rc=$RC $OUT7 $(ls "$HOME/.claude/state")"
+[[ "$(cat "$TMP/launchctl.log" 2>/dev/null)" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor" ]] \
+  && pass "and the agent booted out, nothing bootstrapped" || fail "uninstall launchctl" "$(cat "$TMP/launchctl.log" 2>&1)"
+[[ "$OUT7" != *"Installing"* && "$BEFORE" == "$(ls -l "$HOME/.claude/hooks" | wc -l)" ]] \
+  && pass "and nothing else installed" || fail "uninstall ran an install" "$OUT7"
+rm -f "$TMP/launchctl.log"
+OUT8=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
+[[ ! -e "$MMP" && ! -s "$TMP/launchctl.log" ]] && grep -qF "mem-monitor: off ($HOME/.claude/state/mem-monitor.off)" <<<"$OUT8" \
+  && pass "a later install (harness-update.sh runs the same): no plist, no launchctl, says it is off" \
+  || fail "install with the marker" "[$(cat "$TMP/launchctl.log" 2>&1)] $(grep mem-monitor <<<"$OUT8")"
+: > "$MMP"
+OUT9=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
+[[ ! -e "$MMP" && "$(cat "$TMP/launchctl.log" 2>/dev/null)" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor" ]] \
+  && pass "a marker written by hand: the next install boots the agent out and deletes it" || fail "marker by hand" "[$(cat "$TMP/launchctl.log" 2>&1)] $(grep mem-monitor <<<"$OUT9")"
+rm -f "$HOME/.claude/state/mem-monitor.off"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

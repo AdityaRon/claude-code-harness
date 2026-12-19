@@ -833,7 +833,7 @@ check "ruby joins a force push with +"        deny  "ruby -e \"system('git pu' +
 check "bun joins a force push with +"         deny  "bun -e \"require('child_process').execSync('git pu' + 'sh --force origin main')\""
 
 echo ""
-echo "=== a memory kill latched for this session: no commit or push until Stop ==="
+echo "=== a memory kill latched for this session: no commit, push or gh merge until the next prompt ==="
 export CLAUDE_HARNESS_STATE="$TMP/hstate"
 mkdir -p "$CLAUDE_HARNESS_STATE/kill-latch"
 latched() {   # latched LABEL EXPECT COMMAND [SID] [HOOK]: the call from session SID (k1)
@@ -845,15 +845,25 @@ latched() {   # latched LABEL EXPECT COMMAND [SID] [HOOK]: the call from session
 }
 printf '%s\ntcc-check 2026-12-19T08:47:30Z\nExit code 137 from: python3 -m pytest\n' "$(( $(date +%s) + 3600 ))" > "$CLAUDE_HARNESS_STATE/kill-latch/k1"
 latched "git commit while latched"            deny  "git commit -m 'wip'"
-[[ "$LAST_WHY" == *"$CLAUDE_HARNESS_STATE/kill-latch/k1"* && "$LAST_WHY" == *"removed when the turn ends (Stop)"* ]] \
+[[ "$LAST_WHY" == *"$CLAUDE_HARNESS_STATE/kill-latch/k1"* && "$LAST_WHY" == *"lifts at the user's next prompt"* ]] \
   && { echo "  OK: the deny names the latch and how it lifts"; PASS=$((PASS+1)); } || { echo "  FAIL: deny text  [$LAST_WHY]"; FAIL=$((FAIL+1)); }
+[[ "$(grep -c '^armed$' "$CLAUDE_HARNESS_STATE/kill-latch/k1")" == 1 ]] \
+  && { echo "  OK: the deny told the model, so it armed the latch"; PASS=$((PASS+1)); } || { echo "  FAIL: armed  [$(cat "$CLAUDE_HARNESS_STATE/kill-latch/k1")]"; FAIL=$((FAIL+1)); }
 latched "git push while latched"              deny  "git push origin feature"
+[[ "$(grep -c '^armed$' "$CLAUDE_HARNESS_STATE/kill-latch/k1")" == 1 ]] \
+  && { echo "  OK: armed once, not again"; PASS=$((PASS+1)); } || { echo "  FAIL: armed once  [$(cat "$CLAUDE_HARNESS_STATE/kill-latch/k1")]"; FAIL=$((FAIL+1)); }
 latched "git -C dir commit while latched"     deny  "git -C /w commit -am x"
 latched "through the dispatcher too"          deny  "git commit -m x" k1 hooks/bash-guards.sh
+latched "gh pr merge while latched"           deny  "gh pr merge 42 --squash"
+latched "gh pr merge, through the dispatcher" deny  "gh pr merge 42 --squash" k1 hooks/bash-guards.sh
+latched "gh -R repo pr merge while latched"   deny  "gh -R o/r pr merge 42"
+latched "gh api merge while latched"          deny  "gh api -X PUT repos/o/r/pulls/42/merge"
+latched "gh pr view while latched"            allow "gh pr view 42"
 latched "git status while latched"            allow "git status"
 latched "git log while latched"               allow "git log --oneline -5"
 latched "another session: commit runs"        allow "git commit -m x" k2
 latched "another session, dispatcher"         allow "git commit -m x" k2 hooks/bash-guards.sh
+latched "another session: gh pr merge runs"   allow "gh pr merge 42" k2
 printf '%s\nx\ny\n' "$(( $(date +%s) - 5 ))" > "$CLAUDE_HARNESS_STATE/kill-latch/k1"
 latched "an expired latch: commit runs"       allow "git commit -m x"
 printf 'garbage\n' > "$CLAUDE_HARNESS_STATE/kill-latch/k1"
