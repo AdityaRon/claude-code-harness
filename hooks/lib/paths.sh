@@ -84,13 +84,15 @@ names_home_claude_json() {   # TEXT
 }
 # Whether a match (one per line of M) is a read of $HOME's .claude.json in TEXT. A
 # match stops at \b, so it counts where TEXT has it with no name character after
-# (not .claude.json.backup). Each glob reads all of TEXT, so each distinct match is
-# globbed once and the first 20 at most; past those, no hint. Without that, a long
-# command repeating one read took 82 s.
+# (not .claude.json.backup). Each glob reads all of TEXT, so of the matches with
+# that file name in them, each distinct one is read once and the first 20 at most;
+# past those, no hint. Without that, a long command repeating one read took 82 s.
+# Other files' matches skip all of it on one inline glob: a call per line doubled
+# the time on 3,000 reads of another dotfile.
 match_names_home_claude_json() {   # M TEXT
   local m seen=$'\n' n=0
   while IFS= read -r m; do
-    [[ -n "$m" && "$seen" != *$'\n'"$m"$'\n'* ]] || continue
+    [[ "$m" == */.[Cc][Ll][Aa][Uu][Dd][Ee].[Jj][Ss][Oo][Nn]* && "$seen" != *$'\n'"$m"$'\n'* ]] || continue
     seen+="$m"$'\n'
     (( ++n <= 20 )) || return 1
     names_home_claude_json "$m" || continue

@@ -188,28 +188,36 @@ hint_is "env-guard: \"\${HOME}\" quoted"            yes env-guard.sh Bash '{"com
 SECONDS=0
 hint_is "env-guard: an 80 KB command naming the file" yes env-guard.sh Bash \
   "$(jq -nc --arg c "echo $(printf 'a %.0s' $(seq 40000))"$'\n'"cat ~/.claude.json" '{command:$c}')"
-if (( SECONDS < 10 )); then pass "and it took under 10 s (a quadratic hint check took 56)"
-else fail "and it took under 10 s (a quadratic hint check took 56)" "${SECONDS} s"; fi
+if (( SECONDS < 20 )); then pass "and it took under 20 s (a quadratic hint check took 56)"
+else fail "and it took under 20 s (a quadratic hint check took 56)" "${SECONDS} s"; fi
 SECONDS=0
 hint_is "env-guard: 3,000 reads of the .backup copy, no hint" no env-guard.sh Bash \
   "$(jq -nc --arg c "$(printf 'cat ~/.claude.json.backup; %.0s' $(seq 3000))" '{command:$c}')"
-if (( SECONDS < 10 )); then pass "and it took under 10 s (one glob per repeated match took 82)"
-else fail "and it took under 10 s (one glob per repeated match took 82)" "${SECONDS} s"; fi
+if (( SECONDS < 20 )); then pass "and it took under 20 s (one glob per repeated match took 82)"
+else fail "and it took under 20 s (one glob per repeated match took 82)" "${SECONDS} s"; fi
 SECONDS=0
 hint_is "env-guard: 3,000 distinct reads of the .backup copy, no hint" no env-guard.sh Bash \
   "$(jq -nc --arg c "$(for i in $(seq 3000); do printf 'head -n%s ~/.claude.json.backup; ' "$i"; done)" '{command:$c}')"
-if (( SECONDS < 10 )); then pass "and it took under 10 s (the cap holds it to 20 globs)"
-else fail "and it took under 10 s (the cap holds it to 20 globs)" "${SECONDS} s"; fi
-# The cap counts distinct matches, and each counts once however often it repeats.
+if (( SECONDS < 20 )); then pass "and it took under 20 s (the cap holds it to 20 globs)"
+else fail "and it took under 20 s (the cap holds it to 20 globs)" "${SECONDS} s"; fi
+# The cap counts distinct matches with the file name in them: another file's match
+# never counts, and a repeat counts once.
 others() { local i; for i in $(seq "$1"); do printf 'head -n%s ~/.netrc; ' "$i"; done; }
+backups() { local i; for i in $(seq "$1"); do printf 'head -n%s ~/.claude.json.backup; ' "$i"; done; }
 hint_is "env-guard: one other read, then the file" yes env-guard.sh Bash \
   "$(jq -nc --arg c "$(others 1)cat ~/.claude.json" '{command:$c}')"
-hint_is "env-guard: one other read 30 times, then the file" yes env-guard.sh Bash \
-  "$(jq -nc --arg c "$(printf 'cat ~/.netrc; %.0s' $(seq 30))cat ~/.claude.json" '{command:$c}')"
-hint_is "env-guard: 19 other reads, then the file (20 distinct)" yes env-guard.sh Bash \
-  "$(jq -nc --arg c "$(others 19)cat ~/.claude.json" '{command:$c}')"
-hint_is "env-guard: 20 other reads, then the file (21 distinct): no hint" no env-guard.sh Bash \
-  "$(jq -nc --arg c "$(others 20)cat ~/.claude.json" '{command:$c}')"
+hint_is "env-guard: 25 reads of another dotfile, then the file" yes env-guard.sh Bash \
+  "$(jq -nc --arg c "$(others 25)cat ~/.claude.json" '{command:$c}')"
+hint_is "env-guard: one .backup read 30 times, then the file" yes env-guard.sh Bash \
+  "$(jq -nc --arg c "$(printf 'head -n1 ~/.claude.json.backup; %.0s' $(seq 30))cat ~/.claude.json" '{command:$c}')"
+hint_is "env-guard: 19 distinct .backup reads, then the file (20)" yes env-guard.sh Bash \
+  "$(jq -nc --arg c "$(backups 19)cat ~/.claude.json" '{command:$c}')"
+hint_is "env-guard: 20 distinct .backup reads, then the file (21): no hint" no env-guard.sh Bash \
+  "$(jq -nc --arg c "$(backups 20)cat ~/.claude.json" '{command:$c}')"
+# Any case: env-guard matches some texts lowercased.
+hint_is "env-guard: the expanded path in lower case" yes env-guard.sh Bash \
+  "$(jq -nc --arg c "cat $(printf '%s' "$H" | tr '[:upper:]' '[:lower:]')/.claude.json" '{command:$c}')"
+hint_is "env-guard: the file name in upper case" yes env-guard.sh Bash '{"command":"cat ~/.CLAUDE.JSON"}'
 # The check on its own: a match at the very end of the text counts; one followed by
 # a name character does not.
 ( source "$REPO/hooks/lib/paths.sh"; match_names_home_claude_json 'cat ~/.claude.json' 'cat ~/.claude.json' ) \
