@@ -398,6 +398,20 @@ OUT11B=$(mmi)
 [[ ! -e "$TMP/notified" ]] && grep -qF "mem-monitor: off (" <<<"$OUT11B" \
   && pass "the same, turned off (mem-monitor.off): no notification" || fail "notified while off" "$(cat "$TMP/notified" 2>&1) $(grep mem-monitor <<<"$OUT11B")"
 rm -f "$HOME/.claude/state/mem-monitor.off" "$TMP/notified"
+# A test's HOME is not this user's own: with no CCH_NOTIFY seam, no notification is
+# built. A jq ahead on PATH logs the one mm_notify would build (notify.sh puts the
+# system's folders first, so an osascript stub would not be reached), and the dry run
+# keeps a missed guard from reaching the desktop.
+mkdir -p "$TMP/mmjq"
+printf '#!/bin/sh\ncase "$*" in *"The memory monitor"*) echo built >> "%s";; esac\nexec "%s" "$@"\n' \
+  "$TMP/mmjq.calls" "$(command -v jq)" > "$TMP/mmjq/jq"; chmod +x "$TMP/mmjq/jq"
+( unset CCH_NOTIFY; export CLAUDE_NOTIFY_DRY_RUN=1 PATH="$TMP/mmjq:$PATH"; mmi >/dev/null )
+[[ ! -e "$TMP/mmjq.calls" ]] && pass "the same, a test HOME and no notify seam: no notification built" \
+  || fail "a test HOME built a notification" "$(cat "$TMP/mmjq.calls")"
+( export CLAUDE_NOTIFY_DRY_RUN=1 PATH="$TMP/mmjq:$PATH"; mmi >/dev/null )   # CCH_NOTIFY is still set here
+[[ -s "$TMP/mmjq.calls" ]] && pass "and with the seam, the same run builds one (so the jq log can see it)" \
+  || fail "the jq log saw no notification with the seam" "none"
+rm -f "$TMP/mmjq.calls" "$TMP/notified"
 rm -f "$TMP/xs.fail" "$TMP/launchctl.log"; : > "$TMP/py.fail"
 OUT12=$(mmi); RC=$?
 [[ "$RC" == 0 && ! -e "$MMP" && ! -s "$TMP/launchctl.log" ]] && grep -qF "not installed, since $TMP/mmpy -c 1 fails" <<<"$OUT12" \

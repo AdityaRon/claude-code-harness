@@ -102,6 +102,9 @@ xcount() {   # xcount SID: XE programs, XW which, XS subshells, XR the trace's r
   printf '%s' "$pl" | PATH="$XSH:$PATH" bash "$HOOK" >/dev/null 2>&1
   XE=$(wc -l < "$XLOG" | tr -d ' ') XW=$(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')
   tr=$(printf '%s' "$pl" | PS4='+@${BASH_SUBSHELL}@ ' bash -x "$HOOK" 2>&1 >/dev/null)
+  # No marker: this bash ignored PS4 from the environment (it does as root), so the
+  # trace counts nothing. Unread, so each count check fails rather than reading 0.
+  grep -q '^+*@[0-9]*@ ' <<<"$tr" || { XS=unread XR=unread; return; }
   XS=$(printf '%s\n' "$tr" | sed -n 's/^+*@\([0-9]*\)@.*/\1/p' | awk 'BEGIN { p = 0 } { if ($1 > p) n += $1 - p; p = $1 } END { print n + 0 }')
   XR=$(printf '%s\n' "$tr" | grep -c "^+*@[0-9]*@ read -r -d ''")
 }

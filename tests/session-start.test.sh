@@ -798,9 +798,12 @@ xcount() {  # sets XE (programs started) and XS (subshells entered)
   printf '%s' "$pl" | env CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_HOST_BIN=/bin/sh CLAUDE_DISK_STAMP="$TMP/none" \
     bash "$TMP/x/hooks/session-start.sh" >/dev/null 2>&1
   XE=$(wc -l < "$XLOG" | tr -d ' ')
-  XS=$(printf '%s' "$pl" | env CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_HOST_BIN=/bin/sh CLAUDE_DISK_STAMP="$TMP/none" \
-    PS4='+@${BASH_SUBSHELL}@ ' bash -x "$TMP/x/hooks/session-start.sh" 2>&1 >/dev/null \
-    | sed -n 's/^+*@\([0-9]*\)@.*/\1/p' | awk 'BEGIN { p = 0 } { if ($1 > p) n += $1 - p; p = $1 } END { print n + 0 }')
+  local tr; tr=$(printf '%s' "$pl" | env CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_HOST_BIN=/bin/sh CLAUDE_DISK_STAMP="$TMP/none" \
+    PS4='+@${BASH_SUBSHELL}@ ' bash -x "$TMP/x/hooks/session-start.sh" 2>&1 >/dev/null)
+  # No marker: this bash ignored PS4 from the environment (it does as root). Unread,
+  # so each subshell check fails rather than comparing two zeros.
+  grep -q '^+*@[0-9]*@ ' <<<"$tr" || { XS=unread; return; }
+  XS=$(printf '%s\n' "$tr" | sed -n 's/^+*@\([0-9]*\)@.*/\1/p' | awk 'BEGIN { p = 0 } { if ($1 > p) n += $1 - p; p = $1 } END { print n + 0 }')
 }
 rm -f "$DSTAMP"
 xcount

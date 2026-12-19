@@ -29,12 +29,12 @@ place() {  # SRC DEST [MODE]
 MM_LABEL=com.claude-code-harness.mem-monitor
 MM_PLIST="$HOME/Library/LaunchAgents/$MM_LABEL.plist"
 MM_OFF="$HOME/.claude/state/mem-monitor.off"
-mm_may_load() {
+mm_own_home() {  # HOME is this user's own, not a test's
   local u h=""
-  [[ -n "${CCH_LAUNCHCTL:-}" ]] && return 0
   u=$(id -un 2>/dev/null) && [[ "$u" =~ ^[A-Za-z0-9._-]+$ ]] && eval "h=~$u"
   [[ -n "$h" && "$HOME" == "$h" ]]
 }
+mm_may_load() { [[ -n "${CCH_LAUNCHCTL:-}" ]] || mm_own_home; }
 mm_remove() {
   if mm_may_load; then "${CCH_LAUNCHCTL:-launchctl}" bootout "gui/$(id -u)/$MM_LABEL" >/dev/null 2>&1 || true; fi
   rm -f "$MM_PLIST"
@@ -52,8 +52,10 @@ mm_python_why() {
 # One desktop notification, through hooks/notify.sh, when the agent is skipped or
 # removed for a reason other than the opt-out marker: harness-update.sh runs this
 # unattended, so the ⚠ line reaches only its log. Needs jq, as notify.sh does.
-# CCH_NOTIFY (a script, run with bash) is the test seam.
+# CCH_NOTIFY (a script, run with bash) is the test seam; a HOME that is not this
+# user's own (a test's) gets no notification without it.
 mm_notify() {  # WHAT, the sentence after "The memory monitor"
+  [[ -n "${CCH_NOTIFY:-}" ]] || mm_own_home || return 0
   command -v jq >/dev/null 2>&1 || return 0
   jq -nc --arg m "The memory monitor $1. For the fix: bash $REPO/doctor.sh --smoke" --arg c "$REPO" \
     '{hook_event_name:"Notification", message:$m, cwd:$c}' | bash "${CCH_NOTIFY:-$REPO/hooks/notify.sh}" >/dev/null 2>&1 || true
