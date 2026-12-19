@@ -8,6 +8,68 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.65 (2026-12-19)
+
+Merged since v1.4.64: 2 PRs.
+
+### Other
+- Pin claude-code-skills v1.4.25: pr-review caps each mutant's test run (#462)
+- claude-json-keys.py: the keys /doctor checks in ~/.claude.json, and nothing else (#459)
+
+### Benchmark vs v1.4.64
+
+Gate script and corpus from `03e7535` (v1.4.64): 515 payloads, 0 of them new in this change.
+
+
+
+2026-12-19T12:54:08Z, Linux 7.0.0-1024-azure x86_64, INTEL(R) XEON(R) PLATINUM 8573C, python 3.14.4. Corpus ../../_temp/bench-gate.o4LEY9/corpus.jsonl: 515 payloads (395 Bash, 36 Write, 31 Read, 23 Edit, 11 WebFetch, 10 Grep, 5 Monitor, 2 NotebookEdit, 2 MultiEdit), each run through both sides, alternating which side goes first. Hooks: the PreToolUse command hooks each side registers in config/settings.json, launched together as Claude Code does. Wait is from the first launch to the last exit, so hooks that share the cores pay for it; CPU is the sum of each hook's own. The per-hook table runs each hook alone. Process start here: `true` 0.5 ms, `bash -c :` 1.1 ms, `jq -n 1` 2.0 ms (p50 of 20), so only same-run comparisons are meaningful. A machine whose process start is slower pays it again for each process a hook starts: the last column is a hook's p50 past one `bash -c :`.
+
+| Tool class | calls | wait p50 | wait mean | wait p95 | CPU mean |
+|---|---:|---|---|---|---|
+| Bash | 395 | 54.8 → 55.0 ms (+1%) | 53.1 → 53.3 ms (+0%) | 111.2 → 111.6 ms (+0%) | 90.0 → 90.2 ms (+0%) |
+| WebFetch | 11 | 3.9 → 4.0 ms (+2%) | 3.9 → 4.0 ms (+2%) | 4.1 → 4.2 ms (+3%) | 3.7 → 3.8 ms (+2%) |
+| Read/Grep | 41 | 40.9 → 41.1 ms (+0%) | 45.6 → 45.8 ms (+0%) | 65.3 → 66.6 ms (+2%) | 53.5 → 53.9 ms (+1%) |
+| Write/Edit | 63 | 47.9 → 48.3 ms (+1%) | 51.2 → 51.4 ms (+0%) | 74.9 → 73.3 ms (-2%) | 114.5 → 114.6 ms (+0%) |
+| Monitor | 5 | 20.6 → 20.3 ms (-2%) | 37.6 → 37.2 ms (-1%) | 72.8 → 71.1 ms (-2%) | 67.0 → 67.3 ms (+0%) |
+| All | 515 | 48.2 → 48.6 ms (+1%) | 51.1 → 51.2 ms (+0%) | 109.1 → 109.3 ms (+0%) | 88.0 → 88.2 ms (+0%) |
+
+| Hook | runs | wall p50 | wall p95 | CPU mean | p50 past bash start |
+|---|---:|---|---|---|---|
+| bash-guards.sh | 400 | 54.4 → 54.7 ms (+1%) | 109.8 → 110.6 ms (+1%) | 85.6 → 85.6 ms (+0%) | 53.3 → 53.6 ms |
+| config-guard.sh | 63 | 14.5 → 14.5 ms (+0%) | 36.4 → 36.1 ms (-1%) | 21.5 → 21.6 ms (+1%) | 13.4 → 13.4 ms |
+| mod-gate.sh | 63 | 1.6 → 1.6 ms (+0%) | 10.3 → 10.3 ms (-0%) | 1.9 → 1.9 ms (+0%) | 0.5 → 0.5 ms |
+| secret-scanner.sh | 63 | 20.5 → 20.6 ms (+1%) | 65.7 → 65.0 ms (-1%) | 25.6 → 25.7 ms (+0%) | 19.4 → 19.5 ms |
+| sensitive-file-guard.sh | 104 | 40.5 → 40.5 ms (-0%) | 59.1 → 58.9 ms (-0%) | 44.8 → 44.8 ms (+0%) | 39.4 → 39.4 ms |
+| subagent-cache-guard.sh | 515 | 4.0 → 4.1 ms (+2%) | 4.3 → 4.4 ms (+3%) | 3.8 → 3.9 ms (+2%) | 3.0 → 3.0 ms |
+
+Processes started: each hook run alone once per payload under `strace -f`. Execs are execve calls past the hook's own bash; forks are new processes (clone, clone3, fork or vfork without CLONE_THREAD), a `$( )` among them. A machine that pays for each process start pays for both.
+
+| Hook | payloads | execs per payload | forks per payload | in all | payloads with more / fewer | not counted |
+|---|---:|---|---|---|---|---:|
+| bash-guards.sh | 400 | 18.33 → 18.33 | 51.38 → 51.38 | 27886 → 27886 | 0 / 0 | 0 |
+| config-guard.sh | 63 | 4.10 → 4.10 | 14.24 → 14.24 | 1155 → 1155 | 0 / 0 | 0 |
+| mod-gate.sh | 63 | 0.13 → 0.13 | 0.38 → 0.38 | 32 → 32 | 0 / 0 | 0 |
+| secret-scanner.sh | 63 | 6.65 → 6.65 | 18.95 → 18.95 | 1613 → 1613 | 0 / 0 | 0 |
+| sensitive-file-guard.sh | 104 | 12.10 → 12.10 | 24.55 → 24.55 | 3811 → 3811 | 0 / 0 | 0 |
+| subagent-cache-guard.sh | 515 | 0.00 → 0.00 | 0.00 → 0.00 | 0 → 0 | 0 / 0 | 0 |
+
+Decisions: 515 of 515 payloads got the same answer on both sides.
+
+Gate: passed (p50 and p95 wait may not grow more than 20% and 5 ms, per class with at least 20 calls; every decision change must be intended; no payload's hooks may start more processes unless intended).
+
+## v1.4.64 (2026-12-19)
+
+Merged since v1.4.63: 1 PR.
+
+### Other
+- session-start test: link the no-jq PATH one folder at a time (#461)
+
+### Benchmark vs v1.4.63
+
+Gate script and corpus from `d2af258` (v1.4.63): 515 payloads, 0 of them new in this change.
+
+hooks/ and config/settings.json match v1.4.63; benchmark skipped (both sides would run the same files).
+
 ## v1.4.63 (2026-12-19)
 
 Merged since v1.4.62: 4 PRs.
