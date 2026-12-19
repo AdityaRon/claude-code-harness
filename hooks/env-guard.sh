@@ -386,7 +386,7 @@ if herestr "$SCAN_LC" grep -qE "$ALLP"; then
       while [[ "$T" =~ $ISSET_RE ]]; do T="${BASH_REMATCH[1]} ISSET ${BASH_REMATCH[2]}"; done
     fi
     M=$(printf '%s\n' "$T" | grep -oE "$P") || continue
-    H=""; names_home_claude_json "$CMD" && H=$CLAUDE_JSON_HINT   # the match stops at \b: .backup is past it
+    H=""; match_names_home_claude_json "$M" "$T" && H=$CLAUDE_JSON_HINT
     block "${WHY[$i]}" "$M" "${RULE[$i]}" "$H"
   done
 fi

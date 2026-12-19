@@ -8,10 +8,13 @@ tokens. This prints, as JSON, only:
   skillUsage      skill names and their numbers (counts, timestamps)
   pluginUsage     plugin names and their numbers
   mcpServers      the names of the user-scope MCP servers, never their settings
-  omitted         how many entries of each key were left out, so a short list says so
+  omitted         how many names under each key were left out, so a short list says so
+                  (a field dropped inside a kept entry is not counted)
 Each value is checked by type, and anything else is left out: a string under the
 usage keys, a name that looks like a token, per-project servers. It takes no
-arguments, so what it reads and what it prints are fixed.
+arguments, so what it reads and what it prints are fixed. With CLAUDE_CONFIG_DIR
+set, Claude Code keeps its config there and a ~/.claude.json left behind is stale,
+so it prints nothing and exits 1.
 """
 import json
 import os
@@ -109,6 +112,10 @@ def main(argv):
     if len(argv) > 1:
         print('usage: claude-json-keys.py (no arguments: it reads ~/.claude.json only)', file=sys.stderr)
         return 2
+    if os.environ.get('CLAUDE_CONFIG_DIR'):
+        print('claude-json-keys: CLAUDE_CONFIG_DIR is set, and this reads ~/.claude.json only',
+              file=sys.stderr)
+        return 1
     try:
         data = read(os.path.join(os.path.expanduser('~'), '.claude.json'))
     except (OSError, ValueError, UnicodeDecodeError, RecursionError):

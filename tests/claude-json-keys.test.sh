@@ -9,14 +9,14 @@ PASS=0; FAIL=0
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CJ=${CCH_CLAUDE_JSON_KEYS_PY:-$REPO/bin/claude-json-keys.py}
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX")
+TMP=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX")" && pwd -P)   # resolved, as a real home is
 trap 'rm -rf "$TMP"' EXIT
-H="$TMP/home"; mkdir -p "$H"
+H="$TMP/Home"; mkdir -p "$H"   # a capital: env-guard matches the path lowercased
 F="$H/.claude.json"
 # Splits the token-shaped fixtures for the secret scanner, as secret-scanner.test.sh does.
 ZZ=''
 OUT="" ERR="" RC=0
-run() { OUT=$(HOME="$H" python3 "$CJ" "$@" 2>"$TMP/err"); RC=$?; ERR=$(cat "$TMP/err"); }
+run() { OUT=$(HOME="$H" env -u CLAUDE_CONFIG_DIR python3 "$CJ" "$@" 2>"$TMP/err"); RC=$?; ERR=$(cat "$TMP/err"); }
 check_eq() { if [ "$3" = "$2" ]; then pass "$1"; else fail "$1" "expect=$2 got=$3"; fi; }
 no_leak() {   # LABEL: nothing planted reaches stdout or stderr
   case "$OUT$ERR" in
@@ -106,6 +106,8 @@ printf '%s' '{"primaryApiKey": "SECRET-in-broken-json", ' > "$F"
 run
 check_eq "broken JSON: exit 1" 1 "$RC"
 no_leak "broken JSON: the error quotes nothing"
+check_eq "broken JSON: only the fixed line on stderr" \
+  "claude-json-keys: ~/.claude.json is missing, not a regular file or not a JSON object" "$ERR"
 printf '%s' '[{"primaryApiKey": "SECRET-in-a-list"}]' > "$F"
 run
 check_eq "a top-level list: exit 1" 1 "$RC"
@@ -140,6 +142,11 @@ printf '%s' '{"installMethod": "native"}' > "$F"
 run --path /etc/passwd
 check_eq "an argument: exit 2" 2 "$RC"
 check_eq "an argument: nothing printed" "" "$OUT"
+OUT=$(HOME="$H" CLAUDE_CONFIG_DIR="$H/moved" python3 "$CJ" 2>"$TMP/err"); RC=$?; ERR=$(cat "$TMP/err")
+check_eq "CLAUDE_CONFIG_DIR set: exit 1" 1 "$RC"
+check_eq "CLAUDE_CONFIG_DIR set: the home file is not printed" "" "$OUT"
+check_eq "CLAUDE_CONFIG_DIR set: a fixed line" \
+  "claude-json-keys: CLAUDE_CONFIG_DIR is set, and this reads ~/.claude.json only" "$ERR"
 
 echo ""
 echo "=== The guards' denies of ~/.claude.json name the reader ==="
@@ -164,7 +171,17 @@ hint_is "env-guard: \$HOME spelling"               yes env-guard.sh Bash '{"comm
 hint_is "env-guard: another dotfile, no hint"     no  env-guard.sh Bash '{"command":"cat ~/.netrc"}'
 hint_is "env-guard: a project's file, no hint"    no  env-guard.sh Bash '{"command":"cat repo/.claude.json"}'
 hint_is "env-guard: the .backup copy, no hint"    no  env-guard.sh Bash '{"command":"cat ~/.claude.json.backup"}'
+hint_is "env-guard: the file, then a pipe"        yes env-guard.sh Bash '{"command":"cat ~/.claude.json | jq .installMethod"}'
+hint_is "env-guard: \${HOME} spelling"             yes env-guard.sh Bash '{"command":"cat ${HOME}/.claude.json"}'
+hint_is "env-guard: \"\$HOME\" quoted"              yes env-guard.sh Bash '{"command":"cat \"$HOME\"/.claude.json"}'
+hint_is "env-guard: the expanded path, any case"  yes env-guard.sh Bash "{\"command\":\"cat $H/.claude.json\"}"
+hint_is "env-guard: the .backup copy, then the file" yes env-guard.sh Bash '{"command":"cat ~/.claude.json.backup; cat ~/.claude.json"}'
+hint_is "env-guard: another file denied, the home file only named" no env-guard.sh Bash '{"command":"cat ~/.netrc; ls -l ~/.claude.json"}'
+hint_is "env-guard: a secret variable, the home file only named"   no env-guard.sh Bash '{"command":"echo $GITHUB_TOKEN; ls ~/.claude.json"}'
+hint_is "env-guard: a project's file read, the home file only named" no env-guard.sh Bash '{"command":"cat repo/.claude.json && ls ~/.claude.json"}'
 hint_is "Read of the file"                        yes sensitive-file-guard.sh Read "{\"file_path\":\"$H/.claude.json\"}"
+ln -s "$H/.claude.json" "$H/cj-link.json"
+hint_is "Read through a link to the file"         yes sensitive-file-guard.sh Read "{\"file_path\":\"$H/cj-link.json\"}"
 hint_is "Edit of the file, no hint"               no  sensitive-file-guard.sh Edit "{\"file_path\":\"$H/.claude.json\",\"old_string\":\"a\",\"new_string\":\"b\"}"
 hint_is "Read of another dotfile, no hint"        no  sensitive-file-guard.sh Read "{\"file_path\":\"$H/.netrc\"}"
 R=$(reason env-guard.sh Bash "$(jq -nc --arg c "$(printf "python3 - <<EOF\nprint(\"it's\")\nEOF\ncat ~/.claude.json")" '{command:$c}')")

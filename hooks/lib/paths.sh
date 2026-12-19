@@ -69,18 +69,32 @@ CREDENTIAL_FILES=(
 )
 # A deny of ~/.claude.json names the reader of what /doctor checks in it.
 # shellcheck disable=SC2034  # read by the hooks that source this file
-CLAUDE_JSON_HINT=" For /doctor's checks of it (install method, startup count, skill and plugin usage, MCP server names), run \`python3 -I ~/.claude/claude-json-keys.py\`: it prints only those."
+CLAUDE_JSON_HINT=" For /doctor's checks of it (install method, startup count, skill and plugin usage, MCP server names), run \`python3 -I ~/.claude/claude-json-keys.py\`: it prints only those, and how many it left out."
 # Whether TEXT names $HOME's .claude.json, the one file that reader reads: not a
 # project's, not .claude.json.backup. Any case: env-guard matches lowercased text.
 names_home_claude_json() {   # TEXT
   local p r=1 nc=""
   shopt -q nocasematch && nc=1
   shopt -s nocasematch
-  for p in "~" '$HOME' '${HOME}' "$HOME"; do
+  for p in "~" '$HOME' '${HOME}' '"$HOME"' '"${HOME}"' "$HOME"; do
     [[ "$1" == *"$p/.claude.json" || "$1" == *"$p/.claude.json"[!A-Za-z0-9._-]* ]] && { r=0; break; }
   done
   [[ -n "$nc" ]] || shopt -u nocasematch
   return $r
+}
+# Whether a match (one per line of M) is a read of $HOME's .claude.json in TEXT. A
+# match stops at \b, so the character after each place it occurs in TEXT is read too.
+match_names_home_claude_json() {   # M TEXT
+  local m rest
+  while IFS= read -r m; do
+    [[ -n "$m" ]] || continue   # an empty match is in every text: it would never end
+    rest=$2
+    while [[ "$rest" == *"$m"* ]]; do
+      rest=${rest#*"$m"}
+      names_home_claude_json "$m${rest:0:1}" && return 0
+    done
+  done <<< "$1"
+  return 1
 }
 
 # Resolve a path to its canonical form (symlinks, /private/var aliases).
