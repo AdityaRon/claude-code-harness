@@ -103,8 +103,15 @@ printf '%s' '{"skillUsage": {"deep": {"a": {"b": 1}}, "ok": {"n": 1}}}' > "$F"
 run
 check_eq "numbers three levels down: the entry left out and counted" '{"omitted":{"skillUsage":1},"skillUsage":{"ok":{"n":1}}}' "$(q '.')"
 printf '%s' '{"installMethod": "native"}' > "$F"
-HOME="$H" env -u CLAUDE_CONFIG_DIR python3 "$CJ" 2>"$TMP/err" >&-; RC=$?; ERR=$(cat "$TMP/err")
-check_eq "stdout closed: the fixed line, no traceback" "1 claude-json-keys: failed" "$RC $ERR"
+# Any other error reaches the last handler: here a write that raises, carrying a
+# value. (A closed stdout is no trigger: Linux runners gave it a writable fd.)
+HOME="$H" env -u CLAUDE_CONFIG_DIR python3 -c '
+import json, runpy, sys
+def dump(*a, **k): raise ValueError("SECRET-in-error")
+json.dump = dump
+sys.argv = [sys.argv[1]]
+runpy.run_path(sys.argv[0], run_name="__main__")' "$CJ" >/dev/null 2>"$TMP/err"; RC=$?; ERR=$(cat "$TMP/err")
+check_eq "an error past the reader's own checks: the fixed line, nothing it carried" "1 claude-json-keys: failed" "$RC $ERR"
 
 echo ""
 echo "=== A file it cannot read prints no content ==="
