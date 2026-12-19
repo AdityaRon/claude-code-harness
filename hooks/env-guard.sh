@@ -385,7 +385,9 @@ if herestr "$SCAN_LC" grep -qE "$ALLP"; then
       # Spaced, so `$GITHUB_TOKEN${X:+y}` still ends the name: it prints the value.
       while [[ "$T" =~ $ISSET_RE ]]; do T="${BASH_REMATCH[1]} ISSET ${BASH_REMATCH[2]}"; done
     fi
-    M=$(printf '%s\n' "$T" | grep -oE "$P") && block "${WHY[$i]}" "$M" "${RULE[$i]}"
+    M=$(printf '%s\n' "$T" | grep -oE "$P") || continue
+    H=""; [[ "$M" == *.claude.json* ]] && H=$CLAUDE_JSON_HINT
+    block "${WHY[$i]}" "$M" "${RULE[$i]}" "$H"
   done
 fi
 
@@ -421,7 +423,9 @@ case "$SCAN" in *jq*|*yq*)
     for w in "${W[@]:$i}"; do
       # Spaces plus filter syntax: a nested filter, as in <(jq '… ["~/.ssh"]'), not a path.
       case "$w" in *[[:space:]]*) case "$w" in *'{'*|*'['*|*'('*|*'='*|*'|'*|*%7C*) continue ;; esac ;; esac
-      herestr "$w" grep -qE "$DOTFILES" && block "reads a credential file" "jq … $w"
+      herestr "$w" grep -qE "$DOTFILES" || continue
+      H=""; [[ "$w" == *.claude.json* ]] && H=$CLAUDE_JSON_HINT
+      block "reads a credential file" "jq … $w" "" "$H"
     done
   done < <(exec 2>/dev/null; printf '%s\n' "$SCAN" | grep -oE "${A}(jq|yq)\s[^|;&]*")
 esac

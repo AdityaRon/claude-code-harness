@@ -31,6 +31,7 @@ bin/                     ← every file installed flat to ~/.claude by install.s
                            session-start's warnings (doctor.sh --disk);
                            prune, clone and bazel --sweep list what is safe to delete and delete it by digest
   tracker-prune.py       ← moves a tracker's settled rows to <name>-archive.md beside it; a dry run unless --write
+  claude-json-keys.py    ← the keys of ~/.claude.json that /doctor checks, typed, and nothing else; the guards' deny names it
   permission-friction.py ← which guard asks and denies cost the most, from local transcripts
   hook-latency.py        ← each hook's wall time per day, from local transcripts (doctor.sh --latency)
   hooknames.py           ← names the hook a transcript record numbers, for the two above: by the guard

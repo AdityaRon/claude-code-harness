@@ -67,6 +67,9 @@ CREDENTIAL_FILES=(
   '\.(p12|pfx|jks|keystore)$'
   '(^|/)gh/hosts\.yml$'
 )
+# A deny of ~/.claude.json names the reader of what /doctor checks in it.
+# shellcheck disable=SC2034  # read by the hooks that source this file
+CLAUDE_JSON_HINT=" For /doctor's checks of it (install method, startup count, skill and plugin usage, MCP server names), run \`python3 ~/.claude/claude-json-keys.py\`: it prints only those."
 
 # Resolve a path to its canonical form (symlinks, /private/var aliases).
 # Falls back gracefully when the path does not exist.

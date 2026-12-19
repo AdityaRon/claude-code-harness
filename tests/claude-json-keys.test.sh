@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Tests for bin/claude-json-keys.py: it prints only the typed keys /doctor checks,
+# nothing planted elsewhere in ~/.claude.json reaches its output or its errors,
+# and the guards' denies of that file name it. Fixtures are invented.
+# A mutation run points CCH_CLAUDE_JSON_KEYS_PY at a changed copy.
+set -u
+PASS=0; FAIL=0
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+CJ=${CCH_CLAUDE_JSON_KEYS_PY:-$REPO/bin/claude-json-keys.py}
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+H="$TMP/home"; mkdir -p "$H"
+F="$H/.claude.json"
+# Splits the token-shaped fixtures for the secret scanner, as secret-scanner.test.sh does.
+ZZ=''
+OUT="" ERR="" RC=0
+run() { OUT=$(HOME="$H" python3 "$CJ" "$@" 2>"$TMP/err"); RC=$?; ERR=$(cat "$TMP/err"); }
+check_eq() { if [ "$3" = "$2" ]; then pass "$1"; else fail "$1" "expect=$2 got=$3"; fi; }
+no_leak() {   # LABEL: nothing planted reaches stdout or stderr
+  case "$OUT$ERR" in
+    *SECRET*|*ghp_*|*sk-ant*|*xoxb*|*project-server*|*Traceback*) fail "$1" "leaked into: $OUT $ERR" ;;
+    *) pass "$1" ;;
+  esac
+}
+q() { printf '%s' "$OUT" | jq -c "$1" 2>/dev/null; }
+
+echo "=== Only the typed keys /doctor checks ==="
+cat > "$F" <<JSON
+{
+  "installMethod": "native",
+  "numStartups": 42,
+  "primaryApiKey": "SECRET-api-key",
+  "oauthAccount": {"emailAddress": "SECRET-person@example.com", "accountUuid": "SECRET-uuid"},
+  "userID": "SECRET-user-id",
+  "customApiKeyResponses": {"approved": ["SECRET-approved"]},
+  "skillUsage": {
+    "pr-review": {"usageCount": 3, "lastUsedAt": 1734000000000, "note": "SECRET-in-a-skill"},
+    "plugin:skill_x": {"usageCount": 1},
+    "ghp${ZZ}_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789": {"usageCount": 1},
+    "as-a-string": "SECRET-string-value",
+    "as-a-list": [1, "SECRET-in-a-list"],
+    "deep": {"a": {"b": {"c": 7}}},
+    "flag": true,
+    "not-a-number": {"usageCount": NaN}
+  },
+  "pluginUsage": {"claude-code-harness@AdityaRon": {"usageCount": 2}, "other@market": 5},
+  "mcpServers": {
+    "claude_ai_Drive": {"command": "npx", "args": ["SECRET-arg"], "env": {"TOKEN": "SECRET-env"}},
+    "remote": {"type": "http", "url": "https://SECRET-host.example", "headers": {"Authorization": "Bearer SECRET-header"}},
+    "sk-ant${ZZ}-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef": {},
+    "xoxb${ZZ}-1234-5678-ABCDEFGHIJKLMNOPQRSTUVWX": {}
+  },
+  "projects": {"/work/repo": {"mcpServers": {"project-server": {"env": {"K": "SECRET-project"}}}, "allowedTools": ["SECRET-tool"]}}
+}
+JSON
+run
+check_eq "exit 0" 0 "$RC"
+no_leak "no planted value, token-shaped name or project server in the output"
+check_eq "exactly the five keys" '["installMethod","mcpServers","numStartups","pluginUsage","skillUsage"]' "$(q 'keys')"
+check_eq "installMethod" '"native"' "$(q '.installMethod')"
+check_eq "numStartups" '42' "$(q '.numStartups')"
+check_eq "a skill's numbers, its string dropped" '{"lastUsedAt":1734000000000,"usageCount":3}' "$(q '.skillUsage["pr-review"]')"
+check_eq "skill names kept: safe ones with numbers only" '["plugin:skill_x","pr-review"]' "$(q '.skillUsage | keys')"
+check_eq "plugin usage, nested and flat" '{"claude-code-harness@AdityaRon":{"usageCount":2},"other@market":5}' "$(q '.pluginUsage')"
+check_eq "server names only, token-shaped ones dropped" '["claude_ai_Drive","remote"]' "$(q '.mcpServers')"
+
+echo ""
+echo "=== A value of the wrong type is left out ==="
+cat > "$F" <<'JSON'
+{"installMethod": "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345", "numStartups": "42",
+ "skillUsage": ["SECRET-list"], "pluginUsage": "SECRET-string", "mcpServers": ["SECRET-name"]}
+JSON
+run
+check_eq "all of them: {}" '{}' "$(q '.')"
+no_leak "nothing printed from them"
+printf '%s' '{"numStartups": true, "installMethod": "npm global"}' > "$F"
+run
+check_eq "a boolean count and a spaced word: {}" '{}' "$(q '.')"
+
+echo ""
+echo "=== A file it cannot read prints no content ==="
+printf '%s' '{"primaryApiKey": "SECRET-in-broken-json", ' > "$F"
+run
+check_eq "broken JSON: exit 1" 1 "$RC"
+no_leak "broken JSON: the error quotes nothing"
+printf '%s' '[{"primaryApiKey": "SECRET-in-a-list"}]' > "$F"
+run
+check_eq "a top-level list: exit 1" 1 "$RC"
+no_leak "a top-level list: nothing printed"
+python3 -c 'import sys; sys.stdout.write("[" * 200000)' > "$F"
+run
+check_eq "nesting past the recursion limit: exit 1" 1 "$RC"
+no_leak "nesting past the recursion limit: no traceback"
+printf '\xff\xfe{"k": "SECRET-bad-bytes"}' > "$F"
+run
+check_eq "bytes that are not text: exit 1" 1 "$RC"
+no_leak "bytes that are not text: nothing printed"
+rm -f "$F"; printf 'machine x login SECRET-netrc\n' > "$H/.netrc"; ln -s "$H/.netrc" "$F"
+run
+check_eq "a link to a file that is not JSON: exit 1" 1 "$RC"
+no_leak "a link to a file that is not JSON: nothing printed"
+rm -f "$F"
+run
+check_eq "no file: exit 1" 1 "$RC"
+printf '%s' '{"installMethod": "native"}' > "$F"
+run --path /etc/passwd
+check_eq "an argument: exit 2" 2 "$RC"
+check_eq "an argument: nothing printed" "" "$OUT"
+
+echo ""
+echo "=== The guards' denies of ~/.claude.json name the reader ==="
+reason() {   # HOOK TOOL INPUT-JSON -> decision and reason, one line; no output is allow
+  local o
+  o=$(jq -nc --arg t "$2" --argjson i "$3" '{tool_name:$t, tool_input:$i, session_id:"t", hook_event_name:"PreToolUse", cwd:"/tmp"}' \
+    | HOME="$H" CLAUDE_AUDIT_LOG="$TMP/audit.log" bash "$REPO/hooks/$1" 2>/dev/null)
+  [[ -n "$o" ]] || { echo "allow "; return; }
+  printf '%s' "$o" | jq -r '"\(.hookSpecificOutput.permissionDecision // "allow") \(.hookSpecificOutput.permissionDecisionReason // "")"'
+}
+hint_is() {   # LABEL WANT(yes|no) HOOK TOOL INPUT
+  local r; r=$(reason "$3" "$4" "$5")
+  if [[ "$2" == yes && "$r" == deny*claude-json-keys.py* ]] || [[ "$2" == no && "$r" == deny* && "$r" != *claude-json-keys* ]]; then
+    pass "$1"
+  else
+    fail "$1" "$r"
+  fi
+}
+hint_is "env-guard: /doctor's jq read"        yes env-guard.sh Bash '{"command":"jq '"'"'.installMethod'"'"' ~/.claude.json"}'
+hint_is "env-guard: cat of the file"          yes env-guard.sh Bash '{"command":"cat ~/.claude.json"}'
+hint_is "env-guard: another dotfile, no hint" no  env-guard.sh Bash '{"command":"cat ~/.netrc"}'
+hint_is "Read of the file"                    yes sensitive-file-guard.sh Read "{\"file_path\":\"$H/.claude.json\"}"
+hint_is "Read of another dotfile, no hint"    no  sensitive-file-guard.sh Read "{\"file_path\":\"$H/.netrc\"}"
+check_eq "the reader's own command passes env-guard" "allow " "$(reason env-guard.sh Bash '{"command":"python3 ~/.claude/claude-json-keys.py"}')"
+
+echo ""
+echo "--- Results: $PASS passed, $FAIL failed ---"
+exit $FAIL

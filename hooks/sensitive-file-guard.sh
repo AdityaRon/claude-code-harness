@@ -56,7 +56,8 @@ matches_any() {
 [[ -n "$FILE" ]] && CANON=$(canonical_path "$FILE")
 if [[ -n "$FILE" ]] && ! { is_template "$FILE" && is_template "$CANON"; }; then
   if matches_any "$FILE" "${BLOCKED[@]}" || matches_any "$CANON" "${BLOCKED[@]}"; then
-    emit_deny "Blocked: $FILE is a sensitive credentials file. Read env values from process.env in code — do not open the file directly."
+    H=""; [[ "$FILE" == */.claude.json || "$FILE" == .claude.json || "$CANON" == */.claude.json ]] && H=$CLAUDE_JSON_HINT
+    emit_deny "Blocked: $FILE is a sensitive credentials file. Read env values from process.env in code — do not open the file directly.$H"
     exit 0
   fi
   if matches_any "$FILE" "${CRED_DIRS[@]}" || matches_any "$CANON" "${CRED_DIRS[@]}"; then
