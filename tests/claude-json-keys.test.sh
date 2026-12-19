@@ -122,9 +122,8 @@ rm -f "$F"; printf 'machine x login SECRET-netrc\n' > "$H/.netrc"; ln -s "$H/.ne
 run
 check_eq "a link to a file that is not JSON: exit 1" 1 "$RC"
 no_leak "a link to a file that is not JSON: nothing printed"
-rm -f "$F"; ln -s /dev/zero "$F"
-run
-check_eq "a link to a device: exit 1, not read" 1 "$RC"
+# No device row: a mutant that drops the regular-file check would read /dev/zero
+# without end. This FIFO row covers that check, bounded at 5 s.
 rm -f "$F"; mkfifo "$F"
 ( HOME="$H" python3 "$CJ" >/dev/null 2>&1; echo "$?" > "$TMP/fifo.rc" ) & FP=$!
 for _ in $(seq 1 50); do kill -0 "$FP" 2>/dev/null || break; sleep 0.1; done
