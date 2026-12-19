@@ -224,6 +224,8 @@ hint_is "env-guard: the file name in upper case" yes env-guard.sh Bash '{"comman
   && pass "a match at the end of the text names the file" || fail "a match at the end of the text names the file" "no"
 ( source "$REPO/hooks/lib/paths.sh"; match_names_home_claude_json 'cat ~/.claude.json' 'cat ~/.claude.json.bak' ) \
   && fail "a match followed by .bak does not" "yes" || pass "a match followed by .bak does not"
+( source "$REPO/hooks/lib/paths.sh"; match_names_home_claude_json 'cat ~/.CLAUDE.JSON' 'cat ~/.CLAUDE.JSON' ) \
+  && pass "a match in upper case names the file" || fail "a match in upper case names the file" "no"
 hint_is "env-guard: another file denied, the home file only named" no env-guard.sh Bash '{"command":"cat ~/.netrc; ls -l ~/.claude.json"}'
 hint_is "env-guard: a secret variable, the home file only named"   no env-guard.sh Bash '{"command":"echo $GITHUB_TOKEN; ls ~/.claude.json"}'
 hint_is "env-guard: a project's file read, the home file only named" no env-guard.sh Bash '{"command":"cat repo/.claude.json && ls ~/.claude.json"}'
