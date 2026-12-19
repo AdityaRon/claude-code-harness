@@ -49,6 +49,15 @@ mm_python_why() {
   elif ! "$MM_PY" -c 1 >/dev/null 2>&1; then echo "$MM_PY -c 1 fails"
   fi
 }
+# One desktop notification, through hooks/notify.sh, when the agent is skipped or
+# removed for a reason other than the opt-out marker: harness-update.sh runs this
+# unattended, so the ⚠ line reaches only its log. Needs jq, as notify.sh does.
+# CCH_NOTIFY (a script, run with bash) is the test seam.
+mm_notify() {  # WHAT, the sentence after "The memory monitor"
+  command -v jq >/dev/null 2>&1 || return 0
+  jq -nc --arg m "The memory monitor $1. For the fix: bash $REPO/doctor.sh --smoke" --arg c "$REPO" \
+    '{hook_event_name:"Notification", message:$m, cwd:$c}' | bash "${CCH_NOTIFY:-$REPO/hooks/notify.sh}" >/dev/null 2>&1 || true
+}
 if [[ "${1:-}" == --uninstall-mem-monitor ]]; then
   mkdir -p "${MM_OFF%/*}" && : > "$MM_OFF"
   if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then mm_remove; fi
@@ -115,7 +124,8 @@ done
 # mem-monitor.py (copied above) runs resident and restarts if it dies (KeepAlive),
 # as harness-update.sh's agent is loaded: bootout, then bootstrap, so each install
 # runs the new copy. A HOME that is not this user's own (a test's) gets the plist
-# and no load. ~/.claude/state/mem-monitor.off (--uninstall-mem-monitor) keeps it off.
+# and no load, and no notification: the agent was never meant to run for it.
+# ~/.claude/state/mem-monitor.off (--uninstall-mem-monitor) keeps it off, silently.
 # /usr/bin/python3, not PATH's: a pyenv shim or Homebrew python can go away.
 if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then
   if [[ -e "$MM_OFF" ]]; then
@@ -125,6 +135,7 @@ if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then
     # An agent left from before would keep restarting into the stub (KeepAlive): removed.
     [[ ! -e "$MM_PLIST" ]] || mm_remove
     echo "  ⚠ mem-monitor: not installed, since $MM_WHY. xcode-select --install, then re-run install.sh"
+    mm_notify "is not installed, since $MM_WHY"
   else
     mkdir -p "$HOME/Library/LaunchAgents" ~/.claude/logs
     cat > "$MM_PLIST.part" <<EOF
@@ -152,6 +163,7 @@ EOF
         echo "  ✓ mem-monitor (launchd agent $MM_LABEL; log: ~/.claude/logs/mem-monitor.log)"
       else
         echo "  ⚠ mem-monitor: launchctl bootstrap failed; agent file is $MM_PLIST"
+        mm_notify "may not be running, since launchctl bootstrap failed"
       fi
     fi
   fi

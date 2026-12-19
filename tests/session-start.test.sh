@@ -26,6 +26,8 @@ export CLAUDE_GUARD_TIMING_LOG="$TMP/guard-timing.log"
 # And the boot stamps, status copies and reboot latches: a stamp left in the real
 # state from a run before a restart would latch a session here after it.
 export CLAUDE_HARNESS_STATE="$TMP/hstate"
+# And the memory monitor's agent file, checked once a heartbeat is in that state.
+export CLAUDE_MEM_MONITOR_PLIST="$TMP/mm.plist"
 # Room for every run: a loaded machine can spend the hook's 3 s budget on its
 # first sections, and a case about a later one would then fail for the budget's
 # sake. The cases about the budget set their own, from this machine's speed.
@@ -935,6 +937,63 @@ check_not_contains "but no deny" "Bash and Monitor calls are denied" "$OUT"
 printf 'BOOT-A\n' > "$HS/boot/../evil"; OUT=$(restart ../evil darwin26)
 check_not_contains "a session id that is a path: ignored" "restarted" "$OUT"
 rm -f "$BOOTF"
+
+echo ""
+echo "=== the memory monitor stopped watching: one line and one notification a day, on macOS ==="
+MMD="$HS/mem-monitor" MMP="$CLAUDE_MEM_MONITOR_PLIST" MMN="The memory monitor (bin/mem-monitor.py) is not watching"
+mkdir -p "$MMD"
+mmhb() { printf '%s\n%s\n' "$(( $(date +%s) - $1 ))" "$2" > "$MMD/heartbeat"; }   # AGE-SECONDS GAUGES-LINE
+mmstart() {  # [VAR=value...]: a startup's stdout; its notification (notify.sh's dry run) to $TMP/notify.out
+  jq -nc '{source:"startup", session_id:"sess-mm", cwd:"/w", hook_event_name:"SessionStart"}' \
+    | env CLAUDE_OSTYPE=darwin26 CLAUDE_NOTIFY_DRY_RUN=1 CLAUDE_CODE_SESSION_ATTENDED=1 "$@" bash "$HOOK" 2>"$TMP/notify.out"
+}
+mmnew() { rm -f "$MMD"/start-notice.claim.*; }   # a new day, as far as the claim can tell
+mmone() {  # LABEL WHY OUT: the one line and the one notification, each naming WHY
+  check_eq "$1: one line" "1" "$(printf '%s\n' "$3" | grep -cF "$MMN: $2, so nothing warns")"
+  check_contains "$1: it tells the model to tell the user, with doctor" "Tell the user, with the command whose MEM-MONITOR line names the fix: bash $HOME/.claude/harness-src/doctor.sh --smoke" "$3"
+  check_eq "$1: one notification, through notify.sh" "1" "$(grep -cF "The memory monitor is not watching: $2. For the fix: bash $HOME/.claude/harness-src/doctor.sh --smoke" "$TMP/notify.out")"
+}
+: > "$MMP"; mmhb 0 "gauges read"
+OUT=$(mmstart)
+check_not_contains "a healthy monitor: no line" "memory monitor" "$OUT"
+check_eq "and no notification" "" "$(cat "$TMP/notify.out")"
+mmhb 500 "gauges not polled yet"
+check_not_contains "a heartbeat 8 min old, gauges not polled yet: still healthy" "memory monitor" "$(mmstart)"
+rm -f "$MMP"; mmhb 0 "gauges read"
+mmone "the agent gone, not turned off" "its launchd agent is not installed" "$(mmstart)"
+OUT=$(mmstart)
+check_not_contains "a second start the same day: no line" "memory monitor" "$OUT"
+check_eq "and no notification" "" "$(cat "$TMP/notify.out")"
+: > "$MMP"; mmhb 700 "gauges read"; mmnew
+mmone "a heartbeat 11 min old" "its heartbeat is 11 min old" "$(mmstart)"
+mmhb 0 "gauges not read"; mmnew
+mmone "the last poll without the gauges" "its last poll could not read the compressor's gauges" "$(mmstart)"
+printf 'version=v1\nrepo=/x/clone\n' > "$TMP/mm-version"; mmnew
+check_contains "the doctor named is the installed clone's" "bash /x/clone/doctor.sh --smoke" "$(mmstart CLAUDE_HARNESS_VERSION="$TMP/mm-version")"
+rm -f "$MMP"; : > "$HS/mem-monitor.off"; mmnew
+OUT=$(mmstart)
+check_not_contains "turned off (mem-monitor.off): no line" "memory monitor" "$OUT"
+check_eq "and no notification" "" "$(cat "$TMP/notify.out")"
+rm -f "$HS/mem-monitor.off"
+check_not_contains "an unattended start: no line" "memory monitor" "$(mmstart CLAUDE_CODE_SESSION_ATTENDED=0)"
+check_eq "and no claim taken from the attended ones" "0" "$(ls "$MMD"/start-notice.claim.* 2>/dev/null | wc -l | tr -d ' ')"
+check_not_contains "Linux: nothing" "memory monitor" "$(mmstart CLAUDE_OSTYPE=linux-gnu)"
+mv "$MMD/heartbeat" "$MMD/heartbeat.kept"
+check_not_contains "no monitor has run here (no heartbeat): nothing" "memory monitor" "$(mmstart)"
+mv "$MMD/heartbeat.kept" "$MMD/heartbeat"
+# The hot path, counted as above (xcount): a healthy monitor, and one already reported
+# today, start no program and enter no subshell more than a plain start. The restart
+# check's sysctl runs too, since this forces the macOS path.
+export CLAUDE_OSTYPE=darwin26
+: > "$MMP"; mmhb 0 "gauges read"; mmnew
+xcount
+[ "$XE" -le 2 ] && pass "a healthy monitor: $XE program(s), the input's jq and sysctl" || fail "healthy monitor execs" "$XE programs: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
+[ "$XS" -le 8 ] && pass "and $XS subshells" || fail "healthy monitor subshells" "$XS subshells"
+rm -f "$MMP"; mmstart >/dev/null
+xcount
+[ "$XE" -le 2 ] && pass "reported already today: $XE program(s)" || fail "reported execs" "$XE programs: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
+[ "$XS" -le 8 ] && pass "and $XS subshells" || fail "reported subshells" "$XS subshells"
+unset CLAUDE_OSTYPE
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

@@ -82,6 +82,25 @@ claim() {
   [[ ${#old[@]} -eq 0 ]] || rm -f "${old[@]}"
 }
 
+# hook_clock FILE: HC_NOW (epoch) and HC_DAY (local date) with no process. printf's
+# %()T is bash 4.2 and later; macOS's /bin/bash is 3.2, whose one clock is the time
+# history stamps on an entry, read back through FILE, since $( ) would fork. Neither
+# (FILE not writable): one date.
+hook_clock() {
+  HC_NOW="" HC_DAY=""
+  if printf -v HC_NOW '%(%s)T' -1 2>/dev/null; then
+    printf -v HC_DAY '%(%Y-%m-%d)T' -1
+  else
+    local HISTTIMEFORMAT='%Y-%m-%d %s ' HISTFILE='' HISTIGNORE='' HISTCONTROL='' HISTSIZE=1 _n
+    set -o history; history -s clock
+    { history 1 > "$1"; } 2>/dev/null
+    set +o history; history -c
+    { read -r _n HC_DAY HC_NOW _n; } 2>/dev/null < "$1"
+  fi
+  [[ "$HC_NOW" =~ ^[0-9]+$ && "$HC_DAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+    || read -r HC_DAY HC_NOW < <(date '+%Y-%m-%d %s' 2>/dev/null)
+}
+
 # --- the machine restarted under this session ----------------------------------
 # state/boot/<id> holds the boot this session last started in. When it changed, the
 # status bin/mem-monitor.py last copied (state/session-status/<id>) says whether the
@@ -284,6 +303,39 @@ if [[ "$ATT" == 1 && -f "$LATEST_FILE" && -f "$VERSION_FILE" ]] && in_budget rel
       out_n ""
       out_n "## Harness $LATEST is available; $INSTALLED is installed. Run ~/.claude/harness-update.sh."
       printf '%s\n' "$STAMP" > "$STAMP_FILE" 2>/dev/null
+    fi
+  fi
+fi
+
+# --- the memory monitor stopped watching (macOS) -------------------------------
+# An unattended install that drops its agent says so only in a log. Once one has run
+# here (a heartbeat exists): once a day, builtins only, so a healthy start costs nothing.
+MM_DIR="$HSTATE/mem-monitor"
+MM_PLIST=${CLAUDE_MEM_MONITOR_PLIST:-$HOME/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist}
+if [[ "$B_OS" == darwin* && "$ATT" == 1 && -f "$MM_DIR/heartbeat" && ! -e "$HSTATE/mem-monitor.off" ]] \
+   && in_budget mem-monitor; then
+  MM_E="" MM_G="" MM_WHY=""
+  hook_clock "$MM_DIR/start-clock"
+  { IFS= read -r MM_E; IFS= read -r MM_G; } 2>/dev/null < "$MM_DIR/heartbeat"
+  if [[ ! -f "$MM_PLIST" ]]; then MM_WHY="its launchd agent is not installed"
+  elif [[ ! "$MM_E" =~ ^[0-9]+$ ]]; then MM_WHY="its heartbeat cannot be read"
+  elif [[ "$HC_NOW" =~ ^[0-9]+$ ]] && (( HC_NOW - 10#$MM_E > 600 )); then MM_WHY="its heartbeat is $(( (HC_NOW - 10#$MM_E) / 60 )) min old"
+  elif [[ "$MM_G" == "gauges not read" ]]; then MM_WHY="its last poll could not read the compressor's gauges"
+  fi
+  if [[ -n "$MM_WHY" && -n "$HC_DAY" ]] && claim "$MM_DIR/start-notice" "$HC_DAY"; then
+    MM_REPO="$HOME/.claude/harness-src"
+    if [[ -f "$VERSION_FILE" ]]; then
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" == repo=?* ]] && { MM_REPO=${line#repo=}; break; }
+      done < "$VERSION_FILE"
+    fi
+    out ""
+    out "The memory monitor (bin/mem-monitor.py) is not watching: $MM_WHY, so nothing warns as memory runs short. Tell the user, with the command whose MEM-MONITOR line names the fix: bash $MM_REPO/doctor.sh --smoke"
+    if [[ -n "$HAVE_JQ" ]]; then
+      _hd=${0%/*}; [[ "$_hd" == "$0" ]] && _hd=.
+      jq -nc --arg m "The memory monitor is not watching: $MM_WHY. For the fix: bash $MM_REPO/doctor.sh --smoke" \
+        --arg c "${LAUNCH_DIR:-$PWD}" '{hook_event_name:"Notification", message:$m, cwd:$c}' \
+        | run_bounded 10 bash "$_hd/notify.sh" 1>&2
     fi
   fi
 fi

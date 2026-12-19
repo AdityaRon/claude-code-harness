@@ -127,7 +127,10 @@ two substring tests and starts nothing (`tests/host-binary.test.sh` counts it), 
 an exit before it reads the payload, which it reads only while a latch exists
 (builtins, but one `date` on bash 3.2 to tell the model of a latch, one `rm` to
 lift one; `tests/latch-lift.test.sh` counts them). A start on macOS runs one
-`sysctl`. The monitor's
+`sysctl`. Its daily check that the monitor is still watching ([install.md](install.md))
+starts nothing while the monitor is healthy or already reported that day: file tests,
+a read of the heartbeat, and the time from `printf`, or on bash 3.2 from the stamp
+history puts on an entry (`tests/session-start.test.sh` counts it). The monitor's
 reads, measured on the 8 GB Apple M2 where the kills happened (macOS 27.3, 2026-12-19,
 `python3 bin/mem-monitor.py --bench`): 1.57 µs a sysctl read, 7.4 µs a poll, 2.2 ms
 to scan the 428 processes it could read of 714, 10.2 MB footprint.
