@@ -82,6 +82,63 @@ claim() {
   [[ ${#old[@]} -eq 0 ]] || rm -f "${old[@]}"
 }
 
+# --- the machine restarted under this session ----------------------------------
+# state/boot/<id> holds the boot this session last started in. When it changed, the
+# status bin/mem-monitor.py last copied (state/session-status/<id>) says whether the
+# session was working when the machine went down. Not idle: on macOS a latch holds
+# Bash and Monitor until the turn ends (bash-guards.sh); on Linux, the text only.
+# Outside the budget, as a safety notice. One sysctl on macOS, none on Linux.
+HSTATE=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}; HSTATE=${HSTATE/#\~/$HOME}
+B_OS=${CLAUDE_OSTYPE:-$OSTYPE} B_ID="" B_AT="" B_WHEN=""
+if [[ "$SESSION_ID" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ ]]; then
+  if [[ -n "${CLAUDE_BOOT_ID_FILE:-}" ]]; then   # test seam: id, epoch, the time as text
+    { IFS= read -r B_ID; IFS= read -r B_AT; IFS= read -r B_WHEN; } 2>/dev/null < "$CLAUDE_BOOT_ID_FILE"
+  elif [[ "$B_OS" == darwin* ]]; then   # { sec = 1797670850, usec = 838409 } Sat Dec 19 01:00:50 2026
+    B_SYSCTL=/usr/sbin/sysctl; command -v sysctl >/dev/null && B_SYSCTL=sysctl
+    { IFS= read -r B_ID; IFS= read -r B_WHEN; } < <("$B_SYSCTL" -n kern.bootsessionuuid kern.boottime 2>/dev/null)
+    B_AT=${B_WHEN#*sec = }; B_AT=${B_AT%%,*}; B_WHEN=${B_WHEN#*\} }
+  elif [[ -r /proc/sys/kernel/random/boot_id ]]; then
+    IFS= read -r B_ID < /proc/sys/kernel/random/boot_id
+    while read -r _k _v; do [[ "$_k" == btime ]] && { B_AT=$_v; break; }; done < /proc/stat
+  fi
+fi
+if [[ -n "$B_ID" && "$B_ID" != *[!A-Za-z0-9-]* ]]; then
+  B_PREV="" B_ST="" B_HELD=""
+  [[ -f "$HSTATE/boot/$SESSION_ID" ]] && { IFS= read -r B_PREV; } 2>/dev/null < "$HSTATE/boot/$SESSION_ID"
+  [[ -f "$HSTATE/session-status/$SESSION_ID" ]] && { IFS= read -r B_ST; } 2>/dev/null < "$HSTATE/session-status/$SESSION_ID"
+  if [[ "$B_PREV" != "$B_ID" ]]; then   # read before this write: mem-monitor waits for it
+    [[ -d "$HSTATE/boot" ]] || mkdir -p "$HSTATE/boot" 2>/dev/null
+    { printf '%s\n' "$B_ID" > "$HSTATE/boot/$SESSION_ID"; } 2>/dev/null
+  fi
+  if [[ -n "$B_PREV" && "$B_PREV" != "$B_ID" ]]; then
+    if [[ -z "$B_WHEN" && "$B_AT" =~ ^[0-9]+$ ]]; then B_WHEN=$(date -d "@$B_AT" 2>/dev/null || date -r "$B_AT" 2>/dev/null); fi
+    B_WHEN=${B_WHEN:-a time not read}
+    case "$B_ST" in
+      idle|ended) out "The machine restarted at $B_WHEN since this session last started; it was $B_ST then, so none of its work was cut off." ;;
+      *)
+        if [[ "$B_ST" == busy ]]; then B_WAS=busy; else B_WAS="not recorded as idle (status: ${B_ST:-none copied})"; fi
+        if [[ "$B_OS" == darwin* ]]; then
+          B_NOW=${EPOCHSECONDS:-}; [[ "$B_NOW" =~ ^[0-9]+$ ]] || B_NOW=$(date +%s)
+          [[ -d "$HSTATE/reboot-latch" ]] || mkdir -p "$HSTATE/reboot-latch" 2>/dev/null
+          if { printf '%s\n%s\n' "$((B_NOW + 21600))" "this Mac restarted at $B_WHEN while this session was $B_WAS" \
+                 > "$HSTATE/reboot-latch/$SESSION_ID"; } 2>/dev/null; then
+            B_HELD=" Bash and Monitor calls are denied until this turn ends ($HSTATE/reboot-latch/$SESSION_ID, removed at Stop, or 6 h)."
+          fi
+        fi
+        out ""
+        out "## The machine restarted at $B_WHEN"
+        out "This session was $B_WAS when it went down, so what it was running was cut off. List what was in flight (commands, test runs, background jobs, commits not made) and ask the user before restarting any of it.$B_HELD"
+        # One desktop notification per boot, through hooks/notify.sh.
+        if [[ -n "$HAVE_JQ" ]] && claim "$HSTATE/boot/notice" "$B_ID"; then
+          _hd=${0%/*}; [[ "$_hd" == "$0" ]] && _hd=.
+          jq -nc --arg m "The machine restarted at $B_WHEN while a Claude Code session was working (${TITLE:-$SESSION_ID}). Sessions that were busy ask before restarting their work." \
+            --arg c "${LAUNCH_DIR:-$PWD}" '{hook_event_name:"Notification", message:$m, cwd:$c}' \
+            | run_bounded 10 bash "$_hd/notify.sh" 1>&2
+        fi ;;
+    esac
+  fi
+fi
+
 # Skipped on startup: the CLI's own system prompt already carries branch,
 # main branch, status and `git log --oneline -n 5` (its gitStatus block), so
 # this was a second copy. A cleared conversation gets a fresh gitStatus too.
@@ -310,7 +367,8 @@ if [[ -f "$DISK_STAMP" ]] && in_budget disk-warning; then
   # measurement, one detached find removes the ones a day old.
   if (( D_AT > 0 )) && [[ -d "$STATE_DIR/lint-pending" ]] && claim "$STATE_DIR/lint-pending-prune" "$D_AT"; then
     ( find "$STATE_DIR/lint-pending" -type f -mtime +0 -delete
-      find "$STATE_DIR/handoffs" -type f -mtime +90 -delete ) >/dev/null 2>&1 &
+      find "$STATE_DIR/handoffs" -type f -mtime +90 -delete
+      find "$HSTATE/boot" "$HSTATE/session-status" -type f -mtime +30 -delete ) >/dev/null 2>&1 &
   fi
   D_GL=${CLAUDE_GUARD_P90_WARN_MS:-1000}
   [[ "$D_GL" =~ ^[0-9]{1,7}$ ]] || D_GL=1000

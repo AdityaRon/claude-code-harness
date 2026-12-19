@@ -23,6 +23,9 @@ export CLAUDE_HARNESS_VERSION="$TMP/no-version"
 export CLAUDE_DISK_STAMP="$TMP/no-disk-stamp"
 # And the Bash guards' timing log, which the hook rotates.
 export CLAUDE_GUARD_TIMING_LOG="$TMP/guard-timing.log"
+# And the boot stamps, status copies and reboot latches: a stamp left in the real
+# state from a run before a restart would latch a session here after it.
+export CLAUDE_HARNESS_STATE="$TMP/hstate"
 # Room for every run: a loaded machine can spend the hook's 3 s budget on its
 # first sections, and a case about a later one would then fail for the budget's
 # sake. The cases about the budget set their own, from this machine's speed.
@@ -765,7 +768,7 @@ check_eq "and is plain text" "no" "$(not_json "$OUT")"
 # Budgets are the counts before this change, for a startup with no state: one jq reads the
 # input, nothing else starts, and 8 subshells are entered.
 XSH="$TMP/xshim"; XLOG="$TMP/xlog"; mkdir -p "$XSH" "$TMP/x/hooks"; cp -R hooks/. "$TMP/x/hooks/"
-for n in jq git date head wc tr rm find mv sort ps sed awk cat basename dirname readlink; do
+for n in jq git date head wc tr rm find mv sort ps sed awk cat basename dirname readlink sysctl; do
   r=$(command -v "$n" 2>/dev/null) || continue
   printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$n" "$XLOG" "$r" > "$XSH/$n"; chmod +x "$XSH/$n"
 done
@@ -782,7 +785,9 @@ xcount() {  # sets XE (programs started) and XS (subshells entered)
 }
 rm -f "$DSTAMP"
 xcount
-[ "$XE" -le 1 ] && pass "a plain start runs $XE program (the input's jq; before this change: 1)" || fail "plain start execs" "$XE programs: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
+# On macOS the restart check reads the boot id with one sysctl; Linux reads a file.
+XB=1; [[ "$OSTYPE" == darwin* ]] && XB=2
+[ "$XE" -le "$XB" ] && pass "a plain start runs $XE program(s) (the input's jq, and sysctl on macOS; before this change: 1)" || fail "plain start execs" "$XE programs: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
 [ "$XS" -le 8 ] && pass "and enters $XS subshells in a trace (before this change: 8)" || fail "plain start subshells" "$XS subshells"
 
 echo ""
@@ -863,6 +868,56 @@ printf '# ledger\n\nrows\n' > "$TMP/trackers/ledger.md"; wrote sid-a "$TMP/track
 check_contains "a ledger is not a handoff and records nothing" "Handoff: $TMP/trackers/second.md" "$(begin startup "my work")"
 rm -f "$TMP/trackers/second.md"
 check_not_contains "a handoff since deleted: nothing said" "Handoff:" "$(begin startup "my work")"
+
+echo ""
+echo "=== the machine restarted: busy or unknown holds Bash on macOS until Stop; idle is one line ==="
+HS="$CLAUDE_HARNESS_STATE" BOOTF="$TMP/boot-id"
+boot() { printf '%s\n1797670850\nSat Dec 19 01:00:50 2026\n' "$1" > "$BOOTF"; }
+restart() {  # restart SID OSTYPE: a resume, the hook's stdout; its stderr (the notification) to $TMP/notify.out
+  jq -nc --arg s "$1" '{source:"resume", session_id:$s, session_title:"mutants", cwd:"/w", hook_event_name:"SessionStart"}' \
+    | env CLAUDE_BOOT_ID_FILE="$BOOTF" CLAUDE_OSTYPE="$2" CLAUDE_NOTIFY_DRY_RUN=1 bash "$HOOK" 2>"$TMP/notify.out"
+}
+boot BOOT-A
+OUT=$(restart sess-r1 darwin26)
+check_eq "a first start writes the stamp" "BOOT-A" "$(head -1 "$HS/boot/sess-r1" 2>/dev/null)"
+check_not_contains "and says nothing of a restart" "restarted" "$OUT"
+check_not_contains "the same boot again: nothing" "restarted" "$(restart sess-r1 darwin26)"
+mkdir -p "$HS/session-status"; printf 'busy\nBOOT-A\nmutants\n/w\n' > "$HS/session-status/sess-r1"
+boot BOOT-B
+T0=$(date +%s); OUT=$(restart sess-r1 darwin26)
+check_contains "a new boot, busy: says so with the time" "## The machine restarted at Sat Dec 19 01:00:50 2026" "$OUT"
+check_contains "and what to do" "List what was in flight" "$OUT"
+check_contains "and ask before restarting" "ask the user before restarting any of it" "$OUT"
+check_contains "and that Bash waits" "Bash and Monitor calls are denied until this turn ends" "$OUT"
+EXP=$(head -1 "$HS/reboot-latch/sess-r1" 2>/dev/null)
+[[ "$EXP" =~ ^[0-9]+$ ]] && (( EXP >= T0 + 21600 - 5 && EXP <= T0 + 21600 + 60 )) \
+  && pass "macOS: the reboot latch, expiring in 6 h" || fail "reboot latch" "[$EXP]"
+check_contains "the latch says why, for the deny" "restarted at Sat Dec 19 01:00:50 2026 while this session was busy" "$(sed -n 2p "$HS/reboot-latch/sess-r1")"
+check_eq "the stamp now names the new boot" "BOOT-B" "$(head -1 "$HS/boot/sess-r1")"
+check_contains "one desktop notification, through notify.sh" "The machine restarted at Sat Dec 19 01:00:50 2026 while a Claude Code session was working (mutants)" "$(cat "$TMP/notify.out")"
+check_not_contains "the same session again: no second notice" "restarted" "$(restart sess-r1 darwin26)"
+printf 'BOOT-A\n' > "$HS/boot/sess-r2"
+OUT=$(restart sess-r2 darwin26)
+check_contains "another session, no status copied: unknown counts as busy" "not recorded as idle (status: none copied)" "$OUT"
+[ -f "$HS/reboot-latch/sess-r2" ] && pass "and it is latched too" || fail "unknown latched" "no latch"
+check_eq "but the boot's one notification was already sent" "" "$(cat "$TMP/notify.out")"
+printf 'BOOT-A\n' > "$HS/boot/sess-r3"; printf 'idle\nBOOT-A\nx\n/w\n' > "$HS/session-status/sess-r3"
+OUT=$(restart sess-r3 darwin26)
+check_contains "idle: one line" "it was idle then, so none of its work was cut off" "$OUT"
+check_not_contains "and no heading" "## The machine restarted" "$OUT"
+[ ! -e "$HS/reboot-latch/sess-r3" ] && pass "idle: no latch" || fail "idle latched" "latch written"
+printf 'BOOT-A\n' > "$HS/boot/sess-r4"; printf 'ended\nBOOT-A\nx\n/w\n' > "$HS/session-status/sess-r4"
+OUT=$(restart sess-r4 darwin26)
+check_contains "ended counts as idle" "it was ended then" "$OUT"
+[ ! -e "$HS/reboot-latch/sess-r4" ] && pass "ended: no latch" || fail "ended latched" "latch written"
+printf 'BOOT-A\n' > "$HS/boot/sess-r5"; printf 'busy\nBOOT-A\nx\n/w\n' > "$HS/session-status/sess-r5"
+OUT=$(restart sess-r5 linux-gnu)
+check_contains "Linux, busy: the text" "List what was in flight" "$OUT"
+check_not_contains "but no deny" "Bash and Monitor calls are denied" "$OUT"
+[ ! -e "$HS/reboot-latch/sess-r5" ] && pass "and no latch on Linux" || fail "Linux latched" "latch written"
+printf 'BOOT-A\n' > "$HS/boot/../evil"; OUT=$(restart ../evil darwin26)
+check_not_contains "a session id that is a path: ignored" "restarted" "$OUT"
+rm -f "$BOOTF"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

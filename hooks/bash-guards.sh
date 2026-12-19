@@ -86,6 +86,19 @@ BG_AT=${BG_F[9]:-}; BG_AT=${BG_AT//[!0-9]/} BG_S0=$SECONDS
 unset BG_F bg_f
 # A payload that does not parse is denied once, here, under this hook's name.
 [[ "$PRESET_OK" == ok ]] || { BG_DONE=1; require_parsable_or_deny; BG_DONE=""; exit 1; }
+# The Mac restarted while this session was busy (session-start.sh wrote the
+# latch): Bash and Monitor wait until this turn ends, when session-snapshot.sh
+# removes it, or 6 h. One builtin test when there is none; a bad file is ignored.
+BG_RL=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}/reboot-latch/$PRESET_SID; BG_RL=${BG_RL/#\~/$HOME}
+if [[ "$PRESET_SID" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ && -f "$BG_RL" ]]; then
+  bg_exp="" bg_why=""
+  { IFS= read -r bg_exp; IFS= read -r bg_why; } 2>/dev/null < "$BG_RL"
+  if [[ "$bg_exp" =~ ^[0-9]+$ && "$BG_AT" =~ ^[0-9]+$ ]] && (( bg_exp > BG_AT )); then
+    BG_DONE=1
+    GUARD_NAME=bash-guards emit_deny "Blocked: ${bg_why:-this Mac restarted while this session was busy}. Bash and Monitor calls are held until this turn ends: list what was in flight before the restart and ask the user before restarting any of it, then end the turn. The latch ($BG_RL) is removed when the turn ends (Stop) and expires $(( (bg_exp - BG_AT + 59) / 60 )) min from now."
+    exit 0
+  fi
+fi
 
 # The command with its lines joined as bash joins them, made once here for
 # every guard's second run on it (joined_pass, lib/io.sh). The same jq gives that

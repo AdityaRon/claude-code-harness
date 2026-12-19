@@ -8,11 +8,11 @@ detail, as registered in `config/settings.json`. Each guard in detail is in
 
 | Hook | Runs on | Behaviour |
 |---|---|---|
-| `bash-guards` | Bash, Monitor | Runs the seven Bash guards below as one hook (six in auto mode, without interpreter-guard): one parse of the call, each guard a fork, deny over ask over allow. A guard that dies is a deny naming it. `~/.claude/hooks/bash-guards.skip` switches one off ([guards.md](guards.md)) |
+| `bash-guards` | Bash, Monitor | Runs the seven Bash guards below as one hook (six in auto mode, without interpreter-guard): one parse of the call, each guard a fork, deny over ask over allow. A guard that dies is a deny naming it. `~/.claude/hooks/bash-guards.skip` switches one off ([guards.md](guards.md)). Deny: every call of a session the Mac restarted under while it was busy, until that turn ends ([below](#memory-kills-and-restarts)) |
 | `env-guard` | Bash | Deny: reading, dumping, copying or sending env values and dotfiles (a bare `env`, `cat .env`, `printenv`, `nc`) |
 | `sensitive-file-guard` | Read, Grep, file writes | Deny: `.env`, keys, SSH and cloud credentials, credential folders. Ask: a Grep at or above your home folder |
 | `secret-scanner` | file writes | Deny: high-confidence token shapes (AWS, GitHub, Slack, Stripe, Google, Anthropic, OpenAI, PEM) in written content |
-| `git-guard` | Bash | Deny: force push in any spelling, `reset --hard`, `clean -f`, hook tampering, a broad `git add` that would stage a credential file or that it cannot check. Ask: deleting a remote branch whose tip no other ref holds, remote changes, stash drop. Runs: local branch deletes, `worktree remove --force`, identity and signing config |
+| `git-guard` | Bash | Deny: force push in any spelling, `reset --hard`, `clean -f`, hook tampering, a broad `git add` that would stage a credential file or that it cannot check, and commit or push while a memory kill is latched for the session ([below](#memory-kills-and-restarts)). Ask: deleting a remote branch whose tip no other ref holds, remote changes, stash drop. Runs: local branch deletes, `worktree remove --force`, identity and signing config |
 | `rm-guard` | Bash | Deny: recursive `rm` of home, every dotfile in it (`~/.*`), root or a top-level folder. Ask: recursive `rm` of a folder one or two levels under home, or in `~/.claude` outside job folders and worktrees; `disk-space.py` with `--apply`, in any spelling. Off in auto mode: any other recursive `rm` |
 | `config-guard` | Bash, file writes | Ask: writes to installed hooks, settings, the Bash guards' skip file, shell startup files, `~/.gitconfig`, LaunchAgents, Bash writes into a mod Claude Code loads by itself, and copies or extractions into a `.claude` folder. Deny: moving or emptying `~/.claude` |
 | `network-guard` | Bash | Deny: file uploads and pipe-to-shell. Ask: edits to the machine-local network allowlist, and `curl`/`wget` to a local admin API (kubectl proxy, Docker, Vault). Off in auto mode: request bodies, `DELETE`, `curl`/`wget` to hosts off the allowlist, `scp`/`rsync`, local servers. WebFetch is not guarded |
@@ -25,9 +25,9 @@ detail, as registered in `config/settings.json`. Each guard in detail is in
 | `memory-lint` | file writes | Advise: name, type, description, `verify:` block and index tier of a memory file. In a `trackers/` folder, only a marked handoff: its shape, size, `STATE:` stamp and `Crons:`, and lines telling a session to read a ledger over 20 KB first; ledgers, reports and archives are not linted, nor a ledger with its own `STATE:` line that a handoff beside it names; one that no handoff names gets a single finding (`CLAUDE_TRACKER_LINT=off`) |
 | `memory-lint-stop` | Stop | Advise at the end of the turn: a memory still with no index line, or a handoff whose `STATE:` is older than its write (the two-write saves `memory-lint` defers) |
 | `comment-budget` | file writes | Advise: a comment block an edit grew past 6 lines |
-| `tcc-check` | Bash results and failures | Advise: names macOS privacy control (TCC) when a Bash call prints an "Operation not permitted" error (a tool's, zsh's or python's) for a path in `~/Desktop`, `~/Documents`, `~/Downloads` or iCloud Drive, or for no path while the cwd (or a `cd` in the command) is in one. A line quoting one, in backticks or after grep -n's `file:line:`, is not an error; a log line printed whole still is |
-| `session-start` | SessionStart | Inject: branch, status and recent commits; on resume, files that drifted since the last session; once per stamp, a warning when job folders or Bazel output bases pass a size (machine-wide notices on attended starts only) |
-| `session-snapshot` | Stop, SessionEnd | Record: hashes of the files the session edited, for the resume drift check |
+| `tcc-check` | Bash results and failures | Advise: names macOS privacy control (TCC) when a Bash call prints an "Operation not permitted" error (a tool's, zsh's or python's) for a path in `~/Desktop`, `~/Documents`, `~/Downloads` or iCloud Drive, or for no path while the cwd (or a `cd` in the command) is in one. A line quoting one, in backticks or after grep -n's `file:line:`, is not an error; a log line printed whole still is. Stop: a call ended by SIGKILL (`Exit code 137`), or any call while a memory kill is latched for the session, tells the model not to re-run or commit and to end the turn ([below](#memory-kills-and-restarts)) |
+| `session-start` | SessionStart | Inject: branch, status and recent commits; on resume, files that drifted since the last session; once per stamp, a warning when job folders or Bazel output bases pass a size (machine-wide notices on attended starts only); after a restart, what to do about work it cut off ([below](#memory-kills-and-restarts)) |
+| `session-snapshot` | Stop, SessionEnd | Record: hashes of the files the session edited, for the resume drift check. On Stop, lifts the session's memory-kill and reboot latches |
 | `pre-compact` | PreCompact | Back up: the transcript before compaction, one per session, newest 20 within 1000 MB |
 | `compact-keep` | PreCompact | Ask: the summary to keep a handoff's headings and name its file |
 | `notify` | Notification | Notify: a desktop alert titled with the session name |
@@ -103,6 +103,29 @@ old once per daily measurement.
 | `pre-compact` | PreCompact | Backs up the full session transcript before compaction. Keeps one copy per session: an earlier copy no larger than the new one goes (each is a byte prefix of the next), a larger one (a truncated source) stays. Then the newest 20 within `CLAUDE_TRANSCRIPT_BACKUP_MAX_MB` (1000; 0 for no cap; the newest always stays), and none older than Claude Code's own `cleanupPeriodDays` (default 30). Touches only `transcript_*.jsonl` in its own folder. Why: [long-running-sessions.md](long-running-sessions.md). |
 | `compact-keep` | PreCompact | Prints instructions for the compaction summary: keep Open, Owed, Settled and Next on restart, with exact paths and ids, and name the session's handoff file. Claude Code adds a PreCompact hook's stdout to the summary instructions only when it waits for the hook, so this one is sync, and loads no `lib.sh`, which exits 2 on a broken install and would block the compaction |
 | `notify` | Notification | Desktop alert when Claude needs input, titled with the session name (`/rename`, else the generated title, else the folder) and carrying Claude Code's own message (async) |
+
+## Memory kills and restarts
+
+On 2026-12-19 a background session's mutation tests made a test read
+`/dev/zero` with no end. macOS killed the Python process "due to low-swap" three
+times in 20 minutes, at 91 to 99% of the compressor limit, and the Mac restarted
+twice. The 137 showed only inside test output (`got=137`), so the session
+committed a minute later, and after each restart Claude Code resumed the work
+without asking. Three controls answer that.
+
+| Control | Where | What it does |
+|---|---|---|
+| Memory monitor | `bin/mem-monitor.py`, a launchd agent (macOS only) | Reads `vm.compressor.pages_compressed`, its limit and `kern.memorystatus_vm_pressure_level` in-process every 5 s, every 1 s above 10% of the limit; a poll starts no process. At 10%, or pressure warning or worse: finds the largest process by footprint, names its session (`CLAUDE_CODE_SESSION_ID` in its environment, else its parent chain up to a `claude` process and that process's `~/.claude/sessions/<pid>.json`), notifies through `notify.sh` with the session, command, pid, GiB and `kill <pid>`, and writes `state/kill-latch/<session id>`. At 40%, when that process is in a session and holds more than half of what the compressor holds: `SIGSTOP`, and an alert that stays until dismissed, naming `kill -CONT <pid>` and `kill <pid>`. It never signals a `claude` process. `CLAUDE_MEM_MONITOR_PAUSE=off` (its environment, or settings.json `env`, since launchd passes it none) keeps it to alerts. Every 30 s it copies each session's `status` into `state/session-status/<session id>`, since the session files are gone after a restart |
+| Stop on a kill | `tcc-check` (PostToolUse, PostToolUseFailure on Bash), `git-guard`, `session-snapshot` | Two triggers, never output text: the session's kill latch, and a failure whose `.error` starts `Exit code 137`. Either exits 2 telling the model the call was killed, not to re-run or commit, and to end the turn and report; the monitor's last alert is quoted. A 137 writes the latch too. While it stands, `git-guard` denies any git command naming `commit` or `push` for that session. Stop removes it (`session-snapshot`); it expires after 6 h, since Stop does not fire on an interrupt. Any error reading it fails open |
+| Resume check | `session-start`, `bash-guards` | Each start stamps the boot id (`sysctl -n kern.bootsessionuuid`, or `/proc/sys/kernel/random/boot_id`) in `state/boot/<session id>`. A changed one, with the session's last copied status busy or not copied: on macOS a latch, `state/reboot-latch/<session id>`, has `bash-guards` deny Bash and Monitor until the turn ends; the model is told the time of the restart, to list what was in flight and to ask the user before restarting it; and one desktop notification goes out per boot. Idle: one line of context. Linux: the text, never a deny |
+
+Cost on the hot path: with no latch on the machine, `tcc-check` adds a glob and
+two substring tests and starts nothing (`tests/host-binary.test.sh` counts it), and
+`bash-guards` one file test on a session id its one jq already read
+(`tests/guard-execs.test.sh`). A start on macOS runs one `sysctl`. The monitor's
+reads, measured on the 8 GB Apple M2 where the kills happened (macOS 27.3, 2026-12-19,
+`python3 bin/mem-monitor.py --bench`): 1.57 µs a sysctl read, 7.4 µs a poll, 2.2 ms
+to scan the 428 processes it could read of 714, 10.2 MB footprint.
 
 ## Readability
 

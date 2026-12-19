@@ -20,6 +20,10 @@ export HOME="$TMP/home"
 unset XDG_CONFIG_HOME XDG_DATA_HOME
 export HARNESS_SCHEDULER=launchd   # harness-update.sh --scheduled then reads a file under this HOME, not a crontab
 mkdir -p "$HOME/.claude/rules"
+# Every install here finds a launchctl that only logs: an agent loaded from this
+# HOME would run on the machine (install.sh's mem-monitor section).
+mkdir -p "$TMP/bin"; printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TMP/launchctl.log" > "$TMP/bin/launchctl"; chmod +x "$TMP/bin/launchctl"
+export PATH="$TMP/bin:$PATH"
 
 # A machine-local rule, and a stray file the installer has never heard of.
 SENTINEL='# local rule — names a cluster and a person, must never leave this machine'
@@ -78,6 +82,21 @@ OUT=$(cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); RC=$?
 [ ! -e "$HOME/.claude/harness-contract.version" ] \
   && pass "an old install's contract pin is removed" || fail "an old install's contract pin is removed" "still there"
 [ "$RC" -eq 0 ] && pass "installer exits 0" || fail "installer exits 0" "rc=$RC: $(printf '%s' "$OUT" | tail -3)"
+
+echo ""
+echo "=== mem-monitor: a KeepAlive launchd agent on macOS, not loaded from a throwaway HOME ==="
+MMP="$HOME/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist"
+if [[ "$(uname -s)" == Darwin ]]; then
+  grep -qF '<key>KeepAlive</key><true/>' "$MMP" 2>/dev/null && grep -qF "<string>$HOME/.claude/mem-monitor.py</string>" "$MMP" \
+    && grep -qF "<string>$HOME/.claude/logs/mem-monitor.log</string>" "$MMP" \
+    && pass "the plist runs ~/.claude/mem-monitor.py, KeepAlive, logging to logs/" || fail "mem-monitor plist" "$(cat "$MMP" 2>&1)"
+  plutil -lint "$MMP" >/dev/null 2>&1 && pass "plutil reads the plist" || fail "plutil -lint" "$(plutil -lint "$MMP" 2>&1)"
+  grep -qF "not loaded: HOME is not this user's home" <<<"$OUT" && [ ! -s "$TMP/launchctl.log" ] \
+    && pass "this HOME is not the user's own: written, and launchctl never called" || fail "no load from a test HOME" "$(cat "$TMP/launchctl.log" 2>&1) $(grep mem-monitor <<<"$OUT")"
+else
+  grep -qF "mem-monitor: macOS only, skipped" <<<"$OUT" && [ ! -e "$MMP" ] \
+    && pass "Linux: skipped, no plist" || fail "Linux skip" "$(grep mem-monitor <<<"$OUT")"
+fi
 
 echo ""
 echo "=== settings.json backups are pruned to the newest ten ==="
@@ -309,6 +328,15 @@ OUT5=$(export HOME="$HD" XDG_CONFIG_HOME=""; cd "$REPO" && CCH_SKIP_SELFTEST=1 b
 AFTER=$(grep -A1 '✓ hooks/' <<<"$OUT5" | tail -1)
 [[ "$AFTER" == "  ! state/install-history not written" ]] \
   && pass "the history is written right after the hooks are installed" || fail "history placement" "$AFTER"
+
+echo ""
+echo "=== mem-monitor: given a launchctl, booted out, then bootstrapped (any OS, through the seams) ==="
+rm -f "$TMP/launchctl.log"
+OUT6=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
+LC=$(cat "$TMP/launchctl.log" 2>/dev/null)
+[[ "$LC" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor"$'\n'"bootstrap gui/$(id -u) $MMP" ]] \
+  && grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT6" \
+  && pass "the agent is booted out, then bootstrapped from its plist" || fail "mem-monitor load" "[$LC] $(grep mem-monitor <<<"$OUT6")"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

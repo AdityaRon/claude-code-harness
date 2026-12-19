@@ -76,6 +76,52 @@ for f in "$REPO"/bin/*; do
   echo "  ✓ $b"
 done
 
+# ---- Memory monitor: a launchd agent, macOS only ----------------------
+# mem-monitor.py (copied above) runs resident and restarts if it dies (KeepAlive),
+# as harness-update.sh's agent is loaded: bootout, then bootstrap, so each install
+# runs the new copy. A HOME that is not this user's own (a test's) gets the plist
+# and no load. Seams: CCH_OS for uname, CCH_LAUNCHCTL for launchctl.
+MM_LABEL=com.claude-code-harness.mem-monitor
+if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then
+  MM_PY=$(command -v python3 || true)
+  MM_PLIST="$HOME/Library/LaunchAgents/$MM_LABEL.plist"
+  if [[ -z "$MM_PY" ]]; then
+    echo "  ⚠ mem-monitor: no python3 on PATH; agent not installed"
+  else
+    mkdir -p "$HOME/Library/LaunchAgents" ~/.claude/logs
+    cat > "$MM_PLIST.part" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$MM_LABEL</string>
+  <key>ProgramArguments</key><array><string>$MM_PY</string><string>$HOME/.claude/mem-monitor.py</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>$HOME/.claude/logs/mem-monitor.log</string>
+  <key>StandardErrorPath</key><string>$HOME/.claude/logs/mem-monitor.log</string>
+</dict>
+</plist>
+EOF
+    mv -f "$MM_PLIST.part" "$MM_PLIST"
+    MM_HOME=$("$MM_PY" -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)
+    if [[ -z "${CCH_LAUNCHCTL:-}" && "$HOME" != "$MM_HOME" ]]; then
+      echo "  ✓ mem-monitor plist written, not loaded: HOME is not this user's home ($MM_PLIST)"
+    else
+      MM_LC=${CCH_LAUNCHCTL:-launchctl}
+      "$MM_LC" bootout "gui/$(id -u)/$MM_LABEL" >/dev/null 2>&1 || true
+      if "$MM_LC" bootstrap "gui/$(id -u)" "$MM_PLIST"; then
+        echo "  ✓ mem-monitor (launchd agent $MM_LABEL; log: ~/.claude/logs/mem-monitor.log)"
+      else
+        echo "  ⚠ mem-monitor: launchctl bootstrap failed; agent file is $MM_PLIST"
+      fi
+    fi
+  fi
+else
+  echo "  - mem-monitor: macOS only, skipped"
+fi
+
 # Nothing reads the contract pin an older install wrote.
 rm -f ~/.claude/harness-contract.version
 

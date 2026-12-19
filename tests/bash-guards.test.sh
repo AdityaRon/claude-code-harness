@@ -908,4 +908,27 @@ for c in 'python3 ~/.claude/disk-space.py prune --apply x; rm -rf ~' 'rm -rf ~ #
 done
 
 echo ""
+echo "=== the reboot latch: this session's Bash and Monitor wait until Stop ==="
+RL="$HOME/.claude/state/reboot-latch"; mkdir -p "$RL"
+printf '%s\nthis Mac restarted at Sat Dec 19 01:00:50 2026 while this session was busy\n' "$(( $(date +%s) + 3600 ))" > "$RL/t"
+disp hooks "$(payload 'ls -la')"
+[[ "$(dec "$OUT")" == deny ]] && pass "an ordinary command, latched: deny" || fail "reboot latch deny" "$OUT"
+W=$(why "$OUT")
+[[ "$W" == *"this Mac restarted at Sat Dec 19 01:00:50 2026 while this session was busy"* && "$W" == *"ask the user before restarting"* \
+   && "$W" == *"$RL/t"* && "$W" == *"removed when the turn ends (Stop)"* ]] \
+  && pass "the deny says why, what to do, the latch and how it lifts" || fail "reboot deny text" "$W"
+[[ "$(audit_for deny bash-guards)" == 1 ]] && pass "and is audited under bash-guards" || fail "reboot deny audit" "$(cat "$CLAUDE_AUDIT_LOG")"
+disp hooks "$(jq -nc --arg d "$TMP/run" '{tool_name:"Monitor",tool_input:{command:"tail -f x.log"},cwd:$d,session_id:"t",tool_use_id:"toolu_M"}')"
+[[ "$(dec "$OUT")" == deny ]] && pass "Monitor too" || fail "reboot latch Monitor" "$OUT"
+disp hooks "$(jq -nc --arg d "$TMP/run" '{tool_name:"Bash",tool_input:{command:"ls"},cwd:$d,session_id:"other",tool_use_id:"toolu_O"}')"
+[[ "$(dec "$OUT")" == allow ]] && pass "another session: runs" || fail "reboot latch other session" "$OUT"
+printf '%s\nx\n' "$(( $(date +%s) - 5 ))" > "$RL/t"
+disp hooks "$(payload 'ls -la')"
+[[ "$(dec "$OUT")" == allow ]] && pass "expired: runs" || fail "reboot latch expired" "$OUT"
+printf 'not a time\n' > "$RL/t"
+disp hooks "$(payload 'ls -la')"
+[[ "$(dec "$OUT")" == allow ]] && pass "a latch it cannot read: runs (fails open)" || fail "reboot latch garbage" "$OUT"
+rm -rf "$RL"
+
+echo ""
 results

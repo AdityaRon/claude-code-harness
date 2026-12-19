@@ -23,6 +23,8 @@ bin/                     ← every file installed flat to ~/.claude by install.s
   memory-verify.sh  memory-fix.sh  memory-index.sh  memory-provenance.sh
   session-route.sh       ← which session owns this PR (docs/session-routing.md)
   relocate-clones.sh     ← moves a clone out of ~/Desktop, ~/Documents or ~/Downloads (docs/known-limitations.md)
+  mem-monitor.py         ← macOS launchd agent: watches the memory compressor, names the session behind the
+                           largest process, latches it, pauses it at 40% of the limit (docs/hooks.md)
   spend-report.py        ← what sessions, subagents and loop ticks cost, and what caused each context
                            rewrite (a lapsed cache TTL, a compaction), from local transcripts;
                            --max-rewrites alerts only on a cold or broken cache, not compactions

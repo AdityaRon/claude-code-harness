@@ -146,5 +146,26 @@ FAILED: tests/x.test.sh, 1 case(s); first: FAIL (expected=ask got=allow): one ca
   && pass "a red install names the failed suite and keeps its log under ~/.claude/logs" || fail "install red" "$(printf '%s\n' "$OUT" | tail -5)"
 
 echo ""
+echo "=== the memory monitor on macOS: not installed, silent, or its session-file fields gone; advisory ==="
+D2="$TMP/d2"; mkdir -p "$D2/tests"; cp doctor.sh "$D2/"; ln -s "$REPO/hooks" "$D2/hooks"; ln -s "$REPO/tools" "$D2/tools"
+printf '#!/usr/bin/env bash\necho "--- Results: 1 passed, 0 failed ---"\n' > "$D2/tests/a.test.sh"
+MH="$TMP/mh"; mkdir -p "$MH/Library/LaunchAgents" "$MH/state/mem-monitor"
+mmd() { HOME="$MH" CLAUDE_HARNESS_STATE="$MH/state" CCH_OS="$1" bash "$D2/doctor.sh" 2>&1; }
+OUT=$(mmd Darwin); RC=$?
+[[ "$OUT" == *"MEM-MONITOR: not installed (not counted above)"* && "$RC" == 0 ]] && pass "no plist: named, exit 0" || fail "not installed" "rc=$RC $OUT"
+: > "$MH/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist"
+OUT=$(mmd Darwin)
+[[ "$OUT" == *"MEM-MONITOR: installed but no heartbeat in 3 min"* ]] && pass "no heartbeat: named" || fail "no heartbeat" "$OUT"
+date +%s > "$MH/state/mem-monitor/heartbeat"; printf 'ok 3\n' > "$MH/state/mem-monitor/contract"
+OUT=$(mmd Darwin)
+[[ "$OUT" != *MEM-MONITOR* ]] && pass "alive, fields there: silent" || fail "alive" "$OUT"
+printf 'drift: status missing in 2 of 3 session files\n' > "$MH/state/mem-monitor/contract"
+OUT=$(mmd Darwin)
+[[ "$OUT" == *"MEM-MONITOR: Claude Code's session files changed shape, drift: status missing in 2 of 3"* ]] && pass "drift: named" || fail "drift" "$OUT"
+rm -f "$MH/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist"
+OUT=$(mmd Linux)
+[[ "$OUT" != *MEM-MONITOR* ]] && pass "Linux: nothing said" || fail "Linux" "$OUT"
+
+echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit $FAIL

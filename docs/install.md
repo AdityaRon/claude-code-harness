@@ -26,6 +26,7 @@ Updating a machine after that: [releases.md](releases.md#updating-a-machine).
   `config/skills.pin` names, verifies its commit and runs its `install.sh`
   (`bin/skills-sync.sh`). If that fetch fails, the installed skills stay as
   they were, the install says so and finishes, and `harness-update.sh` retries.
+- On macOS, installs the memory monitor (`bin/mem-monitor.py`) as a KeepAlive launchd agent, `~/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist`, booted out and bootstrapped again on each install so the new copy runs ([hooks.md](hooks.md#memory-kills-and-restarts)). A `HOME` that is not the user's own (a test's) gets the plist and no load. Linux skips it. `doctor.sh` says when it is not installed, has no heartbeat in 3 minutes, or finds Claude Code's session files changed shape. To remove it: `launchctl bootout gui/$(id -u)/com.claude-code-harness.mem-monitor`, then delete the plist.
 - Runs `doctor.sh` to verify every hook after install.
 - Removes from `~/.claude` a file deleted in a commit between the last install's and HEAD, when install wrote it and nothing uses it. All of these must hold: the clone is its own git repo; HEAD descends from the last install's commit; this install writes no file of that name in any case; the file is a plain file, not reached through a symlinked folder outside `~/.claude`, with the bytes it had at that commit; and nothing names its basename: a `*.json` at the top of `~/.claude`, `~/.claude.json`, the shell startup files (`~/.zshrc`, `~/.zprofile`, `~/.zshenv`, `~/.bashrc`, `~/.bash_profile`, `~/.profile`), any file under `~/.claude/commands` or `~/.claude/agents`, a `*.sh`, `*.py`, `*.md` or `*.toml` under `~/.claude` (outside projects/, logs/, jobs/, state/, todos/ and shell-snapshots/), `crontab -l` or `~/Library/LaunchAgents/*.plist`. The search is for text, so a path built at runtime, such as `$(echo old).sh`, is not found. Any other such file stays, and the report at the end names it with the reason, and for a name found, where. A first install, or one whose clone lacks the last install's commit, removes nothing. `harness.version` is written last, so an install that stops early reports and removes from the same commit next time.
 
@@ -95,6 +96,8 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
                              each memory index, then week over week from state/spend-weeks/;
                              no network, no prompt text, no dollar amounts
   relocate-clones.sh       ← moves a clone out of ~/Desktop, ~/Documents or ~/Downloads
+  mem-monitor.py           ← macOS: the launchd agent that watches the memory compressor, notifies,
+                             latches and, at 40% of its limit, pauses a session's runaway process
   harness-update.sh        ← moves this machine to the newest release
   harness-update.conf      ← with_cli=1 or 0, from --with-cli or --no-cli
   harness-src/             ← harness-update.sh's own clone, made on its first run
@@ -115,6 +118,7 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
     harness-update.log     ← scheduled update runs
     harness-update-doctor.log  ← the doctor run the last update was gated on
     install-doctor.log     ← the doctor run the last install.sh verified with
+    mem-monitor.log        ← the memory monitor's starts, alerts and pauses (macOS)
   transcripts/
     transcript_<trigger>_<ts>_<session>.jsonl  ← pre-compact backups: one per session, newest 20, 1000 MB
   state/
@@ -125,6 +129,13 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
     cli-upgraded                ← harness-update.sh's last CLI upgrade and the pids it cut off
     effort-high.migrated        ← the one-time move of an installed xhigh effortLevel to high has run
     local-settings.merged       ← the local-settings fragments install.sh last merged; harness-update.sh runs it again when they change
+    kill-latch/<session_id>     ← a memory kill for that session: tcc-check stops the turn, git-guard denies commit and push;
+                                  removed at Stop, expires after 6 h
+    reboot-latch/<session_id>   ← macOS: the machine restarted while that session was busy; bash-guards denies Bash and Monitor
+                                  until Stop, or 6 h
+    boot/<session_id>           ← the boot the session last started in, for session-start's restart check
+    session-status/<session_id> ← its status (busy, idle, ended), boot, name and cwd, copied by mem-monitor every 30 s
+    mem-monitor/                ← heartbeat, last-alert, and contract: whether the session-file fields it reads were there
   plans-html/
     plan-<ts>.html         ← rendered plan, opened in browser, newest 50 kept
 ```

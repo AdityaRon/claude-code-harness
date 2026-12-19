@@ -183,6 +183,71 @@ lacks "and no deleted-binary line" "binary is gone" "$OUT"
 rm -f "$BIN"
 
 echo ""
+echo "=== tcc-check: a SIGKILL or a memory monitor's latch stops the turn; text does not ==="
+export CLAUDE_HARNESS_STATE="$TMP/hstate"
+KLD="$CLAUDE_HARNESS_STATE/kill-latch"
+kp() {   # kp EVENT SID STDOUT|ERROR [TOOL]: rc and stderr of one payload
+  jq -nc --arg ev "$1" --arg s "$2" --arg o "$3" --arg t "${4:-Bash}" \
+    '{tool_name:$t, hook_event_name:$ev, tool_input:{command:"python3 -m pytest tests/mutants"}, cwd:"/w", session_id:$s}
+     + if $ev == "PostToolUseFailure" then {error:$o} else {tool_response:{stdout:$o, stderr:"", interrupted:false}} end' \
+    | bash hooks/tcc-check.sh 2>&1; echo "rc=$?"
+}
+OUT=$(kp PostToolUseFailure k1 $'Exit code 137\nKilled: 9')
+fires "Exit code 137: exit 2" "$OUT"
+has "says SIGKILL" "ended by SIGKILL (Exit code 137)" "$OUT"
+has "says do not re-run or commit, end the turn" "Do not re-run the command, its tests or mutants, and do not commit or push" "$OUT"
+has "names the latch" "$KLD/k1" "$OUT"
+[[ "$(sed -n 2p "$KLD/k1" 2>/dev/null)" == "tcc-check "* && "$(sed -n 3p "$KLD/k1")" == "Exit code 137 from: python3 -m pytest tests/mutants" ]] \
+  && pass "and writes it, for git-guard" || fail "137 latch" "$(cat "$KLD/k1" 2>&1)"
+fires "the latch: the next call in that session, a clean one, is told too" "$(kp PostToolUse k1 ok)"
+silent "another session: silent" "$(kp PostToolUse k2 ok)"
+silent "exit 137 only in the output's text: silent" "$(kp PostToolUseFailure k2 $'Exit code 1\nFAIL test_x: got=137')"
+silent "a 137 quoted in stdout: silent" "$(kp PostToolUse k2 '"error":"Exit code 137')"
+silent "Exit code 1370 is not 137" "$(kp PostToolUseFailure k2 'Exit code 1370')"
+silent "not a Bash call: silent" "$(kp PostToolUse k1 ok Read)"
+printf '%s\nmem-monitor 2026-12-19T00:47:00-0800\nMemory: the compressor holds 41%% of its limit. Largest process: pid 45288\n' "$(( $(date +%s) + 600 ))" > "$KLD/k3"
+OUT=$(kp PostToolUse k3 ok)
+fires "the monitor's latch: exit 2" "$OUT"
+has "says the monitor found it" "mem-monitor found the memory compressor near its limit" "$OUT"
+has "and quotes its alert" "mem-monitor's alert: Memory: the compressor holds 41% of its limit. Largest process: pid 45288" "$OUT"
+mkdir -p "$CLAUDE_HARNESS_STATE/mem-monitor"
+printf '%s\nMemory: pid 70245, 30.1 GiB\n' "$(( $(date +%s) - 120 ))" > "$CLAUDE_HARNESS_STATE/mem-monitor/last-alert"
+has "a 137 with a recent monitor alert: quotes it" "mem-monitor's last alert (2 min ago): Memory: pid 70245, 30.1 GiB" "$(kp PostToolUseFailure k4 'Exit code 137')"
+printf '%s\nmem-monitor x\nold\n' "$(( $(date +%s) - 1 ))" > "$KLD/k5"
+silent "an expired latch: silent" "$(kp PostToolUse k5 ok)"
+printf 'garbage\n' > "$KLD/k6"
+silent "a latch it cannot read: silent (fails open)" "$(kp PostToolUse k6 ok)"
+# Counted, not timed: with no latch on the machine, a result or a failure starts no
+# program and no subshell; with another session's latch, one jq. Shims log the
+# programs on lib.sh's PATH; subshells are the rises in BASH_SUBSHELL in a trace.
+XSH="$TMP/xshim" XLOG="$TMP/xlog"; mkdir -p "$XSH" "$TMP/xh"; cp -R hooks/. "$TMP/xh/"
+for n in jq date mkdir mv rm head iconv grep sed cat ps; do
+  r=$(command -v "$n" 2>/dev/null) || continue
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$n" "$XLOG" "$r" > "$XSH/$n"; chmod +x "$XSH/$n"
+done
+sed "s#^export PATH=\"#export PATH=\"$XSH:#" hooks/lib.sh > "$TMP/xh/lib.sh"
+xcount() {   # xcount EVENT: sets XE (programs), XW (which) and XS (subshells)
+  local o=ok; [[ $1 == PostToolUseFailure ]] && o=$'Exit code 1\nFAIL'
+  PL=$(jq -nc --arg ev "$1" --arg o "$o" '{tool_name:"Bash", hook_event_name:$ev, tool_input:{command:"make"}, cwd:"/w", session_id:"k9"}
+    + if $ev == "PostToolUseFailure" then {error:$o} else {tool_response:{stdout:$o, stderr:""}} end')
+  : > "$XLOG"
+  printf '%s' "$PL" | bash "$TMP/xh/tcc-check.sh" >/dev/null 2>&1
+  XE=$(wc -l < "$XLOG" | tr -d ' ') XW=$(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')
+  XS=$(printf '%s' "$PL" | PS4='+@${BASH_SUBSHELL}@ ' bash -x "$TMP/xh/tcc-check.sh" 2>&1 >/dev/null \
+    | sed -n 's/^+*@\([0-9]*\)@.*/\1/p' | awk 'BEGIN { p = 0 } { if ($1 > p) n += $1 - p; p = $1 } END { print n + 0 }')
+}
+mv "$KLD" "$KLD.aside"
+for ev in PostToolUse PostToolUseFailure; do
+  xcount "$ev"
+  [[ "$XE" == 0 && "$XS" == 0 ]] && pass "$ev, no latch on the machine: no program, no subshell" \
+    || fail "$ev, no latch: process count" "$XE programs ($XW), $XS subshells"
+done
+mv "$KLD.aside" "$KLD"
+xcount PostToolUse
+[[ "$XE" == 1 && "$XW" == *"1 jq"* ]] && pass "another session's latch: one jq, to read the session id" || fail "other session's latch: process count" "$XE programs ($XW)"
+unset CLAUDE_HARNESS_STATE
+
+echo ""
 echo "=== doctor.sh --hosts: lists the stale processes, exit 1; exit 0 when none ==="
 OUT=$(bash doctor.sh --hosts 2>&1); RC=$?
 [ "$RC" = 1 ] && pass "exit 1 with stale hosts" || fail "exit 1" "rc=$RC"
