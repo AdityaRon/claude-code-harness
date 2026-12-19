@@ -132,6 +132,11 @@ OUT=$(bash "$UPD" 2>&1)
 [[ "$OUT" == *"is not on the commit installed, unchanged"* ]] && [ "$(installs)" = $((N + 3)) ] \
   && pass "uncommitted changes in the clone: named, nothing run" || fail "fragment, clone dirty" "$OUT"
 git -C "$U" checkout -q -- README
+cp "$HV" "$TMP/hv.keep"; sed 's/^version=.*/&-dirty/' "$TMP/hv.keep" > "$HV"
+OUT=$(bash "$UPD" 2>&1)
+[[ "$OUT" == *"is not on the commit installed, unchanged"* ]] && [ "$(installs)" = $((N + 3)) ] \
+  && pass "an install recorded -dirty, clone clean on its commit: named, nothing run" || fail "fragment, dirty install" "$OUT"
+cp "$TMP/hv.keep" "$HV"
 mkfifo "$LS/pipe.json"; printf '{}\n' > "$LS/Z.json"; printf '{}\n' > "$LS/a.json"   # C order: Z first; en_US: a
 ( bash "$UPD" --fragments-digest > "$TMP/digest.c" ) & DP=$!
 for _ in $(seq 1 50); do kill -0 "$DP" 2>/dev/null || break; sleep 0.1; done
