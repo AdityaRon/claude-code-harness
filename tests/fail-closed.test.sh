@@ -123,6 +123,16 @@ done < <(jq -r '.hooks.PreToolUse[] | (if (.matcher // "") == "" then "(all)" el
   | .hooks[] | select(.async | not)
   | [$m, .command, (.onFailure // "unset")] | @tsv' config/settings.json)
 
+# Claude Code waits 10 minutes for a hook with no timeout. Outside PreToolUse a
+# synchronous hook only adds context or a notice, so one stuck there costs the
+# session that wait and gains nothing; the work Mac's /doctor counted 3 Stop
+# timeouts in 43 runs (2026-12-19). PreToolUse guards fail closed instead.
+echo ""
+echo "=== Every synchronous hook outside PreToolUse carries a timeout ==="
+NOTIME=$(jq -r '.hooks | to_entries[] | select(.key != "PreToolUse") | .key as $e
+  | .value[] | .hooks[] | select((.async | not) and (.timeout == null)) | "\($e) \(.command)"' config/settings.json)
+[[ -z "$NOTIME" ]] && { echo "  OK"; PASS=$((PASS+1)); } || { echo "  FAIL, no timeout: ${NOTIME//$'\n'/; }"; FAIL=$((FAIL+1)); }
+
 # A monitor runs a shell command for up to 30 minutes, so it meets every Bash guard.
 echo ""
 echo "=== Every PreToolUse hook on Bash also fires on Monitor ==="

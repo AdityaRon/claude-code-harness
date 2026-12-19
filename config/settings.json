@@ -284,15 +284,15 @@
       },
       {
         "matcher": "Write|Edit|MultiEdit",
-        "hooks": [{ "type": "command", "command": "~/.claude/hooks/memory-lint.sh" }]
+        "hooks": [{ "type": "command", "command": "~/.claude/hooks/memory-lint.sh", "timeout": 10 }]
       },
       {
         "matcher": "Edit|MultiEdit|Write",
-        "hooks": [{ "type": "command", "command": "~/.claude/hooks/comment-budget.sh" }]
+        "hooks": [{ "type": "command", "command": "~/.claude/hooks/comment-budget.sh", "timeout": 10 }]
       },
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "~/.claude/hooks/tcc-check.sh" }]
+        "hooks": [{ "type": "command", "command": "~/.claude/hooks/tcc-check.sh", "timeout": 10 }]
       }
     ],
     "PostToolUseFailure": [
@@ -302,7 +302,7 @@
       },
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "~/.claude/hooks/tcc-check.sh" }]
+        "hooks": [{ "type": "command", "command": "~/.claude/hooks/tcc-check.sh", "timeout": 10 }]
       }
     ],
     "PermissionDenied": [
@@ -314,7 +314,7 @@
     "PostModelSwitch": [
       {
         "matcher": "",
-        "hooks": [{ "type": "command", "command": "~/.claude/hooks/audit.sh" }]
+        "hooks": [{ "type": "command", "command": "~/.claude/hooks/audit.sh", "timeout": 10 }]
       }
     ],
     "ConfigChange": [
@@ -345,7 +345,7 @@
       },
       {
         "matcher": "",
-        "hooks": [{ "type": "command", "command": "~/.claude/hooks/memory-lint-stop.sh" }]
+        "hooks": [{ "type": "command", "command": "~/.claude/hooks/memory-lint-stop.sh", "timeout": 10 }]
       }
     ],
     "SubagentStop": [
