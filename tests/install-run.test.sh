@@ -253,6 +253,10 @@ grep -qxF 'Bash(kubectl * delete *)' <<<"$ASK" && grep -qxF 'Bash(my-ask *)' <<<
   && grep -qF 'local-settings/autobad.json skipped: not a list of strings: autoMode.allow.' <<<"$OUT" \
   && grep -qF 'local-settings/auto.json (0 rules, 1 autoMode entries)' <<<"$OUT" && ! grep -qxF 'Bash(auto-bad-ok:*)' <<<"$ALLOW" \
   && pass "an autoMode fragment lands with \$defaults first; one with a non-string entry is skipped whole" || fail "autoMode fragments" "$(jq -c .autoMode "$S")"
+M="$HOME/.claude/state/local-settings.merged"
+[ -s "$M" ] && [ "$(cat "$M")" = "$(bash "$REPO/bin/harness-update.sh" --fragments-digest)" ] \
+  && grep -q '^broken.json ' "$M" && ! grep -q '^odd.json' "$M" \
+  && pass "the install records the fragment set harness-update.sh compares, a skipped one included" || fail "fragment marker" "$(cat "$M" 2>&1)"
 [[ -x "$HOME/.claude/net-allowlist.sh" ]] \
   && pass "net-allowlist.sh installed" || fail "net-allowlist.sh installed" "missing"
 N1=$(jq '.permissions.allow | length' "$S")

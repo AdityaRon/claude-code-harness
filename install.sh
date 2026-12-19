@@ -124,6 +124,9 @@ SOURCE="$REPO/config/settings.json"
 # add rules but never change the mode, hooks or anything else; the guards still
 # run first.
 LOCAL_SETTINGS=~/.claude/local-settings
+# The fragment set, taken before the merge reads it: one saved during this run is
+# then missing from the record, so harness-update.sh merges it on its next run.
+FRAG_SET=$(bash "$REPO/bin/harness-update.sh" --fragments-digest 2>/dev/null) || FRAG_SET=$'\n'
 if compgen -G "$LOCAL_SETTINGS/*.json" >/dev/null && command -v jq &>/dev/null; then
   COMBINED=$(mktemp)
   cp "$SOURCE" "$COMBINED"
@@ -226,6 +229,11 @@ else
 fi
 touch "$EFFORT_MARK"
 [[ -n "${COMBINED:-}" ]] && rm -f "$COMBINED"
+# The set merged above: harness-update.sh runs this script again when it changes,
+# so a fragment saved on a machine already on the newest tag is merged. A set
+# that could not be read is no record, and the next run merges again.
+if [[ "$FRAG_SET" == $'\n' ]]; then rm -f ~/.claude/state/local-settings.merged
+else printf '%s' "$FRAG_SET" > ~/.claude/state/local-settings.merged; fi
 
 # One backup per run and nothing removed them: 45 on one machine by 2026-10-16.
 KEEP=${CCH_KEEP_BACKUPS:-10}

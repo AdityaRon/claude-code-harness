@@ -45,6 +45,10 @@ What `install.sh` does with a value you set:
 CLIs): put them in `~/.claude/local-settings/<name>.json`. Every install folds
 each file's `permissions.allow`, `.ask` and `.deny`, and its `autoMode` lists
 (below), into the merge and reads nothing else from it, so a fragment cannot change the mode, hooks or status line.
+After saving or changing one, run `bash ~/.claude/harness-update.sh`: on the newest
+release it runs install.sh again from that release, and its scheduled run does the
+same. A rule you delete from a fragment stays in `settings.json`, since the merge
+never removes an allow rule; delete it there too.
 A repo that ships your work skills can keep its fragment and symlink it in:
 ```json
 { "permissions": { "allow": ["Bash(~/.claude/skills/my-tool/run.sh:*)", "Bash(tsh status:*)"] } }
