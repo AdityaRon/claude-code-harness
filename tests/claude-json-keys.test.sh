@@ -176,6 +176,14 @@ hint_is "env-guard: \${HOME} spelling"             yes env-guard.sh Bash '{"comm
 hint_is "env-guard: \"\$HOME\" quoted"              yes env-guard.sh Bash '{"command":"cat \"$HOME\"/.claude.json"}'
 hint_is "env-guard: the expanded path, any case"  yes env-guard.sh Bash "{\"command\":\"cat $H/.claude.json\"}"
 hint_is "env-guard: the .backup copy, then the file" yes env-guard.sh Bash '{"command":"cat ~/.claude.json.backup; cat ~/.claude.json"}'
+hint_is "env-guard: the .backup copy, then the file on the next line" yes env-guard.sh Bash \
+  "$(jq -nc --arg c "$(printf 'cat ~/.claude.json.backup\ncat ~/.claude.json')" '{command:$c}')"
+hint_is "env-guard: \"\${HOME}\" quoted"            yes env-guard.sh Bash '{"command":"cat \"${HOME}\"/.claude.json"}'
+SECONDS=0
+hint_is "env-guard: an 80 KB command naming the file" yes env-guard.sh Bash \
+  "$(jq -nc --arg c "echo $(printf 'a %.0s' $(seq 40000))"$'\n'"cat ~/.claude.json" '{command:$c}')"
+if (( SECONDS < 10 )); then pass "and it took under 10 s (a quadratic hint check took 56)"
+else fail "and it took under 10 s (a quadratic hint check took 56)" "${SECONDS} s"; fi
 hint_is "env-guard: another file denied, the home file only named" no env-guard.sh Bash '{"command":"cat ~/.netrc; ls -l ~/.claude.json"}'
 hint_is "env-guard: a secret variable, the home file only named"   no env-guard.sh Bash '{"command":"echo $GITHUB_TOKEN; ls ~/.claude.json"}'
 hint_is "env-guard: a project's file read, the home file only named" no env-guard.sh Bash '{"command":"cat repo/.claude.json && ls ~/.claude.json"}'
