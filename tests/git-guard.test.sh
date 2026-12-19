@@ -868,6 +868,20 @@ printf '%s\nx\ny\n' "$(( $(date +%s) - 5 ))" > "$CLAUDE_HARNESS_STATE/kill-latch
 latched "an expired latch: commit runs"       allow "git commit -m x"
 printf 'garbage\n' > "$CLAUDE_HARNESS_STATE/kill-latch/k1"
 latched "a latch it cannot read: fails open"  allow "git commit -m x"
+# A subagent's call carries the parent's session_id and its own agent_id: denied,
+# but its deny told only the subagent, so it leaves the latch for latch-lift to tell.
+for h in "$HOOK" hooks/bash-guards.sh; do
+  printf '%s\nmem-monitor x\nMemory: pid 1\n' "$(( $(date +%s) + 3600 ))" > "$CLAUDE_HARNESS_STATE/kill-latch/k1"
+  out=$(jq -nc '{tool_name:"Bash", tool_input:{command:"git commit -m x"}, session_id:"k1", agent_id:"a1b2c3", agent_type:"Explore"}' | bash "$h" 2>/dev/null)
+  if [[ "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // "allow"' 2>/dev/null)" == deny \
+        && "$(grep -c '^armed$' "$CLAUDE_HARNESS_STATE/kill-latch/k1")" == 0 ]]; then
+    echo "  OK: a subagent's commit while latched ($h): denied, the latch left unarmed"; PASS=$((PASS+1))
+  else echo "  FAIL: subagent commit ($h)  [$out] $(cat "$CLAUDE_HARNESS_STATE/kill-latch/k1")"; FAIL=$((FAIL+1)); fi
+done
+latched "the main session's commit: denied"   deny  "git commit -m x"
+[[ "$(grep -c '^armed$' "$CLAUDE_HARNESS_STATE/kill-latch/k1")" == 1 ]] \
+  && { echo "  OK: and that deny arms it"; PASS=$((PASS+1)); } || { echo "  FAIL: main arms  [$(cat "$CLAUDE_HARNESS_STATE/kill-latch/k1")]"; FAIL=$((FAIL+1)); }
+rm -f "$CLAUDE_HARNESS_STATE/kill-latch/k1"
 unset CLAUDE_HARNESS_STATE
 
 echo ""

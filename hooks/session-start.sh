@@ -365,13 +365,11 @@ if [[ -f "$DISK_STAMP" ]] && in_budget disk-warning; then
   fi
   # memory-lint's pending lists (hooks/memory-lint-stop.sh clears them at Stop). A
   # turn that ended by interrupt never reaches Stop, so its list stays: once per
-  # measurement, one detached find removes the ones a day old, and kill and reboot
-  # latches past their 6 h (on a machine without mem-monitor, nothing else does).
+  # measurement, one detached find removes the ones a day old.
   if (( D_AT > 0 )) && [[ -d "$STATE_DIR/lint-pending" ]] && claim "$STATE_DIR/lint-pending-prune" "$D_AT"; then
     ( find "$STATE_DIR/lint-pending" -type f -mtime +0 -delete
       find "$STATE_DIR/handoffs" -type f -mtime +90 -delete
-      find "$HSTATE/boot" "$HSTATE/session-status" -type f -mtime +30 -delete
-      find "$HSTATE/kill-latch" "$HSTATE/reboot-latch" -type f -mmin +360 -delete ) >/dev/null 2>&1 &
+      find "$HSTATE/boot" "$HSTATE/session-status" -type f -mtime +30 -delete ) >/dev/null 2>&1 &
   fi
   D_GL=${CLAUDE_GUARD_P90_WARN_MS:-1000}
   [[ "$D_GL" =~ ^[0-9]{1,7}$ ]] || D_GL=1000
@@ -397,6 +395,15 @@ TIMING_LOG=$(expand_tilde "${CLAUDE_GUARD_TIMING_LOG:-$HOME/.claude/logs/guard-t
 if [[ -f "$TIMING_LOG" ]] && in_budget guard-timing; then
   ( [[ -n "$(find "$TIMING_LOG" -size +10240k 2>/dev/null)" ]] && mv -f "$TIMING_LOG" "$TIMING_LOG.1" ) >/dev/null 2>&1 &
 fi
+
+# --- kill and reboot latches past their 6 h --------------------------------------
+# Every start, outside the budget, since without mem-monitor nothing else removes
+# them: a glob, and one detached find only when either folder holds a file.
+for _l in "$HSTATE"/kill-latch/* "$HSTATE"/reboot-latch/*; do
+  [[ -e "$_l" ]] || continue
+  ( find "$HSTATE/kill-latch" "$HSTATE/reboot-latch" -type f -mmin +360 -delete ) >/dev/null 2>&1 &
+  break
+done
 
 # Resume-drift detection. Only meaningful for source=resume, and only when
 # jq and a prior snapshot both exist.

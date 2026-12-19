@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests for hooks/latch-lift.sh (UserPromptSubmit): a latch the model was told of
 # (an `armed` line) goes at the next prompt; an unarmed one is armed and kept for
-# the turn, so a reboot latch outlives the prompt that resumes its session. With
-# no latch the hook starts no program and no subshell.
+# the turn, so a reboot latch outlives the prompt that resumes its session; arming
+# a kill latch tells the model on stdout. With no latch the hook starts no program
+# and no subshell, and leaves the payload unread.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 PASS=0; FAIL=0
@@ -33,18 +34,43 @@ printf '%s\ntcc-check 2026-12-19T08:47:30Z\nExit code 137 from: pytest\narmed\n'
 [[ "$(prompt p1)" == "rc=0" ]] && pass "an armed kill latch: exit 0, silent" || fail "armed kill latch" "output"
 gone "an armed kill latch (tcc-check told the model): lifted" "$KL/p1"
 printf '%s\nmem-monitor 2026-12-19T00:47:00-0800\nMemory: pid 45288\n' "$FUTURE" > "$KL/p2"
-prompt p2 >/dev/null
+OUT=$(prompt p2)
 kept "a monitor latch no hook has told the model of: kept for this turn" "$KL/p2"
 [[ "$(sed -n 4p "$KL/p2")" == armed ]] && pass "and armed" || fail "armed by the prompt" "$(cat "$KL/p2")"
-prompt p2 >/dev/null
+# The arming step is the telling: stdout is the model's context.
+[[ "$OUT" == "memory-stop: mem-monitor found a process in this session's work"*"(2026-12-19T00:47:00-0800)"* ]] \
+  && pass "and the prompt that arms it tells the model, on stdout" || fail "armed untold" "[$OUT]"
+[[ "$OUT" == *"do not commit, push or merge this turn: git-guard denies"*"$KL/p2 exists"* && "$OUT" == *"mem-monitor's alert: Memory: pid 45288"* \
+   && "$OUT" == *"lifts at the user's next prompt"* && "$OUT" == *$'\nrc=0' ]] \
+  && pass "with what not to do, the latch, the monitor's alert, and exit 0" || fail "notice text" "[$OUT]"
+OUT=$(prompt p2)
 gone "the next prompt lifts it" "$KL/p2"
+[[ "$OUT" == "rc=0" ]] && pass "and says nothing then" || fail "lift is silent" "[$OUT]"
+# A subagent's 137: tcc-check told the subagent and left the latch unarmed.
+printf '%s\ntcc-check 2026-12-19T08:47:30Z\nExit code 137 from: python3 -m pytest\n' "$FUTURE" > "$KL/p7"
+OUT=$(prompt p7)
+[[ "$OUT" == "memory-stop: a command in this session was ended by SIGKILL (Exit code 137 from: python3 -m pytest; tcc-check 2026-12-19T08:47:30Z)"* \
+   && "$(sed -n 4p "$KL/p7")" == armed ]] \
+  && pass "a 137 only a subagent was told of: armed, and the main model told" || fail "subagent 137" "[$OUT] $(cat "$KL/p7")"
+[[ "$OUT" != *"mem-monitor's alert"* ]] && pass "with no monitor alert quoted" || fail "137 quotes an alert" "[$OUT]"
+rm -f "$KL/p7"
+printf '%s\nmem-monitor 2026-12-19T00:47:00-0800\nMemory: pid 1\n' "$(( $(date +%s) - 5 ))" > "$KL/p8"
+OUT=$(prompt p8)
+[[ "$OUT" == "rc=0" && ! -e "$KL/p8" ]] && pass "an unarmed latch past its 6 h: removed, not told" || fail "expired untold" "[$OUT] $(cat "$KL/p8" 2>&1)"
+printf 'garbage\nmem-monitor x\ny\n' > "$KL/p8"
+OUT=$(prompt p8)
+[[ "$OUT" == "rc=0" && "$(cat "$KL/p8")" == $'garbage\nmem-monitor x\ny' ]] \
+  && pass "a latch it cannot read: not told, not armed (git-guard ignores it too)" || fail "garbage latch" "[$OUT] $(cat "$KL/p8")"
+rm -f "$KL/p8"
 
 echo ""
 echo "=== the reboot latch outlives the prompt that resumes its session ==="
 # As session-start.sh writes it (tests/session-start.test.sh checks the shape).
 printf '%s\nthis Mac restarted at Sat Dec 19 01:00:50 2026 while this session was busy\n' "$FUTURE" > "$RL/p3"
-prompt p3 "continue" >/dev/null
+OUT=$(prompt p3 "continue")
 kept "the resuming prompt keeps it: this turn's Bash is held" "$RL/p3"
+[[ "$OUT" == "rc=0" && "$(sed -n 3p "$RL/p3")" == armed ]] \
+  && pass "armed silently: session-start told the model" || fail "reboot latch arming" "[$OUT] $(cat "$RL/p3")"
 prompt p3 "yes, restart the tests" >/dev/null
 gone "the user's answer lifts it" "$RL/p3"
 
@@ -62,25 +88,39 @@ jq -nc --arg p "$(printf '%0300000d' 0)" '{prompt:$p, hook_event_name:"UserPromp
 gone "a 300 KB prompt before the session id: read whole, the latch lifted" "$KL/p5"
 
 echo ""
-echo "=== counted: no latch starts no program and no subshell; a lift starts one rm ==="
+echo "=== counted: no latch starts no program and no subshell, and leaves the payload unread; a lift starts one rm ==="
 XSH="$TMP/xshim" XLOG="$TMP/xlog"; mkdir -p "$XSH"
 for n in jq date mkdir mv rm head cat sed grep tr; do
   r=$(command -v "$n" 2>/dev/null) || continue
   printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$n" "$XLOG" "$r" > "$XSH/$n"; chmod +x "$XSH/$n"
 done
-xcount() {   # xcount SID: XE programs, XW which, XS subshells
-  local pl; pl=$(jq -nc --arg s "$1" '{session_id:$s, hook_event_name:"UserPromptSubmit", prompt:"x"}')
+xcount() {   # xcount SID: XE programs, XW which, XS subshells, XR the trace's reads of stdin
+  local pl tr; pl=$(jq -nc --arg s "$1" '{session_id:$s, hook_event_name:"UserPromptSubmit", prompt:"x"}')
   : > "$XLOG"
   printf '%s' "$pl" | PATH="$XSH:$PATH" bash "$HOOK" >/dev/null 2>&1
   XE=$(wc -l < "$XLOG" | tr -d ' ') XW=$(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')
-  XS=$(printf '%s' "$pl" | PS4='+@${BASH_SUBSHELL}@ ' bash -x "$HOOK" 2>&1 >/dev/null \
-    | sed -n 's/^+*@\([0-9]*\)@.*/\1/p' | awk 'BEGIN { p = 0 } { if ($1 > p) n += $1 - p; p = $1 } END { print n + 0 }')
+  tr=$(printf '%s' "$pl" | PS4='+@${BASH_SUBSHELL}@ ' bash -x "$HOOK" 2>&1 >/dev/null)
+  XS=$(printf '%s\n' "$tr" | sed -n 's/^+*@\([0-9]*\)@.*/\1/p' | awk 'BEGIN { p = 0 } { if ($1 > p) n += $1 - p; p = $1 } END { print n + 0 }')
+  XR=$(printf '%s\n' "$tr" | grep -c "^+*@[0-9]*@ read -r -d ''")
 }
+rm -f "$KL"/* "$RL"/*
 xcount p6
-[[ "$XE" == 0 && "$XS" == 0 ]] && pass "no latch: no program, no subshell" || fail "no latch: process count" "$XE programs ($XW), $XS subshells"
+[[ "$XE" == 0 && "$XS" == 0 ]] && pass "no latch on the machine: no program, no subshell" || fail "no latch: process count" "$XE programs ($XW), $XS subshells"
+[[ "$XR" == 0 ]] && pass "and the payload is not read" || fail "no latch: payload read" "$XR reads"
+printf '%s\nx\narmed\n' "$FUTURE" > "$RL/other"
+xcount p6
+[[ "$XE" == 0 && "$XS" == 0 && "$XR" == 1 ]] && pass "another session's latch: the payload read, still no program" \
+  || fail "other's latch: count" "$XE programs ($XW), $XS subshells, $XR reads"
+rm -f "$RL/other"
+printf '%s\nx\n' "$FUTURE" > "$RL/p6"
+xcount p6
+[[ "$XE" == 0 && "$XS" == 0 ]] && pass "arming a reboot latch: no program, no subshell" || fail "arming: process count" "$XE programs ($XW), $XS subshells"
+rm -f "$RL/p6"
 printf '%s\nx\n' "$FUTURE" > "$KL/p6"
 xcount p6
-[[ "$XE" == 0 && "$XS" == 0 ]] && pass "arming a latch: no program, no subshell" || fail "arming: process count" "$XE programs ($XW), $XS subshells"
+if [[ -n "$(bash -c 'echo ${EPOCHSECONDS:-}')" ]]; then XT=0; else XT=1; fi   # bash 3.2 has no clock but date
+[[ "$XE" == "$XT" && "$XS" -le "$XT" && ( "$XT" == 0 || "$XW" == " 1 date " ) ]] \
+  && pass "arming and telling a kill latch: $XT date (bash 3.2 only), nothing else" || fail "telling: process count" "$XE programs ($XW), $XS subshells"
 printf '%s\nx\narmed\n' "$FUTURE" > "$KL/p6"
 : > "$XLOG"; jq -nc '{session_id:"p6", prompt:"x"}' | PATH="$XSH:$PATH" bash "$HOOK" >/dev/null 2>&1
 [[ "$(cat "$XLOG")" == rm ]] && pass "lifting one: one rm" || fail "lifting: process count" "$(tr '\n' ' ' < "$XLOG")"

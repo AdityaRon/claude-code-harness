@@ -176,15 +176,33 @@ STALE=$(stale_hosts)
 # The memory monitor (bin/mem-monitor.py), a launchd agent on macOS: installed unless
 # turned off, alive (it stamps its heartbeat every 30 s), reading the compressor's
 # gauges, and the session-file fields it reads still there. Advisory, as above.
-# CLAUDE_HARNESS_STATE and CCH_OS are the test seams.
+# CLAUDE_HARNESS_STATE, CCH_OS and CCH_MM_PYTHON are the test seams. Not installed, or
+# no heartbeat: it says whether its python can run (the same check as install.sh's).
+mm_python_why() {
+  if [[ ! -x "$MM_PY" ]]; then echo "there is no $MM_PY"
+  elif ! xcode-select -p >/dev/null 2>&1; then echo "xcode-select -p fails, so $MM_PY is the Command Line Tools' stub"
+  elif ! "$MM_PY" -c 1 >/dev/null 2>&1; then echo "$MM_PY -c 1 fails"
+  fi
+}
 if [[ "${CCH_OS:-$(uname -s)}" == Darwin && ! -e "$HOME/.claude/state/mem-monitor.off" ]]; then
-  MM_STATE=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}
+  MM_STATE=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state} MM_PY=${CCH_MM_PYTHON:-/usr/bin/python3}
   MM_C=$(head -1 "$MM_STATE/mem-monitor/contract" 2>/dev/null)
   MM_G=$(sed -n 2p "$MM_STATE/mem-monitor/heartbeat" 2>/dev/null)
+  MM_FIX="xcode-select --install, then bash install.sh"
   if [[ ! -f "$HOME/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist" ]]; then
-    echo "MEM-MONITOR: not installed (not counted above): bash install.sh adds the launchd agent; bash install.sh --uninstall-mem-monitor keeps it off"
+    MM_WHY=$(mm_python_why)
+    if [[ -n "$MM_WHY" ]]; then
+      echo "MEM-MONITOR: not installed, since $MM_WHY (not counted above): $MM_FIX"
+    else
+      echo "MEM-MONITOR: not installed (not counted above): bash install.sh adds the launchd agent; bash install.sh --uninstall-mem-monitor keeps it off"
+    fi
   elif [[ -z "$(find "$MM_STATE/mem-monitor/heartbeat" -mmin -3 2>/dev/null)" ]]; then
-    echo "MEM-MONITOR: installed but no heartbeat in 3 min (not counted above): launchctl print gui/$(id -u)/com.claude-code-harness.mem-monitor; log: ~/.claude/logs/mem-monitor.log"
+    MM_WHY=$(mm_python_why)
+    if [[ -n "$MM_WHY" ]]; then
+      echo "MEM-MONITOR: installed but no heartbeat in 3 min, since $MM_WHY (not counted above): $MM_FIX"
+    else
+      echo "MEM-MONITOR: installed but no heartbeat in 3 min (not counted above): launchctl print gui/$(id -u)/com.claude-code-harness.mem-monitor; log: ~/.claude/logs/mem-monitor.log"
+    fi
   elif [[ "$MM_G" == "gauges not read" ]]; then
     echo "MEM-MONITOR: running but its last poll could not read the compressor's gauges, so it cannot alert (not counted above): python3 ~/.claude/mem-monitor.py --bench"
   elif [[ "$MM_C" == drift:* ]]; then

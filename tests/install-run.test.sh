@@ -25,6 +25,8 @@ mkdir -p "$HOME/.claude/rules"
 mkdir -p "$TMP/bin"; printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TMP/launchctl.log" > "$TMP/bin/launchctl"; chmod +x "$TMP/bin/launchctl"
 # And a python3 that is not /usr/bin/python3, as a pyenv shim would be: the plist must not pin it.
 printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v python3)" > "$TMP/bin/python3"; chmod +x "$TMP/bin/python3"
+# And an xcode-select that says the Command Line Tools are there, on any OS, until $TMP/xs.fail exists.
+printf '#!/bin/sh\n[ -e "%s" ] && exit 2\necho /Library/Developer/CommandLineTools\n' "$TMP/xs.fail" > "$TMP/bin/xcode-select"; chmod +x "$TMP/bin/xcode-select"
 export PATH="$TMP/bin:$PATH"
 
 # A machine-local rule, and a stray file the installer has never heard of.
@@ -363,6 +365,28 @@ OUT9=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_SKIP_S
 [[ ! -e "$MMP" && "$(cat "$TMP/launchctl.log" 2>/dev/null)" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor" ]] \
   && pass "a marker written by hand: the next install boots the agent out and deletes it" || fail "marker by hand" "[$(cat "$TMP/launchctl.log" 2>&1)] $(grep mem-monitor <<<"$OUT9")"
 rm -f "$HOME/.claude/state/mem-monitor.off"
+
+echo ""
+echo "=== mem-monitor: a python that cannot run (the Command Line Tools' stub) is no agent ==="
+# CCH_MM_PYTHON stands in for /usr/bin/python3: it logs each run, and fails while $TMP/py.fail exists.
+printf '#!/bin/sh\necho "$*" >> "%s"\n[ -e "%s" ] && exit 1\nexit 0\n' "$TMP/py.calls" "$TMP/py.fail" > "$TMP/mmpy"; chmod +x "$TMP/mmpy"
+mmi() { (cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_MM_PYTHON="$TMP/mmpy" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); }
+rm -f "$TMP/launchctl.log" "$TMP/py.calls"
+OUT10=$(mmi); RC=$?
+[[ "$RC" == 0 && -e "$MMP" && "$(cat "$TMP/py.calls" 2>/dev/null)" == "-c 1" ]] && grep -qF "<string>$TMP/mmpy</string>" "$MMP" \
+  && pass "a python that runs (-c 1): the agent is installed with it" || fail "python runs" "rc=$RC [$(cat "$TMP/py.calls" 2>&1)] $(grep mem-monitor <<<"$OUT10")"
+rm -f "$TMP/launchctl.log" "$TMP/py.calls"; : > "$TMP/xs.fail"
+OUT11=$(mmi); RC=$?
+[[ "$RC" == 0 && ! -e "$MMP" && "$(cat "$TMP/launchctl.log" 2>/dev/null)" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor" ]] \
+  && grep -qF "⚠ mem-monitor: not installed, since xcode-select -p fails, so $TMP/mmpy is the Command Line Tools' stub. xcode-select --install, then re-run install.sh" <<<"$OUT11" \
+  && pass "xcode-select -p fails: the earlier agent booted out and deleted, nothing bootstrapped, and it says why" \
+  || fail "no CLT" "rc=$RC [$(cat "$TMP/launchctl.log" 2>&1)] $(grep mem-monitor <<<"$OUT11")"
+[[ ! -e "$TMP/py.calls" ]] && pass "and the stub never ran (it would offer to install the tools)" || fail "stub ran" "$(cat "$TMP/py.calls")"
+rm -f "$TMP/xs.fail" "$TMP/launchctl.log"; : > "$TMP/py.fail"
+OUT12=$(mmi); RC=$?
+[[ "$RC" == 0 && ! -e "$MMP" && ! -s "$TMP/launchctl.log" ]] && grep -qF "not installed, since $TMP/mmpy -c 1 fails" <<<"$OUT12" \
+  && pass "python -c 1 fails: not installed, and it says why" || fail "python -c 1 fails" "rc=$RC [$(cat "$TMP/launchctl.log" 2>&1)] $(grep mem-monitor <<<"$OUT12")"
+rm -f "$TMP/py.fail" "$TMP/py.calls" "$TMP/launchctl.log"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

@@ -135,12 +135,19 @@ has "an inherited id, no claude above it (tmux, Bazel): alerted, named by its en
 nolatch "but not latched"
 printf '%s\n' $'9200040\t1\t900000000\tclaude\t-\tclaude' $'9200020\t9200040\t30000000000\tpython3\tS1\tpython3 -m pytest' > "$P"
 OUT=$(mon)
-has "under a claude with no session file: named by its environment" "(S1) by its environment only" "$OUT"
+has "under a claude with no session file: named by its environment, and says which case" \
+  "(S1) by its environment only, under Claude Code pid 9200040, which has no session file" "$OUT"
+lacks "not that no claude is above it" "no live Claude Code process above it" "$OUT"
 nolatch "and not latched"
 printf '%s\n' $'9200000\t1\t900000000\tclaude\t-\tclaude' $'9200020\t9200000\t30000000000\tpython3\tS1\tpython3 -m pytest' > "$P"
 OUT=$(mon)
-has "an id other than its claude's session (S7): named by its environment" "(S1) by its environment only" "$OUT"
+has "an id other than its claude's session (S7, as after /clear): named by its environment, and the live one named" \
+  "(S1) by its environment only, under Claude Code pid 9200000, which runs session chain (S7)" "$OUT"
+lacks "not that no claude is above it" "no live Claude Code process above it" "$OUT"
 nolatch "and neither session latched"
+printf '%s\n' $'9200040\t1\t900000000\tclaude\t-\tclaude' $'9200020\t9200040\t30000000000\tpython3\t-\tpython3 -m pytest' > "$P"
+has "no id, under a claude with no session file: says so" \
+  "no Claude Code session (under Claude Code pid 9200040, which has no session file)" "$(mon)"
 
 echo ""
 echo "=== a state write that fails every time stops neither the poll nor the alert ==="
@@ -161,6 +168,24 @@ printf 'compressed=x\n' > "$G"
 mon >/dev/null
 eq "a gauge it cannot read: the heartbeat says so, for doctor.sh" "gauges not read" "$(line "$S/mem-monitor/heartbeat" 2)"
 rm -f "$S/kill-latch/S1"
+
+echo ""
+echo "=== a disk that cannot take a byte: the log, latch and status writes fail, the notification goes out ==="
+# ulimit -f 0 stands in for a full disk: every write to a regular file fails
+# (EFBIG; python ignores SIGXFSZ). The stub notify.sh lifts its own soft limit to
+# record the call. Three polls: the monitor lives through its own failed writes.
+NH="$TMP/nhooks"; mkdir -p "$NH"
+printf '#!/bin/bash\nulimit -S -f unlimited 2>/dev/null\ncat > "%s"\n' "$TMP/notified" > "$NH/notify.sh"
+work 30000000000; gauges 12; rm -f "$TMP/notified" "$S/kill-latch/S1"
+( ulimit -S -f 0
+  bounded 30 python3 "$MM" --state "$S" --sessions "$SS" --hooks "$NH" --gauges "$G" --procs "$P" \
+    --boot-id BOOT2 --dry-run --polls 3 --sleep 0.05 > "$TMP/full.log" 2>&1 )
+RC=$?
+has "the monitor's log cannot grow: notify.sh still called at 12%" "pid 9200020" "$(cat "$TMP/notified" 2>/dev/null)"
+eq "and it ran its three polls to the end, exit 0 (the unswallowed error was 120)" 0 "$RC"
+[[ ! -s "$TMP/full.log" ]] && pass "nothing reached the log" || fail "full disk: the limit did not hold" "$(head -c 300 "$TMP/full.log")"
+eq "no half-written latch left beside the latch" "" "$(ls "$S/kill-latch" 2>/dev/null | grep -v '^S1$')"
+rm -f "$S/kill-latch/"* "$TMP/notified" "$TMP/full.log"
 
 echo ""
 echo "=== attribution: the parent chain up to a claude process, its session file; and none ==="

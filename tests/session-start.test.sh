@@ -520,24 +520,30 @@ check_eq "and the measurement is recorded as warned" "$(sed -n 's/^measured=//p'
 mkdir -p "$CLAUDE_STATE_DIR/lint-pending"
 printf '1 /x/memory/a.md\n' > "$CLAUDE_STATE_DIR/lint-pending/old-session"; touch -t "$(date -v-2d +%Y%m%d%H%M 2>/dev/null || date -d '2 days ago' +%Y%m%d%H%M)" "$CLAUDE_STATE_DIR/lint-pending/old-session"
 printf '1 /x/memory/b.md\n' > "$CLAUDE_STATE_DIR/lint-pending/new-session"
-# Kill and reboot latches past their 6 h, which nothing else removes without mem-monitor.
-HL="$CLAUDE_HARNESS_STATE"; mkdir -p "$HL/kill-latch" "$HL/reboot-latch"
-for d in kill-latch reboot-latch; do
-  printf '1\nx\n' > "$HL/$d/old"; touch -t "$(date -v-7H +%Y%m%d%H%M 2>/dev/null || date -d '7 hours ago' +%Y%m%d%H%M)" "$HL/$d/old"
-  printf '9999999999\nx\n' > "$HL/$d/new"
-done
 dstamp 20000000000 0 3600
 dstart >/dev/null
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$CLAUDE_STATE_DIR/lint-pending/old-session" ] || break; sleep 0.3; done
 check_eq "a pending list over a day old is deleted at the daily measurement" "gone" "$([ -e "$CLAUDE_STATE_DIR/lint-pending/old-session" ] && echo kept || echo gone)"
 check_eq "and one from today stays" "kept" "$([ -e "$CLAUDE_STATE_DIR/lint-pending/new-session" ] && echo kept || echo gone)"
+rm -rf "$CLAUDE_STATE_DIR/lint-pending" "$CLAUDE_STATE_DIR/lint-pending-prune.claim."*
+rm -f "$DSTAMP"
+
+echo ""
+echo "=== kill and reboot latches past their 6 h: every start, with no disk stamp or pending list ==="
+# Nothing else removes them on a machine without mem-monitor.
+HL="$CLAUDE_HARNESS_STATE"; mkdir -p "$HL/kill-latch" "$HL/reboot-latch"
+for d in kill-latch reboot-latch; do
+  printf '1\nx\n' > "$HL/$d/old"; touch -t "$(date -v-7H +%Y%m%d%H%M 2>/dev/null || date -d '7 hours ago' +%Y%m%d%H%M)" "$HL/$d/old"
+  printf '9999999999\nx\n' > "$HL/$d/new"
+done
+[[ ! -e "$CLAUDE_STATE_DIR/lint-pending" ]] && pass "(no pending list, so the daily prune does not run)" || fail "setup" "lint-pending exists"
+run_tree sess-clean CLAUDE_DISK_STAMP="$TMP/none" >/dev/null
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "$HL/reboot-latch/old" ] || break; sleep 0.3; done
-check_eq "kill and reboot latches written over 6 h ago are deleted too" "gone gone" \
+check_eq "kill and reboot latches written over 6 h ago are deleted" "gone gone" \
   "$(for d in kill-latch reboot-latch; do [ -e "$HL/$d/old" ] && printf 'kept ' || printf 'gone '; done | sed 's/ $//')"
 check_eq "and newer ones stay" "kept kept" \
   "$(for d in kill-latch reboot-latch; do [ -e "$HL/$d/new" ] && printf 'kept ' || printf 'gone '; done | sed 's/ $//')"
-rm -rf "$CLAUDE_STATE_DIR/lint-pending" "$CLAUDE_STATE_DIR/lint-pending-prune.claim."* "$HL/kill-latch" "$HL/reboot-latch"
-rm -f "$DSTAMP"
+rm -rf "$HL/kill-latch" "$HL/reboot-latch"
 
 echo ""
 echo "=== a large transcript: its own session is nudged on resume, once per measurement ==="

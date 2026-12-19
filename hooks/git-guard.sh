@@ -33,8 +33,8 @@ cmd_bare "$CMD" && R=$BARE || R=$(printf '%s' "$CMD" | tr -d '"'\''\\')
 # A memory kill latched for this session (tcc-check.sh, bin/mem-monitor.py): a git
 # command naming commit or push, and a gh command naming merge, are denied until
 # latch-lift.sh lifts the latch at the user's next prompt. A deny tells the model,
-# so it arms the latch. With no latch on the machine this is one glob; the session
-# id is the dispatcher's.
+# so it arms the latch, but not a subagent's (agent_id): its parent was not told.
+# With no latch on the machine this is one glob; the session id is the dispatcher's.
 case "$R" in *[Gg][Ii][Tt]*|*[Gg][Hh]*)
   GG_KL=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}/kill-latch; GG_KL=${GG_KL/#\~/$HOME}
   for GG_F in "$GG_KL"/*; do
@@ -49,7 +49,8 @@ case "$R" in *[Gg][Ii][Tt]*|*[Gg][Hh]*)
     shopt -s nocasematch
     if [[ "$R" == *git* && "$R" =~ (^|[^A-Za-z0-9_.-])(commit|push)([^A-Za-z0-9_.-]|$) ]] \
        || [[ "$R" =~ (^|[^A-Za-z0-9_.-])gh([^A-Za-z0-9_.-]|$) && "$R" =~ (^|[^A-Za-z0-9_.-])merge([^A-Za-z0-9_.-]|$) ]]; then
-      [[ -n "$GG_ARMED" ]] || { printf 'armed\n' >> "$GG_F"; } 2>/dev/null
+      GG_AG=""; [[ -z "$GG_ARMED" && "$INPUT" == *'"agent_id"'* ]] && jq_set GG_AG .agent_id
+      [[ -n "$GG_ARMED$GG_AG" ]] || { printf 'armed\n' >> "$GG_F"; } 2>/dev/null
       emit_deny "Blocked: a memory kill was recorded for this session ($GG_F, written by ${GG_WHO:-?}), so git commit, git push and gh pr merge are denied. Do not commit, push or merge work that ran while memory ran out: report to the user what was killed and end the turn. The latch lifts at the user's next prompt and expires $(( (GG_EXP - GG_NOW + 59) / 60 )) min from now; the user can delete that file to lift it sooner."
       exit 0
     fi

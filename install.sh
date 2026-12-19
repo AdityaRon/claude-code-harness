@@ -39,6 +39,16 @@ mm_remove() {
   if mm_may_load; then "${CCH_LAUNCHCTL:-launchctl}" bootout "gui/$(id -u)/$MM_LABEL" >/dev/null 2>&1 || true; fi
   rm -f "$MM_PLIST"
 }
+# Why the agent's python cannot run, or nothing; doctor.sh has the same check. Without
+# the Command Line Tools /usr/bin/python3 is a stub that offers to install them, so
+# it runs only after xcode-select -p. Here and in doctor, never in a hook.
+MM_PY=${CCH_MM_PYTHON:-/usr/bin/python3}
+mm_python_why() {
+  if [[ ! -x "$MM_PY" ]]; then echo "there is no $MM_PY"
+  elif ! xcode-select -p >/dev/null 2>&1; then echo "xcode-select -p fails, so $MM_PY is the Command Line Tools' stub"
+  elif ! "$MM_PY" -c 1 >/dev/null 2>&1; then echo "$MM_PY -c 1 fails"
+  fi
+}
 if [[ "${1:-}" == --uninstall-mem-monitor ]]; then
   mkdir -p "${MM_OFF%/*}" && : > "$MM_OFF"
   if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then mm_remove; fi
@@ -108,12 +118,13 @@ done
 # and no load. ~/.claude/state/mem-monitor.off (--uninstall-mem-monitor) keeps it off.
 # /usr/bin/python3, not PATH's: a pyenv shim or Homebrew python can go away.
 if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then
-  MM_PY=/usr/bin/python3
   if [[ -e "$MM_OFF" ]]; then
     [[ ! -e "$MM_PLIST" ]] || mm_remove
     echo "  - mem-monitor: off ($MM_OFF); delete that file and re-run install.sh to turn it on"
-  elif [[ ! -x "$MM_PY" ]]; then
-    echo "  ⚠ mem-monitor: no $MM_PY; agent not installed"
+  elif MM_WHY=$(mm_python_why) && [[ -n "$MM_WHY" ]]; then
+    # An agent left from before would keep restarting into the stub (KeepAlive): removed.
+    [[ ! -e "$MM_PLIST" ]] || mm_remove
+    echo "  ⚠ mem-monitor: not installed, since $MM_WHY. xcode-select --install, then re-run install.sh"
   else
     mkdir -p "$HOME/Library/LaunchAgents" ~/.claude/logs
     cat > "$MM_PLIST.part" <<EOF

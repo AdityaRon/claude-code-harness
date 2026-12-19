@@ -227,6 +227,27 @@ silent "an expired latch: silent" "$(kp PostToolUse k5 ok)"
 [[ ! -e "$KLD/k5" ]] && pass "and deleted, so this session's next calls start no jq" || fail "expired latch deleted" "still there"
 printf 'garbage\n' > "$KLD/k6"
 silent "a latch it cannot read: silent (fails open)" "$(kp PostToolUse k6 ok)"
+# A subagent's call carries its parent's session_id and its own agent_id (hooks
+# reference: common input fields). Telling the subagent is not telling the main
+# model, so it arms nothing and latch-lift.sh tells the main model at the next prompt.
+kpa() {   # kpa EVENT SID STDOUT|ERROR: kp, from a subagent
+  jq -nc --arg ev "$1" --arg s "$2" --arg o "$3" \
+    '{tool_name:"Bash", hook_event_name:$ev, tool_input:{command:"python3 -m pytest tests/mutants"}, cwd:"/w", session_id:$s,
+      agent_id:"a1b2c3", agent_type:"general-purpose"}
+     + if $ev == "PostToolUseFailure" then {error:$o} else {tool_response:{stdout:$o, stderr:"", interrupted:false}} end' \
+    | bash hooks/tcc-check.sh 2>&1; echo "rc=$?"
+}
+fires "a subagent's 137: stops the subagent" "$(kpa PostToolUseFailure k10 'Exit code 137')"
+[[ "$(sed -n 3p "$KLD/k10" 2>/dev/null)" == "Exit code 137 from: python3 -m pytest tests/mutants" && -z "$(sed -n 4p "$KLD/k10")" ]] \
+  && pass "and writes the latch unarmed: the main model was not told" || fail "subagent 137 latch" "$(cat "$KLD/k10" 2>&1)"
+fires "the subagent's next call: told again" "$(kpa PostToolUse k10 ok)"
+[[ "$(grep -c '^armed$' "$KLD/k10")" == 0 ]] && pass "and still unarmed" || fail "subagent armed" "$(cat "$KLD/k10")"
+fires "the main session's own call: told" "$(kp PostToolUse k10 ok)"
+[[ "$(grep -c '^armed$' "$KLD/k10")" == 1 ]] && pass "and that arms it" || fail "main arms" "$(cat "$KLD/k10")"
+printf '%s\nmem-monitor x\nMemory: pid 1\n' "$(( $(date +%s) + 600 ))" > "$KLD/k11"
+fires "the monitor's latch, a subagent's call: told" "$(kpa PostToolUse k11 ok)"
+[[ "$(grep -c '^armed$' "$KLD/k11")" == 0 ]] && pass "and not armed" || fail "monitor latch, subagent" "$(cat "$KLD/k11")"
+rm -f "$KLD/k10" "$KLD/k11"
 # Counted, not timed: with no latch on the machine, a result or a failure starts no
 # program and no subshell; with another session's latch, one jq. Shims log the
 # programs on lib.sh's PATH; subshells are the rises in BASH_SUBSHELL in a trace.

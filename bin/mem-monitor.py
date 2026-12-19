@@ -65,8 +65,15 @@ PRESSURE = {1: 'normal', 2: 'warning', 4: 'critical'}
 
 
 def log(msg):
-    sys.stdout.write('%s %s\n' % (time.strftime('%Y-%m-%dT%H:%M:%S%z'), msg))
-    sys.stdout.flush()
+    """One line to stdout, launchd's log file. A write that fails (a full disk, a closed
+    stdout) is dropped: it runs before every alert and in every except, and KeepAlive
+    would restart a monitor it killed into the same failure. One unbuffered write a
+    line, so no failed line waits in a buffer for the next flush or for exit."""
+    line = '%s %s\n' % (time.strftime('%Y-%m-%dT%H:%M:%S%z'), msg)
+    try:
+        os.write(1, line.encode('utf-8', 'replace'))
+    except (OSError, ValueError):
+        pass
 
 
 def one_line(s, n=300):
@@ -102,10 +109,18 @@ def write_atomic(path, text):
     d = os.path.dirname(path)
     os.makedirs(d, mode=0o700, exist_ok=True)
     tmp = '%s.part.%d' % (path, os.getpid())
-    with open(tmp, 'w') as f:
-        f.write(text)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, 'w') as f:
+            f.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        # A full disk leaves an empty part file, which the hooks' latch globs would see.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def is_claude(argv, exe):
@@ -469,22 +484,23 @@ class Monitor(object):
 
     # --- attribution and action -------------------------------------------------
     def attribute(self, top, procs, sess):
-        """(named, confirmed): the session id to name in the alert, and the one to latch
-        and pause, or None. Confirmed only when the parent chain reaches a live claude
-        process whose sessions/<pid>.json names that session. The nearest
-        CLAUDE_CODE_SESSION_ID on the way only names one: a process that left its
-        tree, or outlived its session, still carries it. A claude process itself is
-        not attributed: it is the session, not its work."""
+        """(named, confirmed, above): the session id to name in the alert, the one to
+        latch and pause, or None, and the claude process the parent chain reached, or
+        None. Confirmed only when that claude's sessions/<pid>.json names the session.
+        The nearest CLAUDE_CODE_SESSION_ID on the way only names one: a process that
+        left its tree, or outlived its session, still carries it, and after /clear the
+        same claude runs another session. A claude process itself is not attributed:
+        it is the session, not its work."""
         if self.claude(top):
-            return None, None
+            return None, None, None
         env, p, depth = None, top, 0
         while p is not None and depth < 64:
             if p is not top and self.claude(p):
                 s = sess.get(p.pid)
                 chain = s['sid'] if s else None
                 if chain and env in (None, chain):
-                    return chain, chain
-                return env or chain, None
+                    return chain, chain, p
+                return env or chain, None, p
             self.proc_args(p)
             if env is None and p.sid:
                 env = p.sid
@@ -492,7 +508,17 @@ class Monitor(object):
                 break
             p = procs.get(p.ppid)
             depth += 1
-        return env, None
+        return env, None, None
+
+    def unconfirmed(self, above, sess):
+        """Why a session named by an environment was not confirmed, for the alert."""
+        if above is None:
+            return 'with no live Claude Code process above it'
+        s = sess.get(above.pid)
+        if not s:
+            return 'under Claude Code pid %d, which has no session file' % above.pid
+        return 'under Claude Code pid %d, which runs session %s (%s)' % (
+            above.pid, s['name'] or s['sid'][:8], s['sid'][:8])
 
     def safe_to_stop(self, p):
         """Never a claude process, pid 1, this monitor or its parent; the pid must still
@@ -572,7 +598,7 @@ class Monitor(object):
             return
         top = max(cand, key=lambda p: p.fp)
         sess, _ = self.sessions()
-        named, sid = self.attribute(top, procs, sess)
+        named, sid, above = self.attribute(top, procs, sess)
         live = {s['sid']: s for s in sess.values()}
         s = live.get(named) or (self.status_copy(named) if named else None)
         name = (s and s['name']) or (named[:8] if named else '')
@@ -581,9 +607,11 @@ class Monitor(object):
         if sid:
             owner = 'session %s (%s)' % (name, sid[:8])
         elif named:
-            owner = 'session %s (%s) by its environment only, with no live Claude Code process above it' % (name, named[:8])
+            owner = 'session %s (%s) by its environment only, %s' % (name, named[:8], self.unconfirmed(above, sess))
         elif self.claude(top):
             owner = 'a Claude Code process itself'
+        elif above is not None:
+            owner = 'no Claude Code session (%s)' % self.unconfirmed(above, sess)
         else:
             owner = 'no Claude Code session'
         head = 'Memory: the compressor holds %.0f%% of its limit (%.1f of %.1f GiB)%s.' % (

@@ -149,16 +149,39 @@ echo ""
 echo "=== the memory monitor on macOS: not installed, silent, or its session-file fields gone; advisory ==="
 D2="$TMP/d2"; mkdir -p "$D2/tests"; cp doctor.sh "$D2/"; ln -s "$REPO/hooks" "$D2/hooks"; ln -s "$REPO/tools" "$D2/tools"
 printf '#!/usr/bin/env bash\necho "--- Results: 1 passed, 0 failed ---"\n' > "$D2/tests/a.test.sh"
-MH="$TMP/mh"; mkdir -p "$MH/Library/LaunchAgents" "$MH/state/mem-monitor"
-mmd() { HOME="$MH" CLAUDE_HARNESS_STATE="$MH/state" CCH_OS="$1" bash "$D2/doctor.sh" 2>&1; }
+MH="$TMP/mh"; mkdir -p "$MH/Library/LaunchAgents" "$MH/state/mem-monitor" "$TMP/mmbin"
+# xcode-select and the agent's python, stubbed: each fails while its flag file exists,
+# and the python logs each run.
+printf '#!/bin/sh\n[ -e "%s" ] && exit 2\necho /Library/Developer/CommandLineTools\n' "$TMP/xs.fail" > "$TMP/mmbin/xcode-select"
+printf '#!/bin/sh\necho "$*" >> "%s"\n[ -e "%s" ] && exit 1\nexit 0\n' "$TMP/py.calls" "$TMP/py.fail" > "$TMP/mmpy"
+chmod +x "$TMP/mmbin/xcode-select" "$TMP/mmpy"
+MMPY="$TMP/mmpy"
+mmd() { HOME="$MH" CLAUDE_HARNESS_STATE="$MH/state" CCH_OS="$1" CCH_MM_PYTHON="$MMPY" PATH="$TMP/mmbin:$PATH" bash "$D2/doctor.sh" 2>&1; }
 OUT=$(mmd Darwin); RC=$?
 [[ "$OUT" == *"MEM-MONITOR: not installed (not counted above)"* && "$RC" == 0 ]] && pass "no plist: named, exit 0" || fail "not installed" "rc=$RC $OUT"
+: > "$TMP/xs.fail"; rm -f "$TMP/py.calls"
+OUT=$(mmd Darwin)
+[[ "$OUT" == *"MEM-MONITOR: not installed, since xcode-select -p fails, so $MMPY is the Command Line Tools' stub (not counted above): xcode-select --install, then bash install.sh"* ]] \
+  && pass "no plist, no Command Line Tools: says why, and how to fix it" || fail "no CLT" "$OUT"
+[[ ! -e "$TMP/py.calls" ]] && pass "and never runs the stub, which would offer to install them" || fail "stub run" "$(cat "$TMP/py.calls")"
+rm -f "$TMP/xs.fail"; : > "$TMP/py.fail"
+OUT=$(mmd Darwin)
+[[ "$OUT" == *"MEM-MONITOR: not installed, since $MMPY -c 1 fails (not counted above)"* ]] && pass "a python that cannot run: says so" || fail "python -c 1" "$OUT"
+rm -f "$TMP/py.fail"
+OUT=$(MMPY="$TMP/no-python" mmd Darwin)
+[[ "$OUT" == *"MEM-MONITOR: not installed, since there is no $TMP/no-python"* ]] && pass "no python at all: says so" || fail "no python" "$OUT"
 : > "$MH/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist"
 OUT=$(mmd Darwin)
-[[ "$OUT" == *"MEM-MONITOR: installed but no heartbeat in 3 min"* ]] && pass "no heartbeat: named" || fail "no heartbeat" "$OUT"
+[[ "$OUT" == *"MEM-MONITOR: installed but no heartbeat in 3 min (not counted above)"* ]] && pass "no heartbeat: named" || fail "no heartbeat" "$OUT"
+: > "$TMP/xs.fail"
+OUT=$(mmd Darwin)
+[[ "$OUT" == *"MEM-MONITOR: installed but no heartbeat in 3 min, since xcode-select -p fails"* ]] \
+  && pass "no heartbeat, no Command Line Tools: says why" || fail "no heartbeat, no CLT" "$OUT"
+rm -f "$TMP/xs.fail" "$TMP/py.calls"
 date +%s > "$MH/state/mem-monitor/heartbeat"; printf 'ok 3\n' > "$MH/state/mem-monitor/contract"
 OUT=$(mmd Darwin)
 [[ "$OUT" != *MEM-MONITOR* ]] && pass "alive, fields there: silent" || fail "alive" "$OUT"
+[[ ! -e "$TMP/py.calls" ]] && pass "and no python started to say so" || fail "alive: python run" "$(cat "$TMP/py.calls")"
 printf '%s\ngauges read\n' "$(date +%s)" > "$MH/state/mem-monitor/heartbeat"
 OUT=$(mmd Darwin)
 [[ "$OUT" != *MEM-MONITOR* ]] && pass "its last poll read the gauges: silent" || fail "gauges read" "$OUT"

@@ -14,18 +14,17 @@ read_input
 
 # --- a SIGKILL, or the kernel's memory kill ------------------------------------
 # Two triggers, never the output's text (got=137 printed by a test is text): this
-# session's latch from bin/mem-monitor.py, and an .error starting "Exit code 137".
-# A 137 writes the latch too, so git-guard.sh denies commit, push and gh pr merge.
-# Telling the model arms the latch (an `armed` line), and latch-lift.sh lifts an
-# armed one at the user's next prompt; it expires after 6 h, and an expired one
-# is deleted here. Fails open.
+# session's latch from bin/mem-monitor.py, and an .error starting "Exit code 137",
+# which writes the latch too. Telling the main model arms it (`armed`), so
+# latch-lift.sh lifts it at the next prompt; a subagent's call (agent_id) tells
+# only the subagent, so it arms nothing. Past 6 h it is deleted here. Fails open.
 KL_STATE=${CLAUDE_HARNESS_STATE:-$HOME/.claude/state}; KL_STATE=${KL_STATE/#\~/$HOME}
 KL_ANY="" KL_137=""
 for KL_F in "$KL_STATE"/kill-latch/*; do [[ -e "$KL_F" ]] && KL_ANY=1; break; done
 case "$INPUT" in *'"error":"Exit code 137'*|*'"error": "Exit code 137'*) KL_137=1 ;; esac
 if [[ -n "$KL_ANY$KL_137" ]] && command -v jq &>/dev/null; then
-  KT="" KSID="" KX="" KCMD=""
-  eval "$(printf '%s\n' "$INPUT" | jq -r '@sh "KT=\(.tool_name // "" | strings) KSID=\(.session_id // "" | strings) KX=\(.error // "" | strings | test("^Exit code 137($|\n)") | tostring) KCMD=\(.tool_input.command // "" | strings | gsub("[[:cntrl:]]+"; " ") | .[0:160])"' 2>/dev/null)" 2>/dev/null
+  KT="" KSID="" KX="" KCMD="" KAG=""
+  eval "$(printf '%s\n' "$INPUT" | jq -r '@sh "KT=\(.tool_name // "" | strings) KSID=\(.session_id // "" | strings) KAG=\(.agent_id // "" | tostring) KX=\(.error // "" | strings | test("^Exit code 137($|\n)") | tostring) KCMD=\(.tool_input.command // "" | strings | gsub("[[:cntrl:]]+"; " ") | .[0:160])"' 2>/dev/null)" 2>/dev/null
   KL_LATCH="" KL_EXP="" KL_WHO="" KL_TEXT="" KL_ARMED="" KL_NOW=""
   if [[ "$KT" == Bash && "$KSID" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$ ]] \
      && [[ "$KX" == true || -f "$KL_STATE/kill-latch/$KSID" ]]; then
@@ -44,10 +43,11 @@ if [[ -n "$KL_ANY$KL_137" ]] && command -v jq &>/dev/null; then
       if [[ -z "$KL_EXP" && "$KL_NOW" =~ ^[0-9]+$ ]]; then
         KL_EXP=$((KL_NOW + 21600)) KL_WHO="tcc-check $(date -u +%Y-%m-%dT%H:%M:%SZ)" KL_ARMED=1
         KL_TEXT="Exit code 137 from: $KCMD"
-        { mkdir -p "${KL_LATCH%/*}" && printf '%s\n%s\n%s\narmed\n' "$KL_EXP" "$KL_WHO" "$KL_TEXT" > "$KL_LATCH.$$" \
+        { mkdir -p "${KL_LATCH%/*}" && printf '%s\n%s\n%s\n' "$KL_EXP" "$KL_WHO" "$KL_TEXT" > "$KL_LATCH.$$" \
+            && { [[ -n "$KAG" ]] || printf 'armed\n' >> "$KL_LATCH.$$"; } \
             && mv -f "$KL_LATCH.$$" "$KL_LATCH"; } 2>/dev/null || rm -f "$KL_LATCH.$$" 2>/dev/null
       fi
-      [[ -n "$KL_ARMED" ]] || { printf 'armed\n' >> "$KL_LATCH"; } 2>/dev/null
+      [[ -n "$KL_ARMED$KAG" ]] || { printf 'armed\n' >> "$KL_LATCH"; } 2>/dev/null
       # The monitor's last alert, when the latch is not its own: at most an hour
       # old, and only when it names this session.
       KL_LAST="" KL_LAT="" KL_LSID=""
