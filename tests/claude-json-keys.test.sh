@@ -195,6 +195,21 @@ hint_is "env-guard: 3,000 reads of the .backup copy, no hint" no env-guard.sh Ba
   "$(jq -nc --arg c "$(printf 'cat ~/.claude.json.backup; %.0s' $(seq 3000))" '{command:$c}')"
 if (( SECONDS < 10 )); then pass "and it took under 10 s (one glob per repeated match took 82)"
 else fail "and it took under 10 s (one glob per repeated match took 82)" "${SECONDS} s"; fi
+SECONDS=0
+hint_is "env-guard: 3,000 distinct reads of the .backup copy, no hint" no env-guard.sh Bash \
+  "$(jq -nc --arg c "$(for i in $(seq 3000); do printf 'head -n%s ~/.claude.json.backup; ' "$i"; done)" '{command:$c}')"
+if (( SECONDS < 10 )); then pass "and it took under 10 s (the cap holds it to 20 globs)"
+else fail "and it took under 10 s (the cap holds it to 20 globs)" "${SECONDS} s"; fi
+# The cap counts distinct matches, and each counts once however often it repeats.
+others() { local i; for i in $(seq "$1"); do printf 'head -n%s ~/.netrc; ' "$i"; done; }
+hint_is "env-guard: one other read, then the file" yes env-guard.sh Bash \
+  "$(jq -nc --arg c "$(others 1)cat ~/.claude.json" '{command:$c}')"
+hint_is "env-guard: one other read 30 times, then the file" yes env-guard.sh Bash \
+  "$(jq -nc --arg c "$(printf 'cat ~/.netrc; %.0s' $(seq 30))cat ~/.claude.json" '{command:$c}')"
+hint_is "env-guard: 19 other reads, then the file (20 distinct)" yes env-guard.sh Bash \
+  "$(jq -nc --arg c "$(others 19)cat ~/.claude.json" '{command:$c}')"
+hint_is "env-guard: 20 other reads, then the file (21 distinct): no hint" no env-guard.sh Bash \
+  "$(jq -nc --arg c "$(others 20)cat ~/.claude.json" '{command:$c}')"
 # The check on its own: a match at the very end of the text counts; one followed by
 # a name character does not.
 ( source "$REPO/hooks/lib/paths.sh"; match_names_home_claude_json 'cat ~/.claude.json' 'cat ~/.claude.json' ) \
