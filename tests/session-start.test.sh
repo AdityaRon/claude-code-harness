@@ -804,9 +804,12 @@ echo ""
 echo "=== no jq: today's plain output, notice included ==="
 JQ_REAL=$(command -v jq)
 NOJQ="$TMP/nojq"; mkdir -p "$NOJQ" "$TMP/t3/hooks"; cp -R hooks/. "$TMP/t3/hooks/"
+# One ln per folder, not per program (2,494 on one Mac): a name already linked
+# fails and the first folder's stays, as on PATH.
 for d in /usr/bin /bin /usr/sbin /sbin /opt/homebrew/bin; do
-  for f in "$d"/*; do n=${f##*/}; [ "$n" = jq ] || [ -e "$NOJQ/$n" ] || ln -s "$f" "$NOJQ/$n" 2>/dev/null; done
+  [ -d "$d" ] && ln -s "$d"/* "$NOJQ"/ 2>/dev/null
 done
+rm -f "$NOJQ/jq"
 sed "s#^export PATH=.*#export PATH=\"$NOJQ\"#" hooks/lib.sh > "$TMP/t3/hooks/lib.sh"
 allnotices
 OUT=$(printf '%s' '{"source":"resume"}' | env "${ENVN[@]}" CLAUDE_CODE_SESSION_ATTENDED=1 PATH="$NOJQ" "$(command -v bash)" "$TMP/t3/hooks/session-start.sh" 2>/dev/null)
