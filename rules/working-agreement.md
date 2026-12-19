@@ -36,13 +36,13 @@
 
 ## Finish the loop
 
-- Merged is not shipped. Confirm the image or config is running where it should
-  be, then measure the effect.
+- Merged is not shipped. Confirm the image or config runs where it should,
+  then measure the effect.
 - Fix the class, not the instance: enumerate the siblings from the built artifact
   and push the fix upstream.
 - Before compacting or clearing, write a handoff, `trackers/<name>.md`,
   replaced in place: `## Scope`, `## Open`, `## Owed`, `## Settled`,
   `## Next on restart`; a `STATE:` line from `date -u`; and `Crons:` with each
   session cron, or `none`. memory-lint checks only files marked so.
-  Read a ledger by slice, never whole; `tracker-prune.py FILE` lists rows to
-  archive. Never cut a tracker that has no other copy.
+  Read a ledger by slice, never whole; `~/.claude/tracker-prune.py FILE` lists
+  rows to archive. Never cut a tracker that has no other copy.
