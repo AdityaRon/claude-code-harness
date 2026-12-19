@@ -124,7 +124,7 @@ rm -f "$RL/p6"
 printf '%s\nx\n' "$FUTURE" > "$KL/p6"
 xcount p6
 if [[ -n "$(bash -c 'echo ${EPOCHSECONDS:-}')" ]]; then XT=0; else XT=1; fi   # bash 3.2 has no clock but date
-[[ "$XE" == "$XT" && "$XS" -le "$XT" && ( "$XT" == 0 || "$XW" == " 1 date " ) ]] \
+[[ "$XE" == "$XT" && "$XS" =~ ^[0-9]+$ && "$XS" -le "$XT" && ( "$XT" == 0 || "$XW" == " 1 date " ) ]] \
   && pass "arming and telling a kill latch: $XT date (bash 3.2 only), nothing else" || fail "telling: process count" "$XE programs ($XW), $XS subshells"
 printf '%s\nx\narmed\n' "$FUTURE" > "$KL/p6"
 : > "$XLOG"; jq -nc '{session_id:"p6", prompt:"x"}' | PATH="$XSH:$PATH" bash "$HOOK" >/dev/null 2>&1
