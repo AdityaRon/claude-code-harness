@@ -41,8 +41,8 @@
 - Fix the class, not the instance: enumerate the siblings from the built artifact
   and push the fix upstream.
 - Before compacting or clearing, write a handoff, `trackers/<name>.md`,
-  in place: `## Scope`, `## Open`, `## Owed`, `## Settled`,
+  replaced in place: `## Scope`, `## Open`, `## Owed`, `## Settled`,
   `## Next on restart`; a `STATE:` line from `date -u`; and `Crons:` with each
   session cron, or `none`. memory-lint checks only files marked so.
-  Read a ledger by slice, never whole; `python3 ~/.claude/tracker-prune.py FILE`
-  lists rows to archive. Never cut a tracker that has no other copy.
+  Read a ledger by slice, never whole; `~/.claude/tracker-prune.py FILE` lists
+  rows to archive. Never cut a tracker that has no other copy.
