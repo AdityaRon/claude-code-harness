@@ -84,7 +84,9 @@ printf '%s\nx\narmed\n' "$FUTURE" > "$HS/armed-outside"
 prompt "../armed-outside" >/dev/null
 kept "a session id that is a path removes nothing" "$HS/armed-outside"
 printf '%s\nx\narmed\n' "$FUTURE" > "$KL/p5"
-jq -nc --arg p "$(printf '%0300000d' 0)" '{prompt:$p, hook_event_name:"UserPromptSubmit", session_id:"p5"}' | bash "$HOOK"
+# Built by printf, a builtin: a 300 KB argument to jq is over Linux's 128 KB limit for
+# one argument (MAX_ARG_STRLEN), so jq never ran there. Digits need no JSON escaping.
+printf '{"prompt":"%0300000d","hook_event_name":"UserPromptSubmit","session_id":"p5"}' 0 | bash "$HOOK"
 gone "a 300 KB prompt before the session id: read whole, the latch lifted" "$KL/p5"
 
 echo ""

@@ -989,13 +989,18 @@ export CLAUDE_OSTYPE=darwin26
 # which the count can catch: cleared so only this start's programs are counted.
 rm -rf "${HS:?}/kill-latch" "${HS:?}/reboot-latch"
 : > "$MMP"; mmhb 0 "gauges read"; mmnew
+# The plain start, counted on this machine: with no heartbeat the monitor's block is
+# skipped. Fixed numbers were macOS's; Linux's bash starts one more subshell elsewhere.
+mv "$MMD/heartbeat" "$MMD/heartbeat.kept"
+xcount; XE0=$XE XS0=$XS
+mv "$MMD/heartbeat.kept" "$MMD/heartbeat"
 xcount
-[ "$XE" -le 2 ] && pass "a healthy monitor: $XE program(s), the input's jq and sysctl" || fail "healthy monitor execs" "$XE programs: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
-[ "$XS" -le 8 ] && pass "and $XS subshells" || fail "healthy monitor subshells" "$XS subshells"
+[ "$XE" -le "$XE0" ] && pass "a healthy monitor: $XE program(s), as a plain start's $XE0" || fail "healthy monitor execs" "$XE programs, plain start $XE0: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
+[ "$XS" -le "$XS0" ] && pass "and $XS subshells, as a plain start's $XS0" || fail "healthy monitor subshells" "$XS subshells, plain start $XS0"
 rm -f "$MMP"; mmstart >/dev/null
 xcount
-[ "$XE" -le 2 ] && pass "reported already today: $XE program(s)" || fail "reported execs" "$XE programs: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
-[ "$XS" -le 8 ] && pass "and $XS subshells" || fail "reported subshells" "$XS subshells"
+[ "$XE" -le "$XE0" ] && pass "reported already today: $XE program(s), as a plain start's $XE0" || fail "reported execs" "$XE programs, plain start $XE0: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
+[ "$XS" -le "$XS0" ] && pass "and $XS subshells, as a plain start's $XS0" || fail "reported subshells" "$XS subshells, plain start $XS0"
 unset CLAUDE_OSTYPE
 
 echo ""
