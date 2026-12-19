@@ -157,6 +157,7 @@ case "$TOOL" in
   Bash|Monitor)
     jq_set CMD .tool_input.command
     [[ -z "$CMD" ]] && exit 0
+    TYPED=$CMD   # as typed, for the curl-pipe rule's leading-segment reading
     joined_pass "$CMD"   # the command as bash joins its lines too (lib/io.sh)
     # Every check below needs one of these words. Normalizing drops quotes,
     # backslashes and case but never adds a letter, so a command with none of
@@ -209,9 +210,25 @@ case "$TOOL" in
     # (-c, -s, -) keeps the deny.
     INTERP='(bash|sh|zsh|ksh|dash|fish|python3?|perl|ruby|node|php)'
     DATA_ONLY="\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}[[:space:]]+([^[:space:]-][^[:space:]]*\.(sh|bash|py|pl|rb|js|mjs|cjs|php)|-m[[:space:]]+json\.tool)([[:space:])]|\$)"
-    if herestr "$CMD" grep -oE "\b(curl|wget)\b[^|]*\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}\b[^|;&]*" 2>/dev/null | grep -qvE "$DATA_ONLY"; then
-      emit_deny "Blocked: piping curl/wget output into a shell/interpreter (remote code execution). Download to a file, inspect it, then run. If curl or wget is only named in an earlier command (a grep pattern, say), run that command on its own first."
-      exit 0
+    CURL_PIPE="\b(curl|wget)\b[^|]*\|[[:space:]]*(sudo[[:space:]]+)?${INTERP}\b[^|;&]*"
+    curl_pipe_hit() {   # TEXT: this rule, through this guard's passes
+      local t
+      t=$(strip_inert_heredocs "$1"); t=$(neutralize_quoted_separators "$t")
+      two_lines t "$t" "$(normalize_command "$t")"
+      herestr "$t" grep -oE "$CURL_PIPE" 2>/dev/null | grep -qvE "$DATA_ONLY"
+    }
+    # Leading read-only segments that only name curl (grep 'curl' f; …) are judged
+    # as the deny text says to run them: apart. The verdict is this rule's on the rest.
+    TP_SEG="^[[:blank:]]*(grep|egrep|fgrep|rg|which|ls|cat|head|tail|wc)([[:blank:]]+([][A-Za-z0-9_./:=@%+,^*?~-]|'[^'[:cntrl:]]*'|\"[^\"\$\`\\[:cntrl:]]*\")+)*[[:blank:]]*(;|&&|\|\|)"
+    if herestr "$CMD" grep -oE "$CURL_PIPE" 2>/dev/null | grep -qvE "$DATA_ONLY"; then
+      REST=$TYPED; TP_N=0
+      while [[ "$REST" =~ $TP_SEG && "${BASH_REMATCH[0]}" != *--pre* ]]; do
+        REST=${REST:${#BASH_REMATCH[0]}}; TP_N=$((TP_N + 1))
+      done
+      if (( TP_N == 0 )) || curl_pipe_hit "$REST"; then
+        emit_deny "Blocked: piping curl/wget output into a shell/interpreter (remote code execution). Download to a file, inspect it, then run. If curl or wget is only named in an earlier command, run that command on its own first."
+        exit 0
+      fi
     fi
     #   bash <(curl …)   sh <(wget …)   — process substitution
     if herestr "$CMD" grep -qE '\b(bash|sh|zsh|ksh|dash|python3?|perl|ruby|node)\b[^<]*<\([[:space:]]*(curl|wget)\b'; then
