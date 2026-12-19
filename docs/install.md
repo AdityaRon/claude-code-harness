@@ -123,6 +123,7 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
     harness-latest              ← newest release harness-update.sh fetched
     cli-upgraded                ← harness-update.sh's last CLI upgrade and the pids it cut off
     effort-high.migrated        ← the one-time move of an installed xhigh effortLevel to high has run
+    local-settings.merged       ← the local-settings fragments install.sh last merged; harness-update.sh runs it again when they change
   plans-html/
     plan-<ts>.html         ← rendered plan, opened in browser, newest 50 kept
 ```

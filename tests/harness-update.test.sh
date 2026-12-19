@@ -50,6 +50,7 @@ VER=$(git -C "$REPO" describe --tags --match 'v[0-9]*' --always --dirty)
 printf 'version=%s\ncommit=%s\nrepo=%s\norigin=%s\n' "$VER" "$(git -C "$REPO" rev-parse HEAD)" "$REPO" \
   "$(git -C "$REPO" remote get-url origin)" > "$HOME/.claude/harness.version"
 touch "$HOME/.claude/installed-$VER"; echo install >> "$HOME/order.log"
+bash "$HOME/.claude/harness-update.sh" --fragments-digest > "$HOME/.claude/state/local-settings.merged"
 { echo "#!/usr/bin/env bash"; echo "# installed at $VER"; cat "$HOME/.claude/harness-update.sh"; } > "$HOME/.claude/harness-update.sh.new"
 chmod +x "$HOME/.claude/harness-update.sh.new"; mv -f "$HOME/.claude/harness-update.sh.new" "$HOME/.claude/harness-update.sh"
 SH
@@ -98,6 +99,53 @@ grep -qx "repo=$U" "$HV" && pass "harness.version now names the update clone" ||
 OUT=$(bash "$UPD" 2>&1); RC=$?
 [ "$RC" = 0 ] && [[ "$OUT" == *"up to date: v1.0.1"* ]] && pass "a second run is a no-op" || fail "no-op" "rc=$RC $OUT"
 [ "$(ls "$HOME/.claude" | grep -c '^installed-')" = 1 ] && pass "install.sh not run again" || fail "reinstalled" ""
+
+echo ""
+echo "=== up to date, a local-settings fragment saved since the install is merged ==="
+LS="$HOME/.claude/local-settings" MARK="$HOME/.claude/state/local-settings.merged"
+installs() { grep -cx install "$HOME/order.log"; }
+[ -f "$MARK" ] && [ ! -s "$MARK" ] && pass "the install recorded an empty fragment set" || fail "marker" "$(cat "$MARK" 2>&1)"
+mkdir -p "$LS"; echo '{"autoMode":{"environment":["$defaults","x"]}}' > "$LS/automode.json"
+N=$(installs)
+OUT=$(bash "$UPD" --check 2>&1); RC=$?
+[ "$RC" = 0 ] && [[ "$OUT" == *"local-settings changed since the last install; run "*" to merge it"* ]] && [ "$(installs)" = "$N" ] \
+  && pass "--check names the change and runs nothing" || fail "fragment --check" "rc=$RC $OUT"
+OUT=$(bash "$UPD" 2>&1); RC=$?
+[ "$RC" = 0 ] && [[ "$OUT" == *"up to date: v1.0.1"*"running install.sh from v1.0.1"*"merged local-settings (v1.0.1)"* ]] && [ "$(installs)" = $((N + 1)) ] \
+  && pass "an up-to-date run re-runs install.sh for a new fragment" || fail "fragment merge" "rc=$RC $OUT"
+grep -q '^automode.json ' "$MARK" && pass "the run recorded the fragment" || fail "marker after merge" "$(cat "$MARK")"
+OUT=$(bash "$UPD" 2>&1)
+[ "$(installs)" = $((N + 1)) ] && [[ "$OUT" != *local-settings* ]] && pass "the next run, nothing changed, runs nothing" || fail "fragment rerun" "$OUT"
+echo '{"autoMode":{"environment":["$defaults","y"]}}' > "$LS/automode.json"   # same size, other bytes
+bash "$UPD" >/dev/null 2>&1
+[ "$(installs)" = $((N + 2)) ] && pass "a fragment edited in place, same size, is merged" || fail "fragment edit" "$(installs)"
+rm "$LS/automode.json"
+bash "$UPD" >/dev/null 2>&1
+[ "$(installs)" = $((N + 3)) ] && [ ! -s "$MARK" ] && pass "a fragment removed is a change too" || fail "fragment removed" "$(installs) $(cat "$MARK")"
+echo '{}' > "$LS/b.json"
+git -C "$U" checkout -q --detach v1.0.0
+OUT=$(bash "$UPD" 2>&1); RC=$?
+[ "$RC" = 0 ] && [[ "$OUT" == *"is not on the commit installed, unchanged; merge it with bash install.sh from that checkout"* ]] && [ "$(installs)" = $((N + 3)) ] \
+  && pass "the clone off the installed commit: named, nothing run" || fail "fragment, clone moved" "rc=$RC $OUT"
+git -C "$U" checkout -q --detach v1.0.1; echo local >> "$U/README"
+OUT=$(bash "$UPD" 2>&1)
+[[ "$OUT" == *"is not on the commit installed, unchanged"* ]] && [ "$(installs)" = $((N + 3)) ] \
+  && pass "uncommitted changes in the clone: named, nothing run" || fail "fragment, clone dirty" "$OUT"
+git -C "$U" checkout -q -- README
+mkfifo "$LS/pipe.json"; printf '{}\n' > "$LS/Z.json"; printf '{}\n' > "$LS/a.json"   # C order: Z first; en_US: a
+( bash "$UPD" --fragments-digest > "$TMP/digest.c" ) & DP=$!
+for _ in $(seq 1 50); do kill -0 "$DP" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$DP" 2>/dev/null; then
+  exec 3<>"$LS/pipe.json"; exec 3>&-   # a writer, then EOF, frees the stuck reader
+  fail "a FIFO fragment hangs the digest" ""
+else ! grep -q '^pipe.json' "$TMP/digest.c" && pass "a FIFO fragment is skipped, never opened" || fail "FIFO in digest" "$(cat "$TMP/digest.c")"; fi
+wait "$DP" 2>/dev/null; rm -f "$LS/pipe.json"
+[ "$(LC_ALL=en_US.UTF-8 bash "$UPD" --fragments-digest 2>/dev/null)" = "$(LC_ALL=C bash "$UPD" --fragments-digest)" ] \
+  && [ "$(LC_ALL=en_US.UTF-8 bash "$UPD" --fragments-digest 2>/dev/null | head -1 | cut -d' ' -f1)" = Z.json ] \
+  && pass "the digest's order does not depend on the locale" || fail "digest locale" "$(LC_ALL=en_US.UTF-8 bash "$UPD" --fragments-digest 2>&1)"
+bash "$UPD" >/dev/null 2>&1
+[ "$(installs)" = $((N + 4)) ] && pass "back on the installed commit, the waiting change is merged" || fail "fragment after clone fixed" "$(installs)"
+rm -rf "$LS"; bash "$UPD" >/dev/null 2>&1
 
 echo ""
 echo "=== up to date, a skills fetch an install left behind is retried from the installed pin ==="

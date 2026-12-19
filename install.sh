@@ -226,6 +226,10 @@ else
 fi
 touch "$EFFORT_MARK"
 [[ -n "${COMBINED:-}" ]] && rm -f "$COMBINED"
+# The fragment set just merged: harness-update.sh runs this script again when it
+# changes, so a fragment saved on a machine already on the newest tag is merged.
+bash "$REPO/bin/harness-update.sh" --fragments-digest > ~/.claude/state/local-settings.merged 2>/dev/null \
+  || rm -f ~/.claude/state/local-settings.merged
 
 # One backup per run and nothing removed them: 45 on one machine by 2026-10-16.
 KEEP=${CCH_KEEP_BACKUPS:-10}

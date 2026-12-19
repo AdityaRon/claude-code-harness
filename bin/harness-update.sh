@@ -5,6 +5,7 @@
 #   harness-update.sh --schedule | --unschedule   01:17, 07:17, 13:17, 19:17 local
 #   harness-update.sh --newer A B                 exit 0 when tag A is newer
 #   harness-update.sh --scheduled                 exit 0 when a schedule is installed
+#   harness-update.sh --fragments-digest          local-settings/*.json as install.sh records them
 # --with-cli first upgrades a Homebrew-cask Claude Code, on later runs too, until
 # --no-cli. Uses --repo DIR, else $HARNESS_UPDATE_CLONE or ~/.claude/harness-src.
 # --full gates the install on every doctor suite, not the smoke set.
@@ -18,6 +19,7 @@ export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 VERSION_FILE="$HOME/.claude/harness.version"
 LATEST_FILE="$HOME/.claude/state/harness-latest"
 UPGRADED="$HOME/.claude/state/cli-upgraded"
+FRAG_MARK="$HOME/.claude/state/local-settings.merged"
 LOG="$HOME/.claude/logs/harness-update.log"
 CONF="$HOME/.claude/harness-update.conf"
 LABEL=com.claude-code-harness.update
@@ -28,7 +30,7 @@ DEFAULT_URL=${HARNESS_UPDATE_URL:-https://github.com/AdityaRon/claude-code-harne
 # Local time, minute 17: a tag is installed within six hours.
 HOURS="1 7 13 19"
 
-usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2; }
+usage() { sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2; }
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 # doctor's SUMMARY line and the suites it names, on one line, then where its log is.
 doctor_says() {
@@ -90,6 +92,38 @@ make_clone() {
 }
 
 installed_version() { recorded version; }
+
+# Each regular local-settings/*.json by name, size and checksum, in C order: the
+# set install.sh merged, which it records in FRAG_MARK by calling this. Not
+# mtimes: Claude Code rewrites settings.json itself. A FIFO is never opened.
+fragments_digest() {
+  local f
+  for f in "$HOME"/.claude/local-settings/*.json; do
+    [[ -f "$f" ]] && printf '%s %s\n' "${f##*/}" "$(cksum < "$f")"
+  done | LC_ALL=C sort
+}
+
+# Only install.sh merges local-settings, so on a machine already on the newest
+# tag a fragment saved since then waited for the next release (2026-12-19). Run
+# it again, from the commit installed as it was installed and nothing else.
+fragments_remerge() {
+  [[ "$(fragments_digest)" != "$(cat "$FRAG_MARK" 2>/dev/null)" ]] || return 0
+  if [[ "$CHECK" == 1 ]]; then
+    say "local-settings changed since the last install; run $0 to merge it"; return 0
+  fi
+  local want
+  want=$(recorded commit)
+  [[ "$want" =~ ^[0-9a-f]{7,40}$ ]] || want="$INSTALLED"
+  want=$(git -C "$REPO" rev-parse -q --verify "$want^{commit}" 2>/dev/null)
+  if [[ "$INSTALLED" == *-dirty || -z "$want" || "$(git -C "$REPO" rev-parse HEAD 2>/dev/null)" != "$want" \
+        || -n "$(git -C "$REPO" status --porcelain --untracked-files=no)" ]]; then
+    say "local-settings changed since the last install, but $REPO is not on the commit installed, unchanged; merge it with bash install.sh from that checkout"
+    return 0
+  fi
+  say "local-settings changed since the last install; running install.sh from $INSTALLED to merge it"
+  if CCH_SKIP_SELFTEST=1 bash "$REPO/install.sh"; then say "merged local-settings ($INSTALLED)"
+  else say "install.sh failed; local-settings not merged, retried next run"; fi
+}
 
 # The harness is current, but a skills fetch that failed when it installed left
 # ~/.claude/skills behind its pin: retried here, from the installed pin.
@@ -251,7 +285,7 @@ update() {
   mkdir -p "$(dirname "$LATEST_FILE")" && printf '%s %s\n' "$LATEST" "$(date -u +%Y-%m-%d)" > "$LATEST_FILE"
   INSTALLED=$(installed_version)
   if [[ "$INSTALLED" =~ $RE ]] && ! newer "$LATEST" "$INSTALLED"; then
-    say "up to date: $INSTALLED"; skills_retry; exit 0
+    say "up to date: $INSTALLED"; fragments_remerge; skills_retry; exit 0
   fi
   # An install past the tag (v1.0.0-11-gabc1234) already holds LATEST. One from
   # another clone may hold what LATEST lacks: unpushed or unmerged commits, or
@@ -265,7 +299,7 @@ update() {
       say "installed from $SHORT, which origin does not have; not changing it"; exit 0
     fi
     if git -C "$REPO" merge-base --is-ancestor "$LATEST" "$INSTALLED_COMMIT" 2>/dev/null; then
-      say "up to date: $INSTALLED already includes $LATEST"; skills_retry; exit 0
+      say "up to date: $INSTALLED already includes $LATEST"; fragments_remerge; skills_retry; exit 0
     fi
     if ! git -C "$REPO" merge-base --is-ancestor "$INSTALLED_COMMIT" "$LATEST" 2>/dev/null; then
       say "installed from $SHORT, which $LATEST does not include; not changing it"; exit 0
@@ -402,6 +436,7 @@ while [[ $# -gt 0 ]]; do
     --unschedule) MODE=unschedule; shift ;;
     --scheduled) scheduled; exit $? ;;
     --newer) newer "${2:-}" "${3:-}"; exit $? ;;
+    --fragments-digest) fragments_digest; exit 0 ;;
     -h|--help) usage ;;
     *) echo "unknown option: $1" >&2; usage ;;
   esac
