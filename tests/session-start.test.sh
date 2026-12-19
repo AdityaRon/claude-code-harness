@@ -985,6 +985,9 @@ mv "$MMD/heartbeat.kept" "$MMD/heartbeat"
 # today, start no program and enter no subshell more than a plain start. The restart
 # check's sysctl runs too, since this forces the macOS path.
 export CLAUDE_OSTYPE=darwin26
+# Latches left by the restart cases above would start session-start's detached prune,
+# which the count can catch: cleared so only this start's programs are counted.
+rm -rf "${HS:?}/kill-latch" "${HS:?}/reboot-latch"
 : > "$MMP"; mmhb 0 "gauges read"; mmnew
 xcount
 [ "$XE" -le 2 ] && pass "a healthy monitor: $XE program(s), the input's jq and sysctl" || fail "healthy monitor execs" "$XE programs: $(sort "$XLOG" | uniq -c | tr -s ' \n' ' ')"
