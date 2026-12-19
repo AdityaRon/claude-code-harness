@@ -99,6 +99,12 @@ check_eq "a boolean count and a spaced word: counted" '{"omitted":{"installMetho
 printf '%s' '{"theme": "dark"}' > "$F"
 run
 check_eq "none of the keys present: {}" '{}' "$(q '.')"
+printf '%s' '{"skillUsage": {"deep": {"a": {"b": 1}}, "ok": {"n": 1}}}' > "$F"
+run
+check_eq "numbers three levels down: the entry left out and counted" '{"omitted":{"skillUsage":1},"skillUsage":{"ok":{"n":1}}}' "$(q '.')"
+printf '%s' '{"installMethod": "native"}' > "$F"
+HOME="$H" env -u CLAUDE_CONFIG_DIR python3 "$CJ" 2>"$TMP/err" >&-; RC=$?; ERR=$(cat "$TMP/err")
+check_eq "stdout closed: the fixed line, no traceback" "1 claude-json-keys: failed" "$RC $ERR"
 
 echo ""
 echo "=== A file it cannot read prints no content ==="
@@ -184,6 +190,17 @@ hint_is "env-guard: an 80 KB command naming the file" yes env-guard.sh Bash \
   "$(jq -nc --arg c "echo $(printf 'a %.0s' $(seq 40000))"$'\n'"cat ~/.claude.json" '{command:$c}')"
 if (( SECONDS < 10 )); then pass "and it took under 10 s (a quadratic hint check took 56)"
 else fail "and it took under 10 s (a quadratic hint check took 56)" "${SECONDS} s"; fi
+SECONDS=0
+hint_is "env-guard: 3,000 reads of the .backup copy, no hint" no env-guard.sh Bash \
+  "$(jq -nc --arg c "$(printf 'cat ~/.claude.json.backup; %.0s' $(seq 3000))" '{command:$c}')"
+if (( SECONDS < 10 )); then pass "and it took under 10 s (one glob per repeated match took 82)"
+else fail "and it took under 10 s (one glob per repeated match took 82)" "${SECONDS} s"; fi
+# The check on its own: a match at the very end of the text counts; one followed by
+# a name character does not.
+( source "$REPO/hooks/lib/paths.sh"; match_names_home_claude_json 'cat ~/.claude.json' 'cat ~/.claude.json' ) \
+  && pass "a match at the end of the text names the file" || fail "a match at the end of the text names the file" "no"
+( source "$REPO/hooks/lib/paths.sh"; match_names_home_claude_json 'cat ~/.claude.json' 'cat ~/.claude.json.bak' ) \
+  && fail "a match followed by .bak does not" "yes" || pass "a match followed by .bak does not"
 hint_is "env-guard: another file denied, the home file only named" no env-guard.sh Bash '{"command":"cat ~/.netrc; ls -l ~/.claude.json"}'
 hint_is "env-guard: a secret variable, the home file only named"   no env-guard.sh Bash '{"command":"echo $GITHUB_TOKEN; ls ~/.claude.json"}'
 hint_is "env-guard: a project's file read, the home file only named" no env-guard.sh Bash '{"command":"cat repo/.claude.json && ls ~/.claude.json"}'
