@@ -24,7 +24,7 @@
 
 - Scope a probe before widening it. A slow probe is usually the wrong predicate,
   not too small a window.
-- Use the cheapest model that can do the step.
+- Cheapest model per step: name an agent type.
 - Watch what a change costs to run repeatedly: CI time, test count, context.
 - The advisor sends the whole transcript. Main session: call it before
   committing to an approach and when stuck; done-check by a fresh subagent if

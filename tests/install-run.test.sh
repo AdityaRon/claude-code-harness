@@ -36,6 +36,8 @@ SENTINEL='# local rule — names a cluster and a person, must never leave this m
 printf '%s\n' "$SENTINEL" > "$HOME/.claude/rules/local-work.md"
 printf 'scoped local rule\n'  > "$HOME/.claude/rules/local-work-lakehouse.md"
 printf 'hand-written\n'       > "$HOME/.claude/rules/scratch-notes.md"
+# And an agent type of the user's own, which no install may touch.
+mkdir -p "$HOME/.claude/agents"; printf 'my own agent\n' > "$HOME/.claude/agents/mine.md"
 
 # A settings.json that already carries a hook the harness does not ship: the
 # iTerm2 status-line case, which every install used to erase.
@@ -211,6 +213,15 @@ echo "=== machine-local rules survive the install byte for byte ==="
   && pass "local-work-lakehouse.md still exists" || fail "local-work-lakehouse.md still exists" "deleted"
 [ -f "$HOME/.claude/rules/scratch-notes.md" ] \
   && pass "an unrelated file is left alone too" || fail "an unrelated file is left alone too" "deleted"
+
+echo ""
+echo "=== agent types: each shipped one placed as shipped; the user's own left alone ==="
+for f in agents/*.md; do
+  cmp -s "$f" "$HOME/.claude/agents/${f##*/}" && pass "${f##*/} is installed as shipped" \
+    || fail "${f##*/} is installed as shipped" "missing or different in ~/.claude/agents"
+done
+[[ "$(cat "$HOME/.claude/agents/mine.md" 2>/dev/null)" == 'my own agent' ]] \
+  && pass "the user's own agent file is unmodified" || fail "the user's own agent file" "changed or deleted"
 
 echo ""
 echo "=== and the shipped rules actually arrive ==="

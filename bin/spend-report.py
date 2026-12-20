@@ -14,6 +14,19 @@ from the call's `usage.iterations`; the call's top-level usage leaves it out. It
 calls, fresh tokens and cost are also given by caller, main sessions and subagents
 apart (`advisor_by` in --json).
 
+Subagents by type: each subagent's own calls (an advisor inside one is in the advisor line)
+by its agent type and model, split by whether the call that spawned it named a model (a
+type's own model applies only when it named none) or its meta file predates that flag.
+`general-purpose with no model named` is the spend the harness's agent types (agents/) are
+meant to move. Redo by type: a spawn is judged once it ended 30 min before the window's end
+and the Agent call that started it is found; it is redone when a later spawn from the same
+transcript starts after it ended, within 30 min, with the same label, or with a label at
+least half the same words on a higher model (haiku < sonnet < opus < fable). Parallel
+spawns never pair. A type is read only at 50 judged and 6 redone; --max-redo PCT alerts on
+a type other than general-purpose read over PCT. Labels are compared, never printed. In
+--json: `subagent_types` (type, model: named / not named / unknown), `general_purpose_not_named`,
+`redo` (type: judged, redone, unfinished, no_parent, armed).
+
 Each call splits into input, output, cache read and cache write. A rewrite is a
 call, after a transcript's first, that wrote at least half of a context of 20k
 tokens or more: the cache had expired or changed under it. Each rewrite gets a
@@ -213,10 +226,75 @@ def prompt_of(d):
     return origin_kind(d), ' '.join(c.split())
 
 
+def agent_meta(path):
+    """A subagent's meta file, as far as this report reads it: its type, the label its caller
+    wrote (compared, never printed), whether the spawn named a model, whether it finished, and
+    the id of the Agent call that spawned it. Anything else, or a missing file, reads as unknown."""
+    try:
+        m = json.load(open(path))
+    except (OSError, ValueError):
+        m = {}
+    m = m if isinstance(m, dict) else {}
+    s = lambda v: v if isinstance(v, str) else ''
+    return {'type': s(m.get('agentType')), 'label': s(m.get('description')).strip().lower(),
+            # True: the call named a model; False: it named none; None: a meta file older than the flags.
+            'named': True if m.get('launchedOnNamedModel') is True else
+                     False if m.get('modelNotNamed') is True or m.get('launchedWithDefaults') is True else None,
+            'finished': m.get('finished') if isinstance(m.get('finished'), bool) else None,
+            'use': s(m.get('toolUseId'))}
+
+
+REDO_GAP = dt.timedelta(minutes=30)
+REDO_MIN = (50, 6)   # spawns judged and redone before a type's rate is read
+RANKS = (('fable', 4), ('opus', 3), ('sonnet', 2), ('haiku', 1))
+
+
+def model_rank(model):
+    return next((r for n, r in RANKS if n in (model or '')), 0)
+
+
+def redoes(a, b):
+    """Whether spawn b redoes spawn a: the same label on any model, or a label at least half
+    the same words (Jaccard over lower-case words) on a higher-ranked model."""
+    if a['label'] and a['label'] == b['label']:
+        return True
+    if model_rank(b['model']) <= model_rank(a['model']):
+        return False
+    wa, wb = (set(re.findall(r'[a-z0-9]+', x['label'])) for x in (a, b))
+    return bool(wa and wb) and 2 * len(wa & wb) >= len(wa | wb)
+
+
+def redo_counts(spawns, until):
+    """Per agent type: spawns judged, redone, unfinished and not redone, and with no parent found.
+    A spawn is judged when it ended REDO_GAP or more before `until` and the call that spawned it
+    was found. It is redone when a later spawn from the same file starts after it ended, within
+    REDO_GAP, and redoes() it. Parallel spawns never pair: the second starts before the first ends."""
+    out = collections.defaultdict(lambda: {'judged': 0, 'redone': 0, 'unfinished': 0, 'no_parent': 0})
+    by_parent = collections.defaultdict(list)
+    for sp in spawns:
+        if sp['parent']:
+            by_parent[sp['parent']].append(sp)
+    for sp in spawns:
+        o = out[sp['type'] or '(no type)']
+        if not sp['parent']:
+            o['no_parent'] += 1
+            continue
+        if sp['end'] > until - REDO_GAP:
+            continue
+        o['judged'] += 1
+        if any(sp['end'] < b['start'] <= sp['end'] + REDO_GAP and redoes(sp, b) for b in by_parent[sp['parent']]):
+            o['redone'] += 1
+        elif sp['finished'] is False:
+            o['unfinished'] += 1
+    for o in out.values():
+        o['armed'] = o['judged'] >= REDO_MIN[0] and o['redone'] >= REDO_MIN[1]
+    return dict(out)
+
+
 def load(root, oldest):
     """Every transcript written since `oldest`: calls, prompts, agent types, the times of
     each file's compact_boundary records, and those records' time, file and metadata."""
-    chain, synth, compacts, tools = {}, {}, [], collections.defaultdict(dict)
+    chain, synth, compacts, tools, spawned = {}, {}, [], collections.defaultdict(dict), {}
     prompts, agents, bounds = collections.defaultdict(list), {}, collections.defaultdict(list)
     for path in sorted(glob.glob(os.path.join(root, '**', '*.jsonl'), recursive=True)):
         try:
@@ -227,10 +305,7 @@ def load(root, oldest):
             continue
         sid, aid, project = where(path, root)
         if aid:
-            try:
-                agents[(sid, aid)] = json.load(open(path[:-len('.jsonl')] + '.meta.json')).get('agentType') or ''
-            except (OSError, ValueError):
-                agents[(sid, aid)] = ''
+            agents[(sid, aid)] = agent_meta(path[:-len('.jsonl')] + '.meta.json')
         with fh:
             for line in fh:
                 try:
@@ -265,6 +340,9 @@ def load(root, oldest):
                         # once per name in its call.
                         tid = b.get('id')
                         tools[key][tid if isinstance(tid, str) and tid else ('no id', b['name'])] = b['name']
+                        if b['name'] in ('Agent', 'Task') and isinstance(tid, str) and tid:
+                            # The file that made the call; a fork's copy of it sorts after its parent.
+                            spawned.setdefault(tid, path)
                 if m.get('model') == '<synthetic>':
                     if not aid:
                         synth[key] = (t, sid)
@@ -293,6 +371,8 @@ def load(root, oldest):
         c['tools'] = list(tools.get(key, {}).values())
     for c in best.values():
         c['counted'] = True
+    for a in agents.values():
+        a['parent'] = spawned.get(a['use'])
     return list(chain.values()), list(synth.values()), prompts, agents, bounds, compacts
 
 
@@ -563,7 +643,49 @@ def report(args, now, emit=True, data=None):
     out.append('\nsubagents: cost, calls, write share, rewrites, spent away, started, session/agent, type')
     for (sid, aid), s in sorted(subs.items(), key=lambda kv: -total(kv[1]['cost']))[:args.top]:
         out.append(f"  ${total(s['cost']):8.2f} {s['calls']:5d} {share(s['cost']):3d}% {s['rewrites']:3d} "
-                   f"${s['away']:7.2f}  {loc(s['first'])}  {sid[:8]}/{aid[:8]}  {agents.get((sid, aid), '')}{split(s)}")
+                   f"${s['away']:7.2f}  {loc(s['first'])}  {sid[:8]}/{aid[:8]}  {agents.get((sid, aid), {}).get('type', '')}{split(s)}")
+    # By agent type and model, split by whether the spawn named a model: a type's own model
+    # applies only when the call names none. Then each type's redo count (redo_counts).
+    types = collections.defaultdict(lambda: collections.defaultdict(lambda: {'named': 0.0, 'not named': 0.0, 'unknown': 0.0}))
+    spans = {}
+    for c in rows:
+        if not c['aid']:
+            continue
+        k = (c['sid'], c['aid'])
+        a = agents.get(k) or agent_meta('')
+        # Its own cost: an advisor inside the call is priced at another model, in the advisor line.
+        types[a['type'] or '(no type)'][c['model'] or '?'][
+            {True: 'named', False: 'not named', None: 'unknown'}[a['named']]] += total(c['own'])
+        sp = spans.get(k)
+        if sp is None:
+            spans[k] = {**a, 'parent': a.get('parent'), 'start': c['t'], 'end': c['t'], 'model': c['model']}
+        else:
+            sp['end'] = max(sp['end'], c['t'])
+    gp_unnamed = sum(v['not named'] for v in types.get('general-purpose', {}).values())
+    redo = redo_counts(list(spans.values()), until)
+    if types:
+        out.append('\nsubagents by type and model, their own calls: cost when the spawn named a model, when it '
+                   'named none (only then does the type\'s own model apply), and unknown (a meta file older than '
+                   'that flag)')
+        for t_, ms in sorted(types.items(), key=lambda kv: -sum(sum(v.values()) for v in kv[1].values())):
+            for m_, v in sorted(ms.items(), key=lambda kv: -sum(kv[1].values())):
+                out.append(f"  {t_:18s} {m_:20s} named ${v['named']:.2f}, named none ${v['not named']:.2f}, "
+                           f"unknown ${v['unknown']:.2f}")
+        out.append(f"general-purpose with no model named: ${gp_unnamed:.2f} (the spend this harness's agent types "
+                   "are meant to move)")
+        out.append(f"redo by type: a later spawn from the same transcript, starting within "
+                   f"{REDO_GAP.seconds // 60} min after it ended, with the same label, or a like label on a higher "
+                   "model; judged, redone, unfinished and not redone, no parent found")
+        for t_, o in sorted(redo.items(), key=lambda kv: -kv[1]['judged']):
+            rate = 100 * o['redone'] / o['judged'] if o['judged'] else 0
+            note = ('the baseline' if t_ == 'general-purpose' else 'read' if o['armed'] else
+                    f"too few to read (needs {REDO_MIN[0]} judged and {REDO_MIN[1]} redone)")
+            out.append(f"  {t_}: {o['judged']} judged, {o['redone']} redone ({rate:.0f}%), {o['unfinished']} "
+                       f"unfinished, {o['no_parent']} no parent; {note}")
+            if (args.max_redo is not None and t_ != 'general-purpose' and o['armed']
+                    and rate > args.max_redo):
+                alerts.append(f"subagent type {t_} redone in {o['redone']} of {o['judged']} spawns ({rate:.0f}%), "
+                              f"over --max-redo {args.max_redo}%: set its model back in the harness's agents/{t_}.md")
     for (sid, aid), s in subs.items():
         if args.max_write_share is not None and total(s['cost']) >= 1 and share(s['cost']) > args.max_write_share:
             alerts.append(f"subagent {sid[:8]}/{aid[:8]} spent {share(s['cost'])}% of ${total(s['cost']):.2f} "
@@ -659,6 +781,8 @@ def report(args, now, emit=True, data=None):
                'unpriced': dict(unpriced), 'alerts': alerts, 'rewrite_causes': causes,
                'advisor_calls': adv_calls, 'advisor_fresh_tokens': adv_fresh, 'advisor_by': adv_by,
                'restarts': restarts, 'origins': origins, 'act_tools': dict(act_tools),
+               'subagent_types': {t_: dict(ms) for t_, ms in types.items()},
+               'general_purpose_not_named': gp_unnamed, 'redo': redo,
                'sessions': sessions,
                'subagents': {'/'.join(k): {**v, 'first': v['first'] and v['first'].isoformat()}
                              for k, v in subs.items()},
@@ -745,6 +869,8 @@ def main(argv=None):
     ap.add_argument('--max-away', type=float, metavar='USD')
     ap.add_argument('--max-ticks', type=float, metavar='USD')
     ap.add_argument('--max-write-share', type=int, metavar='PCT', help='for a subagent that cost $1 or more')
+    ap.add_argument('--max-redo', type=int, metavar='PCT',
+                    help='for an agent type other than general-purpose, once judged on enough spawns')
     ap.add_argument('--max-rewrites', type=int, metavar='N', help='for any one session or subagent: rewrites after a cold or broken cache '
                     '(ttl-gap or other), not compactions, which still show in the report')
     ap.add_argument('--rewrite-hint', metavar='TEXT', help='what to change, appended to each rewrite ALERT')

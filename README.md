@@ -83,6 +83,12 @@ with your own values winning key by key
   behind a runaway process, stops that session's commits, pauses the process
   before the kernel's low-swap kill, and after a restart has a busy session ask
   before restarting its work ([hooks.md](docs/hooks.md#memory-kills-and-restarts)).
+- Three subagent types in `~/.claude/agents`, from `agents/`: `search` and
+  `measure` on Sonnet, `done-check` on Opus. A type's model applies only when the
+  spawning call names none, as most subagent spawns do. None may spawn or edit.
+  `bin/spend-report.py` prints the spend by type and whether the spawn named a
+  model, and each type's redo rate, so a type that is redone too often goes back
+  to Opus (`--max-redo PCT`).
 
 ## How a change merges, and what CI does
 
@@ -147,6 +153,9 @@ other hook: [docs/hooks.md](docs/hooks.md).
     on CI;
   - the n behind the heredoc row's two timings, and the old code on bash 5:
     #304 timed it on bash 3.2 only.
+  - whether the agent types save what they should: the spend they target is
+    measured, the share sessions will move to them is not. The redo rate misses
+    work a session redoes itself rather than in a new subagent.
 
 More: [docs/known-limitations.md](docs/known-limitations.md).
 

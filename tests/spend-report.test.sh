@@ -645,5 +645,93 @@ OUT=$(TZ=UTC python3 "$SR" --root "$TMP/tier" --since 2026-10-20T00:00:00+00:00 
 [[ "$OUT" == 0.0345 ]] && pass "a rewrite's warm read is priced at its whole context's tier" || fail "tier" "$OUT"
 
 echo ""
+echo "=== subagents by type, model and named model; redo by type ==="
+# One main transcript spawning subagents through Agent calls u1..u7; each subagent's meta
+# file carries what Claude Code writes. Times 2026-10-20 UTC; the window ends at midnight.
+python3 - "$TMP/types" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+root = sys.argv[1]
+main = os.path.join(root, 'proj', 'sess.jsonl')
+day = lambda t: f'2026-10-20T{t}Z'
+calls = [T.asst(day(f'0{h}:00:00'), f'p{n}', content=[T.tool_use(f'u{n}', 'Agent', {})], out=10)
+         for n, h in ((1, 8), (2, 8), (3, 8), (4, 8), (5, 8), (6, 8), (7, 8))]
+T.write(main, [T.user(day('07:59:00'), 'go', 'human')] + calls)
+# Each spawn: two calls of 100k output tokens; on Sonnet ($10/M) that is $2.00 a spawn.
+def sub(name, atype, label, use, model, start, end, named=None, finished=True):
+    path = os.path.join(root, 'proj', 'sess', 'subagents', f'agent-{name}.jsonl')
+    T.write(path, [T.asst(day(start), name + '1', model, out=100_000), T.asst(day(end), name + '2', model, out=100_000)])
+    meta = {'agentType': atype, 'description': label, 'toolUseId': use, 'finished': finished}
+    meta.update({'launchedOnNamedModel': True} if named else {'modelNotNamed': True} if named is False else {})
+    json.dump(meta, open(path[:-len('.jsonl')] + '.meta.json', 'w'))
+# A, then B on a higher model with a like label 5 min after A ended: A is redone.
+sub('a', 'search', 'Find config loader', 'u1', 'claude-sonnet-5-5', '09:00:00', '09:05:00', named=False)
+sub('b', 'general-purpose', 'find the config loader', 'u2', 'claude-opus-5-5', '09:10:00', '09:15:00', named=True)
+# C and D in parallel, same label: D starts before C ends, so neither is redone.
+sub('c', 'measure', 'count guard denies', 'u3', 'claude-sonnet-5-5', '10:00:00', '10:10:00', named=False)
+sub('d', 'measure', 'count guard denies', 'u4', 'claude-sonnet-5-5', '10:05:00', '10:15:00', named=False)
+# E did not finish and nothing redid it; F's Agent call is in no transcript; G ends too late to judge.
+sub('e', 'measure', 'time the hook', 'u5', 'claude-sonnet-5-5', '11:00:00', '11:01:00', named=False, finished=False)
+sub('f', 'search', 'find the loader', 'u-gone', 'claude-sonnet-5-5', '12:00:00', '12:01:00', named=False)
+sub('g', 'search', 'read the docs', 'u6', 'claude-sonnet-5-5', '23:40:00', '23:45:00')
+# H: a later spawn with a like label on a LOWER model, 5 min after B: not a redo of B.
+sub('h', 'search', 'find config loader again', 'u7', 'claude-haiku-5-5', '09:20:00', '09:21:00', named=False)
+PY
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/types" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 --json 2>&1 |
+  jq -c '[.redo.search, .redo.measure, .redo["general-purpose"], .general_purpose_not_named,
+          .subagent_types.search["claude-sonnet-5-5"], (.subagent_types["general-purpose"]["claude-opus-5-5"] | .named > 0, .["not named"])]')
+WANT='[{"judged":2,"redone":1,"unfinished":0,"no_parent":1,"armed":false},{"judged":3,"redone":0,"unfinished":1,"no_parent":0,"armed":false},{"judged":1,"redone":0,"unfinished":0,"no_parent":0,"armed":false},0.0,{"named":0.0,"not named":4.0,"unknown":2.0},true,0.0]'
+[[ "$OUT" == "$WANT" ]] && pass "redo: A redone by B; F no parent; G not judged; C, D parallel; E unfinished; H a lower model; cost by named" \
+  || fail "redo counts and the type table" "want $WANT"$'\n'"    got  $OUT"
+run_types() { OUT=$(TZ=UTC python3 "$SR" --root "$TMP/types" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 "$@" 2>&1); RC=$?; }
+run_types
+has 'general-purpose with no model named: $0.00' "the general-purpose total counts only spawns that named no model"
+has '  search: 2 judged, 1 redone (50%), 0 unfinished, 1 no parent; too few to read (needs 50 judged and 6 redone)' "a type under the minimum sample is not read"
+run_types --max-redo 1
+[[ "$OUT" != *"ALERT"* && "$RC" == 0 ]] && pass "--max-redo does not fire under the minimum sample" || fail "redo under the sample" "$RC $OUT"
+
+# 50 search spawns, a day apart in time order, 6 of them redone by a general-purpose spawn on
+# Opus 10 min after they ended: 12%. With 5 redone, too few to read at any threshold.
+mk_armed() {  # DIR REDONE
+python3 - "$1" "$2" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import datetime as dt, json, os, sys
+sys.path.insert(0, sys.argv[3])
+import transcripts as T
+root, redone = sys.argv[1], int(sys.argv[2])
+t0 = dt.datetime(2026, 10, 1, tzinfo=dt.timezone.utc)
+iso = lambda t: t.strftime('%Y-%m-%dT%H:%M:%SZ')
+spawns, calls = [], []
+for i in range(50):
+    s = t0 + dt.timedelta(hours=10 * i)
+    spawns.append((f's{i}', 'search', f'task {i} alpha', s, s + dt.timedelta(minutes=5), 'claude-sonnet-5-5'))
+    if i < redone:
+        r = s + dt.timedelta(minutes=15)
+        spawns.append((f'r{i}', 'general-purpose', f'task {i} alpha', r, r + dt.timedelta(minutes=5), 'claude-opus-5-5'))
+for n, (name, atype, label, s, e, model) in enumerate(spawns):
+    calls.append(T.asst(iso(s - dt.timedelta(seconds=30)), f'p{n}', content=[T.tool_use(f'u{n}', 'Agent', {})], out=10))
+    path = os.path.join(root, 'proj', 'sess', 'subagents', f'agent-{name}.jsonl')
+    T.write(path, [T.asst(iso(s), name + '1', model, out=1000), T.asst(iso(e), name + '2', model, out=1000)])
+    json.dump({'agentType': atype, 'description': label, 'toolUseId': f'u{n}', 'finished': True, 'modelNotNamed': True},
+              open(path[:-len('.jsonl')] + '.meta.json', 'w'))
+T.write(os.path.join(root, 'proj', 'sess.jsonl'), calls)
+PY
+}
+mk_armed "$TMP/armed" 6
+run_armed() { OUT=$(TZ=UTC python3 "$SR" --root "$1" --since 2026-10-01T00:00:00+00:00 --until 2026-10-30T00:00:00+00:00 "${@:2}" 2>&1); RC=$?; }
+run_armed "$TMP/armed" --max-redo 10
+has 'ALERT: subagent type search redone in 6 of 50 spawns (12%), over --max-redo 10%' "50 judged, 6 redone, 12%: over --max-redo 10"
+[[ "$RC" == 1 ]] && pass "and the alert exits 1" || fail "redo alert exit" "$RC"
+run_armed "$TMP/armed" --max-redo 12
+[[ "$OUT" != *"ALERT"* ]] && pass "12% is not over --max-redo 12" || fail "redo at the threshold" "$OUT"
+run_armed "$TMP/armed"
+[[ "$OUT" != *"ALERT"* && "$OUT" == *"  search: 50 judged, 6 redone (12%), 0 unfinished, 0 no parent; read"* ]] \
+  && pass "no --max-redo: read, no alert" || fail "redo without the flag" "$OUT"
+mk_armed "$TMP/thin" 5
+run_armed "$TMP/thin" --max-redo 1
+[[ "$OUT" != *"ALERT"* && "$OUT" == *"search: 50 judged, 5 redone (10%)"*"too few to read"* ]] \
+  && pass "5 redone of 50: too few to read, no alert even at --max-redo 1" || fail "redo minimum" "$OUT"
+
+echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"
 exit "$FAIL"

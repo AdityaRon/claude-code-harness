@@ -210,6 +210,18 @@ for rule in "$REPO"/rules/*.md; do
   echo "  ✓ rules/$(basename "$rule")"
 done
 
+# ---- Agent types -----------------------------------------------------
+# agents/*.md become subagent types: search and measure on Sonnet, done-check on Opus.
+# A type's model applies only when the spawning call names none (bin/spend-report.py
+# shows which did). Additive like the rules: an agent file of the user's own in
+# ~/.claude/agents is left alone, and a type this repo stops shipping stays until removed.
+mkdir -p ~/.claude/agents
+for agent in "$REPO"/agents/*.md; do
+  [[ -f "$agent" ]] || continue
+  place "$agent" ~/.claude/agents/"$(basename "$agent")"
+  echo "  ✓ agents/$(basename "$agent")"
+done
+
 # ---- Settings (merge-safe) -------------------------------------------
 TARGET=~/.claude/settings.json
 SOURCE="$REPO/config/settings.json"
