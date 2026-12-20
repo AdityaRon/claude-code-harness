@@ -35,37 +35,6 @@ mm_own_home() {  # HOME is this user's own, not a test's
   [[ -n "$h" && "$HOME" == "$h" ]]
 }
 mm_may_load() { [[ -n "${CCH_LAUNCHCTL:-}" ]] || mm_own_home; }
-# lc_reload: begin (install.sh and bin/harness-update.sh hold the same lines;
-# tests/harness-update.test.sh checks they match).
-# Load a launchd agent fresh. bootout returns before launchd has removed the old
-# service, which print lists until then, and a bootstrap meanwhile fails (37,
-# "Operation already in progress", or 5) and leaves no agent (2026-12-20, twice).
-# So each of 3 tries waits for print to fail (CCH_LC_POLLS reads 0.2 s apart; 50
-# is 10 s), and only then bootstraps; loaded means bootstrap returned 0 and print
-# lists it after. A listing before the wait ends is the old service, not this one.
-LC_ERR=""
-lc_reload() {  # LAUNCHCTL LABEL PLIST
-  local lc=$1 svc i n gone
-  svc="gui/$(id -u)/$2"
-  "$lc" bootout "$svc" >/dev/null 2>&1 || true
-  for i in 1 2 3; do
-    gone=0
-    for ((n = 0; n < ${CCH_LC_POLLS:-50}; n++)); do
-      if ! "$lc" print "$svc" >/dev/null 2>&1; then gone=1; break; fi
-      sleep 0.2
-    done
-    if [[ $gone == 0 ]]; then
-      LC_ERR="launchd still lists the old $2 after a bootout"
-    elif LC_ERR=$("$lc" bootstrap "gui/$(id -u)" "$3" 2>&1); then
-      "$lc" print "$svc" >/dev/null 2>&1 && return 0
-      LC_ERR="bootstrap returned 0, and launchd does not list $2"
-    fi
-    [[ $i == 3 ]] || sleep 1
-  done
-  LC_ERR=${LC_ERR%%$'\n'*}
-  return 1
-}
-# lc_reload: end
 mm_remove() {
   if mm_may_load; then "${CCH_LAUNCHCTL:-launchctl}" bootout "gui/$(id -u)/$MM_LABEL" >/dev/null 2>&1 || true; fi
   rm -f "$MM_PLIST"
@@ -155,10 +124,10 @@ done
 
 # ---- Memory monitor: a launchd agent, macOS only ----------------------
 # mem-monitor.py (copied above) runs resident and restarts if it dies (KeepAlive),
-# as harness-update.sh's agent is loaded: lc_reload (bootout, a wait, bootstrap),
-# so each install runs the new copy; each harness-update.sh run reloads it if
-# launchd has lost it. A HOME that is not this user's own (a test's) gets the plist
-# and no load, and no notification: the agent was never meant to run for it.
+# as harness-update.sh's agent is loaded: bootout, a wait until launchd lets go,
+# bootstrap (harness-update.sh --reload-agent), so each install runs the new copy;
+# each harness-update.sh run reloads it if launchd has lost it. A HOME that is not
+# this user's own (a test's) gets the plist and no load, and no notification: the agent was never meant to run for it.
 # ~/.claude/state/mem-monitor.off (--uninstall-mem-monitor) keeps it off, silently.
 # /usr/bin/python3, not PATH's: a pyenv shim or Homebrew python can go away.
 if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then
@@ -191,10 +160,10 @@ EOF
     if ! mm_may_load; then
       echo "  ✓ mem-monitor plist written, not loaded: HOME is not this user's home ($MM_PLIST)"
     else
-      if lc_reload "${CCH_LAUNCHCTL:-launchctl}" "$MM_LABEL" "$MM_PLIST"; then
+      if MM_ERR=$(bash "$REPO/bin/harness-update.sh" --reload-agent "$MM_LABEL" "$MM_PLIST" 2>&1); then
         echo "  ✓ mem-monitor (launchd agent $MM_LABEL; log: ~/.claude/logs/mem-monitor.log)"
       else
-        echo "  ⚠ mem-monitor: launchctl bootstrap failed ($LC_ERR); agent file is $MM_PLIST"
+        echo "  ⚠ mem-monitor: launchctl bootstrap failed (${MM_ERR:-no reason given}); agent file is $MM_PLIST"
         mm_notify "may not be running, since launchctl bootstrap failed"
       fi
     fi

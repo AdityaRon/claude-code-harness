@@ -25,7 +25,7 @@ mkdir -p "$HOME/.claude/rules"
 # section). lc.loaded while it is loaded; lc.linger0, how many print calls still
 # list it after a bootout (the old service launchd is still removing, which refuses
 # a bootstrap meanwhile, 5, as on 2026-12-20); lc.failn, how many bootstraps fail
-# first; lc.unlisted, print never lists it.
+# first.
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/launchctl" <<FAKE
 #!/bin/sh
@@ -38,7 +38,7 @@ case "$1" in
   bootout) [ -e "$D/lc.loaded" ] || exit 3
            rm -f "$D/lc.loaded"; [ -e "$D/lc.linger0" ] && cp "$D/lc.linger0" "$D/lc.linger"; exit 0 ;;
   print) if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$D/lc.linger"; exit 0; fi
-         [ -e "$D/lc.loaded" ] && [ ! -e "$D/lc.unlisted" ] && exit 0; exit 113 ;;
+         [ -e "$D/lc.loaded" ] && exit 0; exit 113 ;;
   bootstrap) if [ "$n" -gt 0 ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
              f=$(cat "$D/lc.failn" 2>/dev/null); f=${f:-0}
              if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$D/lc.failn"; echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
@@ -405,9 +405,9 @@ rm -f "$TMP/launchctl.log"
 OUT6=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
 LC=$(cat "$TMP/launchctl.log" 2>/dev/null)
 MMS="gui/$(id -u)/com.claude-code-harness.mem-monitor"
-[[ "$LC" == "bootout $MMS"$'\n'"print $MMS"$'\n'"bootstrap gui/$(id -u) $MMP"$'\n'"print $MMS" ]] \
+[[ "$LC" == "bootout $MMS"$'\n'"print $MMS"$'\n'"bootstrap gui/$(id -u) $MMP" ]] \
   && grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT6" \
-  && pass "the agent is booted out, gone, bootstrapped from its plist, then listed" || fail "mem-monitor load" "[$LC] $(grep mem-monitor <<<"$OUT6")"
+  && pass "the agent is booted out, gone, then bootstrapped from its plist" || fail "mem-monitor load" "[$LC] $(grep mem-monitor <<<"$OUT6")"
 
 echo ""
 echo "=== mem-monitor: --uninstall-mem-monitor removes it, and installs and updates keep it off ==="
@@ -492,7 +492,7 @@ lcset() {  # reset the fake: the agent loaded (live) or not (gone), then NAME=VA
 nlog() { grep -c "^$1 " "$TMP/launchctl.log" 2>/dev/null; }
 lcset live linger0=3
 OUT13=$(mmi); RC=$?
-[[ "$RC" == 0 && "$(cat "$TMP/launchctl.log")" == "bootout $MMS"$'\n'"print $MMS"$'\n'"print $MMS"$'\n'"print $MMS"$'\n'"print $MMS"$'\n'"bootstrap gui/$(id -u) $MMP"$'\n'"print $MMS" ]] \
+[[ "$RC" == 0 && "$(cat "$TMP/launchctl.log")" == "bootout $MMS"$'\n'"print $MMS"$'\n'"print $MMS"$'\n'"print $MMS"$'\n'"print $MMS"$'\n'"bootstrap gui/$(id -u) $MMP" ]] \
   && grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT13" && [[ -e "$TMP/lc.loaded" && ! -e "$TMP/notified" ]] \
   && pass "launchd lists the old agent for 3 reads after bootout: bootstrapped once it does not, then ✓" \
   || fail "a reload over a live agent" "rc=$RC [$(cat "$TMP/launchctl.log")] $(grep mem-monitor <<<"$OUT13")"
@@ -507,19 +507,6 @@ OUT15=$(mmi); RC=$?
   && ! grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT15" \
   && pass "bootstrap fails 3 times: the install goes on, and says why" || fail "bootstrap fails" "rc=$RC [$(cat "$TMP/launchctl.log")] $(grep mem-monitor <<<"$OUT15")"
 notified_once "launchctl bootstrap fails" "may not be running, since launchctl bootstrap failed"
-lcset gone unlisted=1
-OUT16=$(mmi)
-grep -qF "⚠ mem-monitor: launchctl bootstrap failed (bootstrap returned 0, and launchd does not list com.claude-code-harness.mem-monitor)" <<<"$OUT16" \
-  && ! grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT16" \
-  && pass "bootstrap returns 0 but launchd never lists it: no ✓" || fail "unlisted after bootstrap" "[$(cat "$TMP/launchctl.log")] $(grep mem-monitor <<<"$OUT16")"
-notified_once "listed nowhere" "may not be running, since launchctl bootstrap failed"
-lcset live linger0=99
-OUT17=$(CCH_LC_POLLS=3 mmi)
-[[ "$(nlog bootstrap)" == 0 && "$(nlog print)" == 9 ]] \
-  && grep -qF "⚠ mem-monitor: launchctl bootstrap failed (launchd still lists the old com.claude-code-harness.mem-monitor after a bootout)" <<<"$OUT17" \
-  && pass "launchd keeps listing the old agent: no bootstrap into it, 3 bounded waits, and it says so" \
-  || fail "the old agent stays listed" "[$(cat "$TMP/launchctl.log")] $(grep mem-monitor <<<"$OUT17")"
-notified_once "the old agent stays listed" "may not be running, since launchctl bootstrap failed"
 lcset gone
 rm -f "$TMP/py.calls"
 

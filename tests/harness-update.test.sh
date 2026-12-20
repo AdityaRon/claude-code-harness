@@ -125,7 +125,6 @@ FAKE
 }
 LCD="$TMP/lc"; mkdir -p "$LCD"; lcfake "$TMP/lcfake" "$LCD"
 MPL="$HOME/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist"
-MFLAG="$HOME/.claude/state/mem-monitor-reload-failed"
 mkdir -p "$(dirname "$MPL")"; : > "$MPL"
 mrun() { CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/lcfake" CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" "$@" 2>&1; }
 mreset() { rm -f "$LCD"/*; [[ "${1:-}" == live ]] && : > "$LCD/lc.loaded"; return 0; }
@@ -149,25 +148,14 @@ OUT=$(mrun --check)
 mreset; echo 99 > "$LCD/lc.failn"
 OUT=$(CCH_LC_POLLS=2 mrun)
 [[ "$OUT" == *"mem-monitor: launchd does not list it, and a reload failed (Bootstrap failed: 5: Input/output error)"* \
-   && "$(grep -cx 'Claude Code harness' <<<"$OUT")" == 1 && -e "$MFLAG" ]] \
-  && pass "a reload that fails: logged, and one notification" || fail "reload fails" "[$(cat "$LCD/launchctl.log")] $OUT"
-OUT=$(CCH_LC_POLLS=2 mrun)
-[[ "$OUT" == *"a reload failed"* && "$(grep -cx 'Claude Code harness' <<<"$OUT")" == 0 ]] \
-  && pass "the next run that fails: logged again, no second notification" || fail "renotified" "$OUT"
-mreset
-OUT=$(mrun)
-[[ "$OUT" == *"reloaded"* && ! -e "$MFLAG" ]] && pass "a run that reloads it clears the flag, so a later failure is news again" \
-  || fail "flag kept" "$OUT"
+   && "$(grep -cx 'Claude Code harness' <<<"$OUT")" == 1 && "$(grep -c '^bootstrap ' "$LCD/launchctl.log")" == 3 ]] \
+  && pass "a reload that fails 3 times: logged, and a notification" || fail "reload fails" "[$(cat "$LCD/launchctl.log")] $OUT"
 mreset
 printf '#!/bin/sh\necho "$*" >> "%s/real-launchctl.log"\nexit 113\n' "$TMP" > "$TMP/bin/launchctl"; chmod +x "$TMP/bin/launchctl"
 OUT=$(CCH_OS=Darwin CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1)
 [[ ! -e "$TMP/real-launchctl.log" ]] && pass "a test's HOME, no CCH_LAUNCHCTL: the launchctl on PATH is never called" \
   || fail "test HOME reached launchctl" "$(cat "$TMP/real-launchctl.log")"
 rm -f "$MPL" "$TMP/bin/launchctl"
-L1=$(sed -n '/^# lc_reload: begin/,/^# lc_reload: end/p' "$PWD/install.sh")
-L2=$(sed -n '/^# lc_reload: begin/,/^# lc_reload: end/p' "$PWD/bin/harness-update.sh")
-[[ -n "$L1" && "$L1" == "$L2" && "$L1" == *"lc_reload() {"* ]] \
-  && pass "install.sh and bin/harness-update.sh hold the same lc_reload" || fail "lc_reload copies differ" "$(diff <(echo "$L1") <(echo "$L2"))"
 
 echo ""
 echo "=== up to date, a local-settings fragment saved since the install is merged ==="

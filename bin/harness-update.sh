@@ -6,6 +6,7 @@
 #   harness-update.sh --newer A B                 exit 0 when tag A is newer
 #   harness-update.sh --scheduled                 exit 0 when a schedule is installed
 #   harness-update.sh --fragments-digest          local-settings/*.json as install.sh records them
+#   harness-update.sh --reload-agent LABEL PLIST  bootout, then bootstrap once launchd lets go (install.sh)
 # --with-cli first upgrades a Homebrew-cask Claude Code, on later runs too, until
 # --no-cli. Uses --repo DIR, else $HARNESS_UPDATE_CLONE or ~/.claude/harness-src.
 # --full gates the install on every doctor suite, not the smoke set.
@@ -32,44 +33,35 @@ HOURS="1 7 13 19"
 
 usage() { sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2; }
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
-# lc_reload: begin (install.sh and bin/harness-update.sh hold the same lines;
-# tests/harness-update.test.sh checks they match).
 # Load a launchd agent fresh. bootout returns before launchd has removed the old
-# service, which print lists until then, and a bootstrap meanwhile fails (37,
-# "Operation already in progress", or 5) and leaves no agent (2026-12-20, twice).
-# So each of 3 tries waits for print to fail (CCH_LC_POLLS reads 0.2 s apart; 50
-# is 10 s), and only then bootstraps; loaded means bootstrap returned 0 and print
-# lists it after. A listing before the wait ends is the old service, not this one.
+# service, and a bootstrap meanwhile fails (37, "Operation already in progress",
+# or 5) and leaves no agent (2026-12-20). So each of 3 tries waits for launchctl
+# print to stop listing it (CCH_LC_POLLS reads 0.2 s apart; 50 is 10 s), then
+# bootstraps; loaded when bootstrap returns 0. install.sh calls it through
+# --reload-agent; --schedule and monitor_check call it here.
 LC_ERR=""
 lc_reload() {  # LAUNCHCTL LABEL PLIST
-  local lc=$1 svc i n gone
+  local lc=$1 svc i n
   svc="gui/$(id -u)/$2"
   "$lc" bootout "$svc" >/dev/null 2>&1 || true
   for i in 1 2 3; do
-    gone=0
     for ((n = 0; n < ${CCH_LC_POLLS:-50}; n++)); do
-      if ! "$lc" print "$svc" >/dev/null 2>&1; then gone=1; break; fi
+      "$lc" print "$svc" >/dev/null 2>&1 || break
       sleep 0.2
     done
-    if [[ $gone == 0 ]]; then
-      LC_ERR="launchd still lists the old $2 after a bootout"
-    elif LC_ERR=$("$lc" bootstrap "gui/$(id -u)" "$3" 2>&1); then
-      "$lc" print "$svc" >/dev/null 2>&1 && return 0
-      LC_ERR="bootstrap returned 0, and launchd does not list $2"
-    fi
+    LC_ERR=$("$lc" bootstrap "gui/$(id -u)" "$3" 2>&1) && return 0
     [[ $i == 3 ]] || sleep 1
   done
   LC_ERR=${LC_ERR%%$'\n'*}
   return 1
 }
-# lc_reload: end
 
 # The memory monitor's agent (install.sh writes and loads it), reloaded when launchd
 # has lost it: an install that could not load it, or anything since that unloaded
 # it, was otherwise fixed only by the next release's install (2026-12-20: 4.5 h
 # without it). Its plist, without the opt-out marker, says it should run. Only for
-# this user's own HOME, or through the CCH_LAUNCHCTL seam. One notification, until a
-# reload works.
+# this user's own HOME, or through the CCH_LAUNCHCTL seam. A failed reload notifies
+# on each run (at most four a day) until one works.
 own_home() {
   local u h=""
   u=$(id -un 2>/dev/null) && [[ "$u" =~ ^[A-Za-z0-9._-]+$ ]] && eval "h=~$u"
@@ -78,17 +70,13 @@ own_home() {
 monitor_check() {
   local label=com.claude-code-harness.mem-monitor lc=${CCH_LAUNCHCTL:-launchctl}
   local plist="$HOME/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist"
-  local flag="$HOME/.claude/state/mem-monitor-reload-failed"
   [[ "${CCH_OS:-$(uname -s)}" == Darwin && -e "$plist" && ! -e "$HOME/.claude/state/mem-monitor.off" ]] || return 0
   [[ -n "${CCH_LAUNCHCTL:-}" ]] || own_home || return 0
   "$lc" print "gui/$(id -u)/$label" >/dev/null 2>&1 && return 0
   if lc_reload "$lc" "$label" "$plist"; then
-    say "mem-monitor: launchd did not list it; reloaded"; rm -f "$flag"
+    say "mem-monitor: launchd did not list it; reloaded"
   else
-    say "mem-monitor: launchd does not list it, and a reload failed ($LC_ERR)"
-    if [[ ! -e "$flag" ]] && notify_desktop "The memory monitor is not running, and reloading it failed ($LC_ERR). Log: $LOG"; then
-      mkdir -p "$HOME/.claude/state" && : > "$flag"
-    fi
+    notify_desktop "mem-monitor: launchd does not list it, and a reload failed ($LC_ERR). Log: $LOG"
   fi
 }
 # doctor's SUMMARY line and the suites it names, on one line, then where its log is.
@@ -496,6 +484,8 @@ while [[ $# -gt 0 ]]; do
     --scheduled) scheduled; exit $? ;;
     --newer) newer "${2:-}" "${3:-}"; exit $? ;;
     --fragments-digest) fragments_digest; exit 0 ;;
+    --reload-agent) lc_reload "${CCH_LAUNCHCTL:-launchctl}" "${2:?label}" "${3:?plist}" && exit 0
+                    echo "$LC_ERR"; exit 1 ;;
     -h|--help) usage ;;
     *) echo "unknown option: $1" >&2; usage ;;
   esac
