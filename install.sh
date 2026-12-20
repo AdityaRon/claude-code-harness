@@ -124,9 +124,10 @@ done
 
 # ---- Memory monitor: a launchd agent, macOS only ----------------------
 # mem-monitor.py (copied above) runs resident and restarts if it dies (KeepAlive),
-# as harness-update.sh's agent is loaded: bootout, then bootstrap, so each install
-# runs the new copy. A HOME that is not this user's own (a test's) gets the plist
-# and no load, and no notification: the agent was never meant to run for it.
+# as harness-update.sh's agent is loaded: bootout, a wait until launchd lets go,
+# bootstrap (harness-update.sh --reload-agent), so each install runs the new copy;
+# each harness-update.sh run reloads it if launchd has lost it. A HOME that is not
+# this user's own (a test's) gets the plist and no load, and no notification: the agent was never meant to run for it.
 # ~/.claude/state/mem-monitor.off (--uninstall-mem-monitor) keeps it off, silently.
 # /usr/bin/python3, not PATH's: a pyenv shim or Homebrew python can go away.
 if [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; then
@@ -159,12 +160,10 @@ EOF
     if ! mm_may_load; then
       echo "  ✓ mem-monitor plist written, not loaded: HOME is not this user's home ($MM_PLIST)"
     else
-      MM_LC=${CCH_LAUNCHCTL:-launchctl}
-      "$MM_LC" bootout "gui/$(id -u)/$MM_LABEL" >/dev/null 2>&1 || true
-      if "$MM_LC" bootstrap "gui/$(id -u)" "$MM_PLIST"; then
+      if MM_ERR=$(bash "$REPO/bin/harness-update.sh" --reload-agent "$MM_LABEL" "$MM_PLIST" 2>&1); then
         echo "  ✓ mem-monitor (launchd agent $MM_LABEL; log: ~/.claude/logs/mem-monitor.log)"
       else
-        echo "  ⚠ mem-monitor: launchctl bootstrap failed; agent file is $MM_PLIST"
+        echo "  ⚠ mem-monitor: launchctl bootstrap failed (${MM_ERR:-no reason given}); agent file is $MM_PLIST"
         mm_notify "may not be running, since launchctl bootstrap failed"
       fi
     fi
