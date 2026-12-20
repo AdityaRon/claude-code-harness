@@ -39,9 +39,9 @@ case "$1" in
            rm -f "$D/lc.loaded"; [ -e "$D/lc.linger0" ] && cp "$D/lc.linger0" "$D/lc.linger"; exit 0 ;;
   print) if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$D/lc.linger"; exit 0; fi
          [ -e "$D/lc.loaded" ] && exit 0; exit 113 ;;
-  bootstrap) if [ "$n" -gt 0 ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+  bootstrap) if [ "$n" -gt 0 ]; then printf 'Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.\n' >&2; exit 5; fi
              f=$(cat "$D/lc.failn" 2>/dev/null); f=${f:-0}
-             if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$D/lc.failn"; echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+             if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$D/lc.failn"; printf 'Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.\n' >&2; exit 5; fi
              : > "$D/lc.loaded"; exit 0 ;;
 esac
 exit 0

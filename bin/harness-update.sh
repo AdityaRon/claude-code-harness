@@ -61,7 +61,7 @@ lc_reload() {  # LAUNCHCTL LABEL PLIST
 # it, was otherwise fixed only by the next release's install (2026-12-20: 4.5 h
 # without it). Its plist, without the opt-out marker, says it should run. Only for
 # this user's own HOME, or through the CCH_LAUNCHCTL seam. A failed reload notifies
-# on each run (at most four a day) until one works.
+# on each update run until one works.
 own_home() {
   local u h=""
   u=$(id -un 2>/dev/null) && [[ "$u" =~ ^[A-Za-z0-9._-]+$ ]] && eval "h=~$u"

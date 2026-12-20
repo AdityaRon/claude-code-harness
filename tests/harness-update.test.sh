@@ -114,9 +114,9 @@ case "$1" in
            rm -f "$D/lc.loaded"; [ -e "$D/lc.linger0" ] && cp "$D/lc.linger0" "$D/lc.linger"; exit 0 ;;
   print) if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$D/lc.linger"; exit 0; fi
          [ -e "$D/lc.loaded" ] && exit 0; exit 113 ;;
-  bootstrap) if [ "$n" -gt 0 ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+  bootstrap) if [ "$n" -gt 0 ]; then printf 'Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.\n' >&2; exit 5; fi
              f=$(cat "$D/lc.failn" 2>/dev/null); f=${f:-0}
-             if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$D/lc.failn"; echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+             if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$D/lc.failn"; printf 'Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.\n' >&2; exit 5; fi
              : > "$D/lc.loaded"; exit 0 ;;
 esac
 exit 0
@@ -348,9 +348,14 @@ OUT=$(bash "$UPD" --check --with-cli 2>&1); RC=$?
 
 echo ""
 echo "=== --schedule: launchd, four slots ==="
-lcfake "$TMP/bin/launchctl" "$TMP"   # bootout, a wait that ends once print fails, bootstrap, print
+lcfake "$TMP/bin/launchctl" "$TMP"   # launchd lists the old agent for 2 reads after its bootout
+: > "$TMP/lc.loaded"; echo 2 > "$TMP/lc.linger0"; N0=$(cat "$TMP/launchctl.log" 2>/dev/null | wc -l)
 PLIST="$HOME/Library/LaunchAgents/com.claude-code-harness.update.plist"
 OUT=$(HARNESS_SCHEDULER=launchd bash "$UPD" --schedule 2>&1); RC=$?
+SVC="gui/$(id -u)/com.claude-code-harness.update"
+[[ "$(tail -n +$((N0 + 1)) "$TMP/launchctl.log")" == "bootout $SVC"$'\n'"print $SVC"$'\n'"print $SVC"$'\n'"print $SVC"$'\n'"bootstrap gui/$(id -u) $PLIST" ]] \
+  && pass "--schedule waits for launchd to drop the old agent before its bootstrap" || fail "schedule wait" "$(tail -n +$((N0 + 1)) "$TMP/launchctl.log")"
+rm -f "$TMP/lc.linger0"
 [ "$RC" = 0 ] && [ -f "$PLIST" ] && pass "agent file written" || fail "plist" "rc=$RC $OUT"
 grep -qF "<array><string>/bin/bash</string><string>$HOME/.claude/harness-update.sh</string></array>" "$PLIST" \
   && pass "runs the installed copy, no arguments" || fail "program" "$(cat "$PLIST")"
