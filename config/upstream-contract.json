@@ -61,5 +61,28 @@
     "file_name": "<pid>.json",
     "fields": ["sessionId", "name", "cwd", "status"],
     "status_values_seen": ["busy", "idle"]
+  },
+  "subagent_meta": {
+    "_comment": [
+      "Undocumented: Claude Code writes <agent id>.meta.json beside each subagent transcript,",
+      "under ~/.claude/projects/<project>/<session>/subagents/. bin/spend-report.py reads only",
+      "the fields below: the type, the caller's label (compared for redo, never printed), the",
+      "Agent call that spawned it, whether it finished, and which of the three flags says",
+      "whether the call named a model. CI has no transcripts, so upstream-check.sh cannot check",
+      "this; spend-report prints a line, and --json named_flags_seen is false, when subagents",
+      "ran in its window and none carries any of the three flags (null when none ran). Seen on",
+      "2026-12-20 in Claude Code 2.1.353."
+    ],
+    "dir": "~/.claude/projects/<project>/<session>/subagents",
+    "file_name": "<agent id>.meta.json",
+    "fields": [
+      "agentType",
+      "description",
+      "toolUseId",
+      "finished",
+      "launchedOnNamedModel",
+      "modelNotNamed",
+      "launchedWithDefaults"
+    ]
   }
 }

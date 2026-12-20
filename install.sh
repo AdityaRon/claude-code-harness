@@ -210,6 +210,29 @@ for rule in "$REPO"/rules/*.md; do
   echo "  ✓ rules/$(basename "$rule")"
 done
 
+# ---- Agent types -----------------------------------------------------
+# agents/*.md become subagent types: search and measure on Sonnet, done-check on Opus.
+# A type's model applies only when the spawning call names none (bin/spend-report.py
+# shows which did). The names are common ones, so a file there is replaced only when it
+# is what an install put there (its cksum is in AGENTS_SUMS) or already matches: the
+# user's own, or a copy edited since, is left alone with a line saying so. A type this
+# repo stops shipping stays until removed.
+AGENTS_SUMS=~/.claude/state/agents-installed
+mkdir -p ~/.claude/agents ~/.claude/state
+for agent in "$REPO"/agents/*.md; do
+  [[ -f "$agent" ]] || continue
+  name=$(basename "$agent") dest=~/.claude/agents/$(basename "$agent")
+  if [[ -f "$dest" ]] && ! cmp -s "$agent" "$dest" \
+     && ! grep -qxF "$name $(cksum < "$dest")" "$AGENTS_SUMS" 2>/dev/null; then
+    echo "  ! agents/$name: ~/.claude/agents/$name is not what an install put there (yours, or edited since): left alone"
+    continue
+  fi
+  place "$agent" "$dest" || continue
+  { grep -v "^$name " "$AGENTS_SUMS" 2>/dev/null; echo "$name $(cksum < "$dest")"; } > "$AGENTS_SUMS.next" \
+    && mv -f "$AGENTS_SUMS.next" "$AGENTS_SUMS"
+  echo "  ✓ agents/$name"
+done
+
 # ---- Settings (merge-safe) -------------------------------------------
 TARGET=~/.claude/settings.json
 SOURCE="$REPO/config/settings.json"

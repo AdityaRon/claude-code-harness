@@ -55,6 +55,8 @@ tools/                   ← run from the clone only, by CI, releases and whoeve
   verify-stamp.sh        ← a PR's commits with no Verified: trailer, for CI's job summary
   readme-figures.py      ← README.md's summary table, evidence tables and docs/figures/ charts, from
                            docs/data/readme-numbers.json and CHANGELOG.md up to the release it cites
+agents/                  ← subagent types, installed to ~/.claude/agents: search and measure on Sonnet,
+                           done-check on Opus; spend-report.py shows their spend and redo rate
 config/                  ← settings.json, merge-settings.jq, merge-fragment.jq, retired-rules.json, upstream-contract.json,
                            skills.pin, verify-checklist.tsv, verify.conf
 hooks/                   ← one file per hook, plus lib.sh, which sources lib/: command, paths,
@@ -65,7 +67,7 @@ rules/                   ← installed to ~/.claude/rules, loaded in every sessi
 tests/                   ← <name>.test.sh for most hooks, tools and .github scripts; host-binary covers
                            tcc-check and the host check; install-*, fail-closed, guard-latency,
                            heredoc-openers, prompt-canary, repo-layout, auto-off, token-shapes and
-                           workflow-gates cut across files; guard-execs holds bash-guards.sh and
+                           workflow-gates cut across files; agents checks agents/*.md; guard-execs holds bash-guards.sh and
                            each guard to an exec and fork budget per corpus shape; readme-numbers
                            holds README.md's numbers to the files they cite; lib.sh is their
                            shared pass/fail; lib/transcripts.py writes synthetic transcripts at test

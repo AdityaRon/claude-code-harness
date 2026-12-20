@@ -36,6 +36,8 @@ SENTINEL='# local rule — names a cluster and a person, must never leave this m
 printf '%s\n' "$SENTINEL" > "$HOME/.claude/rules/local-work.md"
 printf 'scoped local rule\n'  > "$HOME/.claude/rules/local-work-lakehouse.md"
 printf 'hand-written\n'       > "$HOME/.claude/rules/scratch-notes.md"
+# And an agent type of the user's own, which no install may touch.
+mkdir -p "$HOME/.claude/agents"; printf 'my own agent\n' > "$HOME/.claude/agents/mine.md"
 
 # A settings.json that already carries a hook the harness does not ship: the
 # iTerm2 status-line case, which every install used to erase.
@@ -213,6 +215,15 @@ echo "=== machine-local rules survive the install byte for byte ==="
   && pass "an unrelated file is left alone too" || fail "an unrelated file is left alone too" "deleted"
 
 echo ""
+echo "=== agent types: each shipped one placed as shipped; the user's own left alone ==="
+for f in agents/*.md; do
+  cmp -s "$f" "$HOME/.claude/agents/${f##*/}" && pass "${f##*/} is installed as shipped" \
+    || fail "${f##*/} is installed as shipped" "missing or different in ~/.claude/agents"
+done
+[[ "$(cat "$HOME/.claude/agents/mine.md" 2>/dev/null)" == 'my own agent' ]] \
+  && pass "the user's own agent file is unmodified" || fail "the user's own agent file" "changed or deleted"
+
+echo ""
 echo "=== and the shipped rules actually arrive ==="
 MISSING=""
 for r in "$REPO"/rules/*.md; do
@@ -306,6 +317,33 @@ OUT3=$(export HOME="$FRESH" XDG_CONFIG_HOME=""; cd "$REPO" && CCH_SKIP_SELFTEST=
 [ ! -e "$FRESH/.config/comms-hub" ] && [ ! -e "$FRESH/.claude/skills-src" ] \
   && pass "a fresh install whose fetch fails makes no comms-hub config and no half clone" \
   || fail "fresh install, failed fetch" "$(ls -A "$FRESH/.config" "$FRESH/.claude" 2>&1)"
+
+echo ""
+echo "=== an agent file is replaced only when an install put it there and nobody changed it ==="
+FA="$FRESH/.claude/agents" SUMS="$FRESH/.claude/state/agents-installed"
+[[ "$(wc -l < "$SUMS" 2>/dev/null | tr -d ' ')" == "$(ls agents/*.md | wc -l | tr -d ' ')" ]] \
+  && pass "a fresh install records each agent file it placed" || fail "agent sums recorded" "$(cat "$SUMS" 2>&1)"
+# search.md: an older shipped copy, as an earlier install recorded it. measure.md: edited
+# since it was installed. done-check.md: the user's own, which no install recorded.
+printf 'older shipped search\n' > "$FA/search.md"
+{ grep -v '^search.md ' "$SUMS"; echo "search.md $(cksum < "$FA/search.md")"; } > "$SUMS.next" && mv "$SUMS.next" "$SUMS"
+printf 'my edit\n' >> "$FA/measure.md"; MEASURE_EDITED=$(cat "$FA/measure.md")
+grep -v '^done-check.md ' "$SUMS" > "$SUMS.next" && mv "$SUMS.next" "$SUMS"; printf 'my own done-check\n' > "$FA/done-check.md"
+OUTA=$(export HOME="$FRESH" XDG_CONFIG_HOME=""; cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
+cmp -s agents/search.md "$FA/search.md" && pass "an older copy an install recorded is updated" || fail "older recorded copy" "$(head -2 "$FA/search.md")"
+[[ "$(cat "$FA/measure.md")" == "$MEASURE_EDITED" ]] && grep -qF '! agents/measure.md:' <<<"$OUTA" \
+  && pass "a copy edited since its install is left alone, and the install says so" || fail "edited copy" "$(grep 'agents/measure' <<<"$OUTA")"
+[[ "$(cat "$FA/done-check.md")" == 'my own done-check' ]] && grep -qF '! agents/done-check.md:' <<<"$OUTA" \
+  && pass "the user's own file of a shipped name is left alone, and the install says so" || fail "user's own file" "$(grep 'agents/done-check' <<<"$OUTA")"
+! grep -q '^done-check.md ' "$SUMS" && ! grep -qxF "measure.md $(cksum < "$FA/measure.md")" "$SUMS" \
+  && pass "and a file left alone is not recorded as the install's" || fail "sums after a skip" "$(cat "$SUMS")"
+# done-check.md: unrecorded, but the same as the shipped one: placed and recorded.
+cp agents/done-check.md "$FA/done-check.md"
+OUTB=$(export HOME="$FRESH" XDG_CONFIG_HOME=""; cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
+grep -qxF "done-check.md $(cksum < agents/done-check.md)" "$SUMS" && ! grep -qF '! agents/done-check.md:' <<<"$OUTB" \
+  && pass "an unrecorded file that matches the shipped one is the install's: recorded" || fail "matching unrecorded file" "$(cat "$SUMS")"
+[[ "$(cut -d' ' -f1 "$SUMS" | sort | uniq -d)" == "" && "$(grep -c '^search.md ' "$SUMS")" == 1 ]] \
+  && pass "one line per file in the record, an updated one replaced" || fail "record lines" "$(cat "$SUMS")"
 
 echo ""
 echo "=== a hook the harness did not install survives a real run ==="
