@@ -313,6 +313,8 @@ for f in rules/local-*.md; do [ -e "$f" ] && RESERVED="$RESERVED $(basename "$f"
 # does not count here, because it loads only when Claude opens a matching file.
 # 5,500 from 2026-12-15 (owner's call): the Cost rules on advisor calls and
 # background waits, read on every call, pay back on one avoided advisor call a week.
+# The advisor rule went on 2026-12-20 (Claude Code turns the advisor off
+# 2027-01-05; the owner dropped it); the budget stayed.
 BUDGET="${RULES_BYTE_BUDGET:-5500}"
 LOADED=0
 for f in rules/*.md; do
