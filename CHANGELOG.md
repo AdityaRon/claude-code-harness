@@ -8,6 +8,21 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.68 (2026-12-20)
+
+Merged since v1.4.67: 3 PRs.
+
+### Other
+- Pin claude-code-skills v1.4.26 (#470)
+- mem-monitor: reload waits for launchd to drop the old agent; updates restore it (#469)
+- rules: drop the advisor bullet; a fresh check is a done-check subagent (#468)
+
+### Benchmark vs v1.4.67
+
+Gate script and corpus from `dd141ed` (v1.4.67): 515 payloads, 0 of them new in this change.
+
+hooks/ and config/settings.json match v1.4.67; benchmark skipped (both sides would run the same files).
+
 ## v1.4.67 (2026-12-20)
 
 Merged since v1.4.66: 1 PR.
