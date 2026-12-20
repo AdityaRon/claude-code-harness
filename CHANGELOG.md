@@ -8,6 +8,19 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.67 (2026-12-20)
+
+Merged since v1.4.66: 1 PR.
+
+### Security
+- Subagent types: search and measure on Sonnet, done-check on Opus (#466)
+
+### Benchmark vs v1.4.66
+
+Gate script and corpus from `94662c0` (v1.4.66): 515 payloads, 0 of them new in this change.
+
+hooks/ and config/settings.json match v1.4.66; benchmark skipped (both sides would run the same files).
+
 ## v1.4.66 (2026-12-19)
 
 Merged since v1.4.65: 1 PR.
