@@ -25,7 +25,8 @@ least half the same words on a higher model (haiku < sonnet < opus < fable). Par
 spawns never pair. A type is read only at 50 judged and 6 redone; --max-redo PCT alerts on
 a type other than general-purpose read over PCT. Labels are compared, never printed. In
 --json: `subagent_types` (type, model: named / not named / unknown), `general_purpose_not_named`,
-`redo` (type: judged, redone, unfinished, no_parent, armed).
+`named_flags_seen` (false when no subagent in the window carries the flags: a rename upstream
+would read as all unknown), `redo` (type: judged, redone, unfinished, no_parent, armed).
 
 Each call splits into input, output, cache read and cache write. A rewrite is a
 call, after a transcript's first, that wrote at least half of a context of 20k
@@ -662,6 +663,7 @@ def report(args, now, emit=True, data=None):
         else:
             sp['end'] = max(sp['end'], c['t'])
     gp_unnamed = sum(v['not named'] for v in types.get('general-purpose', {}).values())
+    flags_seen = any(sp['named'] is not None for sp in spans.values())
     redo = redo_counts(list(spans.values()), until)
     if types:
         out.append('\nsubagents by type and model, their own calls: cost when the spawn named a model, when it '
@@ -673,6 +675,10 @@ def report(args, now, emit=True, data=None):
                            f"unknown ${v['unknown']:.2f}")
         out.append(f"general-purpose with no model named: ${gp_unnamed:.2f} (the spend this harness's agent types "
                    "are meant to move)")
+        if not flags_seen:
+            out.append('  no subagent in the window carries the named-model flags (launchedOnNamedModel, modelNotNamed, '
+                       'launchedWithDefaults), so every figure above reads unknown: if Claude Code renamed them, see '
+                       'subagent_meta in config/upstream-contract.json')
         out.append(f"redo by type: a later spawn from the same transcript, starting within "
                    f"{REDO_GAP.seconds // 60} min after it ended, with the same label, or a like label on a higher "
                    "model; judged, redone, unfinished and not redone, no parent found")
@@ -782,7 +788,7 @@ def report(args, now, emit=True, data=None):
                'advisor_calls': adv_calls, 'advisor_fresh_tokens': adv_fresh, 'advisor_by': adv_by,
                'restarts': restarts, 'origins': origins, 'act_tools': dict(act_tools),
                'subagent_types': {t_: dict(ms) for t_, ms in types.items()},
-               'general_purpose_not_named': gp_unnamed, 'redo': redo,
+               'general_purpose_not_named': gp_unnamed, 'named_flags_seen': flags_seen, 'redo': redo,
                'sessions': sessions,
                'subagents': {'/'.join(k): {**v, 'first': v['first'] and v['first'].isoformat()}
                              for k, v in subs.items()},

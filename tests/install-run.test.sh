@@ -319,6 +319,26 @@ OUT3=$(export HOME="$FRESH" XDG_CONFIG_HOME=""; cd "$REPO" && CCH_SKIP_SELFTEST=
   || fail "fresh install, failed fetch" "$(ls -A "$FRESH/.config" "$FRESH/.claude" 2>&1)"
 
 echo ""
+echo "=== an agent file is replaced only when an install put it there and nobody changed it ==="
+FA="$FRESH/.claude/agents" SUMS="$FRESH/.claude/state/agents-installed"
+[[ "$(wc -l < "$SUMS" 2>/dev/null | tr -d ' ')" == "$(ls agents/*.md | wc -l | tr -d ' ')" ]] \
+  && pass "a fresh install records each agent file it placed" || fail "agent sums recorded" "$(cat "$SUMS" 2>&1)"
+# search.md: an older shipped copy, as an earlier install recorded it. measure.md: edited
+# since it was installed. done-check.md: the user's own, which no install recorded.
+printf 'older shipped search\n' > "$FA/search.md"
+{ grep -v '^search.md ' "$SUMS"; echo "search.md $(cksum < "$FA/search.md")"; } > "$SUMS.next" && mv "$SUMS.next" "$SUMS"
+printf 'my edit\n' >> "$FA/measure.md"; MEASURE_EDITED=$(cat "$FA/measure.md")
+grep -v '^done-check.md ' "$SUMS" > "$SUMS.next" && mv "$SUMS.next" "$SUMS"; printf 'my own done-check\n' > "$FA/done-check.md"
+OUTA=$(export HOME="$FRESH" XDG_CONFIG_HOME=""; cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
+cmp -s agents/search.md "$FA/search.md" && pass "an older copy an install recorded is updated" || fail "older recorded copy" "$(head -2 "$FA/search.md")"
+[[ "$(cat "$FA/measure.md")" == "$MEASURE_EDITED" ]] && grep -qF '! agents/measure.md:' <<<"$OUTA" \
+  && pass "a copy edited since its install is left alone, and the install says so" || fail "edited copy" "$(grep 'agents/measure' <<<"$OUTA")"
+[[ "$(cat "$FA/done-check.md")" == 'my own done-check' ]] && grep -qF '! agents/done-check.md:' <<<"$OUTA" \
+  && pass "the user's own file of a shipped name is left alone, and the install says so" || fail "user's own file" "$(grep 'agents/done-check' <<<"$OUTA")"
+! grep -q '^done-check.md ' "$SUMS" && ! grep -qxF "measure.md $(cksum < "$FA/measure.md")" "$SUMS" \
+  && pass "and a file left alone is not recorded as the install's" || fail "sums after a skip" "$(cat "$SUMS")"
+
+echo ""
 echo "=== a hook the harness did not install survives a real run ==="
 KEPT=$(jq -r '[(.hooks // {})[] | .[]? | (.hooks // [])[]? | .command] | index("~/.config/iterm2/cc-status") != null' "$HOME/.claude/settings.json" 2>/dev/null)
 [ "$KEPT" = "true" ] \

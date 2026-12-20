@@ -693,21 +693,21 @@ run_types --max-redo 1
 
 # 50 search spawns, a day apart in time order, 6 of them redone by a general-purpose spawn on
 # Opus 10 min after they ended: 12%. With 5 redone, too few to read at any threshold.
-mk_armed() {  # DIR REDONE
-python3 - "$1" "$2" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+mk_armed() {  # DIR REDONE [TYPE]: 50 spawns of TYPE (search), REDONE of them redone
+python3 - "$1" "$2" "$(dirname "${BASH_SOURCE[0]}")/lib" "${3:-search}" <<'PY'
 import datetime as dt, json, os, sys
 sys.path.insert(0, sys.argv[3])
 import transcripts as T
-root, redone = sys.argv[1], int(sys.argv[2])
+root, redone, atype0 = sys.argv[1], int(sys.argv[2]), sys.argv[4]
 t0 = dt.datetime(2026, 10, 1, tzinfo=dt.timezone.utc)
 iso = lambda t: t.strftime('%Y-%m-%dT%H:%M:%SZ')
 spawns, calls = [], []
 for i in range(50):
     s = t0 + dt.timedelta(hours=10 * i)
-    spawns.append((f's{i}', 'search', f'task {i} alpha', s, s + dt.timedelta(minutes=5), 'claude-sonnet-5-5'))
+    spawns.append((f's{i}', atype0, f'task {i} alpha', s, s + dt.timedelta(minutes=5), 'claude-sonnet-5-5'))
     if i < redone:
         r = s + dt.timedelta(minutes=15)
-        spawns.append((f'r{i}', 'general-purpose', f'task {i} alpha', r, r + dt.timedelta(minutes=5), 'claude-opus-5-5'))
+        spawns.append((f'r{i}', 'redoer', f'task {i} alpha', r, r + dt.timedelta(minutes=5), 'claude-opus-5-5'))
 for n, (name, atype, label, s, e, model) in enumerate(spawns):
     calls.append(T.asst(iso(s - dt.timedelta(seconds=30)), f'p{n}', content=[T.tool_use(f'u{n}', 'Agent', {})], out=10))
     path = os.path.join(root, 'proj', 'sess', 'subagents', f'agent-{name}.jsonl')
@@ -731,6 +731,79 @@ mk_armed "$TMP/thin" 5
 run_armed "$TMP/thin" --max-redo 1
 [[ "$OUT" != *"ALERT"* && "$OUT" == *"search: 50 judged, 5 redone (10%)"*"too few to read"* ]] \
   && pass "5 redone of 50: too few to read, no alert even at --max-redo 1" || fail "redo minimum" "$OUT"
+
+echo ""
+echo "=== each redo rule on its own pair; the minimum sample; the three named-model flags ==="
+OUT=$(python3 - "$SR" "$TMP/flags" <<'PY'
+import datetime as dt, importlib.util, json, os, sys
+spec = importlib.util.spec_from_file_location('sr', sys.argv[1]); sr = importlib.util.module_from_spec(spec); spec.loader.exec_module(sr)
+T0 = dt.datetime(2026, 10, 20, 9, tzinfo=dt.timezone.utc); UNTIL = T0 + dt.timedelta(days=1)
+m = lambda n: dt.timedelta(minutes=n)
+def sp(label, model, start, parent='p', atype='search', finished=True):
+    return {'type': atype, 'label': label, 'model': model, 'parent': parent, 'start': start, 'end': start + m(5),
+            'finished': finished, 'named': False, 'use': 'u'}
+S, O, H, F = 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'
+end = T0 + m(5)
+cases = [  # name, A (type search), B (type other), redone
+    ('the same label on the same model', sp('alpha beta', S, T0), sp('alpha beta', S, end + m(5), atype='other'), 1),
+    ('the same label on a lower model', sp('alpha beta', O, T0), sp('alpha beta', H, end + m(5), atype='other'), 1),
+    ('a like label on the same model', sp('red green blue', S, T0), sp('red green blue black', S, end + m(5), atype='other'), 0),
+    ('a like label one rank up, exactly half the words', sp('x1 x2 x3', S, T0), sp('x1 x2 y1', O, end + m(5), atype='other'), 1),
+    ('a label under half the words, on a higher model', sp('a1 a2 a3 a4', S, T0), sp('a1 a2 b1 b2', F, end + m(5), atype='other'), 0),
+    ('30 min after it ended', sp('p q', S, T0), sp('p q', S, end + m(30), atype='other'), 1),
+    ('31 min after it ended', sp('p q', S, T0), sp('p q', S, end + m(31), atype='other'), 0),
+    ('starting before it ended (parallel)', sp('p q', S, T0), sp('p q', S, end - m(1), atype='other'), 0),
+    ('from another transcript', sp('p q', S, T0), sp('p q', O, end + m(5), parent='q', atype='other'), 0),
+    ('no label on either', sp('', S, T0), sp('', O, end + m(5), atype='other'), 0),
+]
+bad = [n for n, a, b, want in cases if sr.redo_counts([a, b], UNTIL)['search']['redone'] != want]
+print('pairs', 'all' if not bad else 'wrong: ' + '; '.join(bad))
+def sample(judged, redone):
+    xs = []
+    for i in range(judged):
+        a = sp(f'task {i}', S, T0 + m(10 * i), parent=f'p{i}')
+        xs.append(a)
+        if i < redone:
+            xs.append(sp(f'task {i}', O, a['end'] + m(1), parent=f'p{i}', atype='other'))
+    return sr.redo_counts(xs, UNTIL + dt.timedelta(days=30))['search']['armed']
+print('armed', [sample(49, 6), sample(50, 5), sample(50, 6)])
+os.makedirs(sys.argv[2], exist_ok=True)
+got = []
+for meta in ({'launchedOnNamedModel': True}, {'modelNotNamed': True}, {'launchedWithDefaults': True}, {},
+             {'launchedOnNamedModel': 'yes'}, [1]):
+    f = os.path.join(sys.argv[2], 'm.json'); json.dump(meta, open(f, 'w')); got.append(sr.agent_meta(f)['named'])
+print('named', got, sr.agent_meta(os.path.join(sys.argv[2], 'missing.json'))['named'])
+PY
+)
+[[ "$OUT" == *"pairs all"* ]] && pass "redo pairs: same label (any model), a like label (at least half the words) on a higher model, within 30 min after it ended, same transcript" \
+  || fail "redo pairs" "$OUT"
+[[ "$OUT" == *"armed [False, False, True]"* ]] && pass "a type is read at 50 judged and 6 redone, not at 49 and 6 or 50 and 5" || fail "redo minimum" "$OUT"
+[[ "$OUT" == *"named [True, False, False, None, None, None] None"* ]] \
+  && pass "named: launchedOnNamedModel true; modelNotNamed or launchedWithDefaults true is none; anything else unknown" || fail "named flags" "$OUT"
+
+# general-purpose is the baseline: read, never alerted on, however high its rate.
+mk_armed "$TMP/gp" 6 general-purpose
+run_armed "$TMP/gp" --max-redo 1
+[[ "$OUT" != *"ALERT"* && "$OUT" == *"general-purpose: 50 judged, 6 redone (12%)"*"the baseline"* ]] \
+  && pass "general-purpose over --max-redo: the baseline, no alert" || fail "general-purpose exempt" "$OUT"
+
+# No subagent carries a flag: said, so a rename upstream is not read as $0.00 spent.
+python3 - "$TMP/noflags" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+root = sys.argv[1]
+T.write(os.path.join(root, 'proj', 'sess.jsonl'), [T.asst('2026-10-20T09:00:00Z', 'p1', content=[T.tool_use('u1', 'Agent', {})], out=10)])
+sub = os.path.join(root, 'proj', 'sess', 'subagents', 'agent-x.jsonl')
+T.write(sub, [T.asst('2026-10-20T09:01:00Z', 'x1', 'claude-opus-5-5', out=1000)])
+json.dump({'agentType': 'general-purpose', 'description': 'x', 'toolUseId': 'u1'}, open(sub[:-len('.jsonl')] + '.meta.json', 'w'))
+PY
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/noflags" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 2>&1)
+has 'no subagent in the window carries the named-model flags' "no flag on any subagent: the report says so"
+[[ "$(TZ=UTC python3 "$SR" --root "$TMP/noflags" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 --json | jq .named_flags_seen)" == false ]] \
+  && pass "and --json says named_flags_seen false" || fail "named_flags_seen" "not false"
+OUT=$(TZ=UTC python3 "$SR" --root "$TMP/types" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 2>&1)
+[[ "$OUT" != *"carries the named-model flags"* ]] && pass "one flagged subagent is enough: no such line" || fail "flags line" "$OUT"
 
 echo ""
 echo "--- Results: $PASS passed, $FAIL failed ---"

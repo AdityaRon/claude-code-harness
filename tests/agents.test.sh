@@ -19,6 +19,9 @@ DESC_BUDGET=400
 check() {  # FILE...: one line per problem; nothing when every file is sound
   python3 - "$@" <<'PY'
 import os, re, sys
+# Per type, as Fable set them: search and done-check write nothing; search and measure stop
+# at a turn limit; done-check has none, since a check cut short is worse than a dear one.
+POLICY = {'search': (True, True), 'measure': (False, True), 'done-check': (True, False)}
 for path in sys.argv[1:]:
     stem = os.path.basename(path)[:-len('.md')]
     lines = open(path).read().split('\n')
@@ -44,6 +47,13 @@ for path in sys.argv[1:]:
             print(f'{stem}: {t} is not in disallowedTools')
     if 'tools' in fm:
         print(f'{stem}: a tools allowlist: the types deny instead, so a new tool is not lost')
+    no_write, turns = POLICY.get(stem, (False, None))
+    if no_write and 'Write' not in denied:
+        print(f'{stem}: Write is not in disallowedTools')
+    if turns and not re.fullmatch(r'[1-9][0-9]*', fm.get('maxTurns', '')):
+        print(f'{stem}: maxTurns {fm.get("maxTurns")!r} is not a positive whole number')
+    if turns is False and 'maxTurns' in fm:
+        print(f'{stem}: a maxTurns, which cuts a check short')
     if '~/.claude/projects' not in body:
         print(f'{stem}: the body lacks the privacy line on ~/.claude/projects')
     print(f'MODEL {stem}={fm.get("model")} DESC {len(fm.get("description", "").encode())}')
@@ -78,4 +88,17 @@ broken search  's/Edit, //'                                           "Edit is n
 broken search  's#~/.claude/projects#the transcripts#'                "privacy line"     "no privacy line"
 broken search  '1d'                                                   "no frontmatter"   "no opening ---"
 broken search  '/^description:/d'                                     "no description"   "no description"
+broken search  's/, NotebookEdit//'                                   "NotebookEdit is not in disallowedTools" "a type that may edit notebooks"
+broken search  's/^model: sonnet$/model: sonnet\ntools: Read, Grep/'   "a tools allowlist" "a tools allowlist"
+broken search  's/^maxTurns: 40$/maxTurns: 40\njust words/'          "not a key: value line" "a frontmatter line that is not key: value"
+broken search  's/Write, //'                                          "Write is not in disallowedTools" "search may write"
+broken search  '/^maxTurns:/d'                                        "maxTurns None"    "search with no turn limit"
+broken search  's/^maxTurns: 40$/maxTurns: 0/'                        "maxTurns '0'"     "a turn limit of 0"
+# done-check's own rules, on a copy of it.
+sed 's/^model: opus$/model: opus\nmaxTurns: 10/' agents/done-check.md > "$TMP/done-check.md"
+o=$(check "$TMP/done-check.md" | grep -v '^MODEL ')
+[[ "$o" == *"a maxTurns, which cuts a check short"* ]] && pass "done-check with a turn limit" || fail "done-check with a turn limit" "got [$o]"
+sed 's/Write, //' agents/done-check.md > "$TMP/done-check.md"
+o=$(check "$TMP/done-check.md" | grep -v '^MODEL ')
+[[ "$o" == *"Write is not in disallowedTools"* ]] && pass "done-check may write" || fail "done-check may write" "got [$o]"
 results
