@@ -753,6 +753,7 @@ cases = [  # name, A (type search), B (type other), redone
     ('30 min after it ended', sp('p q', S, T0), sp('p q', S, end + m(30), atype='other'), 1),
     ('31 min after it ended', sp('p q', S, T0), sp('p q', S, end + m(31), atype='other'), 0),
     ('starting before it ended (parallel)', sp('p q', S, T0), sp('p q', S, end - m(1), atype='other'), 0),
+    ('starting as it ended', sp('p q', S, T0), sp('p q', S, end, atype='other'), 0),
     ('from another transcript', sp('p q', S, T0), sp('p q', O, end + m(5), parent='q', atype='other'), 0),
     ('no label on either', sp('', S, T0), sp('', O, end + m(5), atype='other'), 0),
 ]
@@ -802,6 +803,8 @@ OUT=$(TZ=UTC python3 "$SR" --root "$TMP/noflags" --since 2026-10-20T00:00:00+00:
 has 'no subagent in the window carries the named-model flags' "no flag on any subagent: the report says so"
 [[ "$(TZ=UTC python3 "$SR" --root "$TMP/noflags" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 --json | jq .named_flags_seen)" == false ]] \
   && pass "and --json says named_flags_seen false" || fail "named_flags_seen" "not false"
+[[ "$(TZ=UTC python3 "$SR" --root "$TMP/noflags" --since 2026-10-22T00:00:00+00:00 --until 2026-10-23T00:00:00+00:00 --json | jq -c .named_flags_seen)" == null ]] \
+  && pass "a window with no subagent: named_flags_seen null, not the rename signal" || fail "named_flags_seen, no subagent" "not null"
 OUT=$(TZ=UTC python3 "$SR" --root "$TMP/types" --since 2026-10-20T00:00:00+00:00 --until 2026-10-21T00:00:00+00:00 2>&1)
 [[ "$OUT" != *"carries the named-model flags"* ]] && pass "one flagged subagent is enough: no such line" || fail "flags line" "$OUT"
 

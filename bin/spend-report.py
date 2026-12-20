@@ -25,8 +25,8 @@ least half the same words on a higher model (haiku < sonnet < opus < fable). Par
 spawns never pair. A type is read only at 50 judged and 6 redone; --max-redo PCT alerts on
 a type other than general-purpose read over PCT. Labels are compared, never printed. In
 --json: `subagent_types` (type, model: named / not named / unknown), `general_purpose_not_named`,
-`named_flags_seen` (false when no subagent in the window carries the flags: a rename upstream
-would read as all unknown), `redo` (type: judged, redone, unfinished, no_parent, armed).
+`named_flags_seen` (false when subagents ran in the window and none carries the flags, as a
+rename upstream would make it; null when none ran), `redo` (type: judged, redone, unfinished, no_parent, armed).
 
 Each call splits into input, output, cache read and cache write. A rewrite is a
 call, after a transcript's first, that wrote at least half of a context of 20k
@@ -663,7 +663,8 @@ def report(args, now, emit=True, data=None):
         else:
             sp['end'] = max(sp['end'], c['t'])
     gp_unnamed = sum(v['not named'] for v in types.get('general-purpose', {}).values())
-    flags_seen = any(sp['named'] is not None for sp in spans.values())
+    # None when no subagent ran: nothing to say, and not the rename signal.
+    flags_seen = any(sp['named'] is not None for sp in spans.values()) if spans else None
     redo = redo_counts(list(spans.values()), until)
     if types:
         out.append('\nsubagents by type and model, their own calls: cost when the spawn named a model, when it '

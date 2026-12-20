@@ -337,6 +337,13 @@ cmp -s agents/search.md "$FA/search.md" && pass "an older copy an install record
   && pass "the user's own file of a shipped name is left alone, and the install says so" || fail "user's own file" "$(grep 'agents/done-check' <<<"$OUTA")"
 ! grep -q '^done-check.md ' "$SUMS" && ! grep -qxF "measure.md $(cksum < "$FA/measure.md")" "$SUMS" \
   && pass "and a file left alone is not recorded as the install's" || fail "sums after a skip" "$(cat "$SUMS")"
+# done-check.md: unrecorded, but the same as the shipped one: placed and recorded.
+cp agents/done-check.md "$FA/done-check.md"
+OUTB=$(export HOME="$FRESH" XDG_CONFIG_HOME=""; cd "$REPO" && CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
+grep -qxF "done-check.md $(cksum < agents/done-check.md)" "$SUMS" && ! grep -qF '! agents/done-check.md:' <<<"$OUTB" \
+  && pass "an unrecorded file that matches the shipped one is the install's: recorded" || fail "matching unrecorded file" "$(cat "$SUMS")"
+[[ "$(cut -d' ' -f1 "$SUMS" | sort | uniq -d)" == "" && "$(grep -c '^search.md ' "$SUMS")" == 1 ]] \
+  && pass "one line per file in the record, an updated one replaced" || fail "record lines" "$(cat "$SUMS")"
 
 echo ""
 echo "=== a hook the harness did not install survives a real run ==="

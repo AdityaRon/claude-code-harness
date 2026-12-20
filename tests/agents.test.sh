@@ -94,7 +94,11 @@ broken search  's/^maxTurns: 40$/maxTurns: 40\njust words/'          "not a key:
 broken search  's/Write, //'                                          "Write is not in disallowedTools" "search may write"
 broken search  '/^maxTurns:/d'                                        "maxTurns None"    "search with no turn limit"
 broken search  's/^maxTurns: 40$/maxTurns: 0/'                        "maxTurns '0'"     "a turn limit of 0"
-# done-check's own rules, on a copy of it.
+broken search  's/^maxTurns: 40$/max turns: 40/'                     "not a key: value line" "a key with a space"
+# measure's and done-check's own rules, on copies of them.
+sed '/^maxTurns:/d' agents/measure.md > "$TMP/measure.md"
+o=$(check "$TMP/measure.md" | grep -v '^MODEL ')
+[[ "$o" == *"measure: maxTurns None"* ]] && pass "measure with no turn limit" || fail "measure with no turn limit" "got [$o]"
 sed 's/^model: opus$/model: opus\nmaxTurns: 10/' agents/done-check.md > "$TMP/done-check.md"
 o=$(check "$TMP/done-check.md" | grep -v '^MODEL ')
 [[ "$o" == *"a maxTurns, which cuts a check short"* ]] && pass "done-check with a turn limit" || fail "done-check with a turn limit" "got [$o]"
