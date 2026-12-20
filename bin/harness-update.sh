@@ -32,6 +32,65 @@ HOURS="1 7 13 19"
 
 usage() { sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 2; }
 say() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
+# lc_reload: begin (install.sh and bin/harness-update.sh hold the same lines;
+# tests/harness-update.test.sh checks they match).
+# Load a launchd agent fresh. bootout returns before launchd has removed the old
+# service, which print lists until then, and a bootstrap meanwhile fails (37,
+# "Operation already in progress", or 5) and leaves no agent (2026-12-20, twice).
+# So each of 3 tries waits for print to fail (CCH_LC_POLLS reads 0.2 s apart; 50
+# is 10 s), and only then bootstraps; loaded means bootstrap returned 0 and print
+# lists it after. A listing before the wait ends is the old service, not this one.
+LC_ERR=""
+lc_reload() {  # LAUNCHCTL LABEL PLIST
+  local lc=$1 svc i n gone
+  svc="gui/$(id -u)/$2"
+  "$lc" bootout "$svc" >/dev/null 2>&1 || true
+  for i in 1 2 3; do
+    gone=0
+    for ((n = 0; n < ${CCH_LC_POLLS:-50}; n++)); do
+      if ! "$lc" print "$svc" >/dev/null 2>&1; then gone=1; break; fi
+      sleep 0.2
+    done
+    if [[ $gone == 0 ]]; then
+      LC_ERR="launchd still lists the old $2 after a bootout"
+    elif LC_ERR=$("$lc" bootstrap "gui/$(id -u)" "$3" 2>&1); then
+      "$lc" print "$svc" >/dev/null 2>&1 && return 0
+      LC_ERR="bootstrap returned 0, and launchd does not list $2"
+    fi
+    [[ $i == 3 ]] || sleep 1
+  done
+  LC_ERR=${LC_ERR%%$'\n'*}
+  return 1
+}
+# lc_reload: end
+
+# The memory monitor's agent (install.sh writes and loads it), reloaded when launchd
+# has lost it: an install that could not load it, or anything since that unloaded
+# it, was otherwise fixed only by the next release's install (2026-12-20: 4.5 h
+# without it). Its plist, without the opt-out marker, says it should run. Only for
+# this user's own HOME, or through the CCH_LAUNCHCTL seam. One notification, until a
+# reload works.
+own_home() {
+  local u h=""
+  u=$(id -un 2>/dev/null) && [[ "$u" =~ ^[A-Za-z0-9._-]+$ ]] && eval "h=~$u"
+  [[ -n "$h" && "$HOME" == "$h" ]]
+}
+monitor_check() {
+  local label=com.claude-code-harness.mem-monitor lc=${CCH_LAUNCHCTL:-launchctl}
+  local plist="$HOME/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist"
+  local flag="$HOME/.claude/state/mem-monitor-reload-failed"
+  [[ "${CCH_OS:-$(uname -s)}" == Darwin && -e "$plist" && ! -e "$HOME/.claude/state/mem-monitor.off" ]] || return 0
+  [[ -n "${CCH_LAUNCHCTL:-}" ]] || own_home || return 0
+  "$lc" print "gui/$(id -u)/$label" >/dev/null 2>&1 && return 0
+  if lc_reload "$lc" "$label" "$plist"; then
+    say "mem-monitor: launchd did not list it; reloaded"; rm -f "$flag"
+  else
+    say "mem-monitor: launchd does not list it, and a reload failed ($LC_ERR)"
+    if [[ ! -e "$flag" ]] && notify_desktop "The memory monitor is not running, and reloading it failed ($LC_ERR). Log: $LOG"; then
+      mkdir -p "$HOME/.claude/state" && : > "$flag"
+    fi
+  fi
+}
 # doctor's SUMMARY line and the suites it names, on one line, then where its log is.
 doctor_says() {
   local s
@@ -275,6 +334,7 @@ disk_notify() {
 update() {
   disk_stamp
   spend_weeks
+  [[ "$CHECK" == 1 ]] || monitor_check
   if [[ "$CLI" == 1 ]]; then cli_update; fi
   find_repo
   if ! git -C "$REPO" fetch --tags --quiet origin 2>>"$LOG"; then
@@ -383,8 +443,7 @@ schedule() {
 </dict>
 </plist>
 EOF
-      launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1
-      launchctl bootstrap "gui/$(id -u)" "$plist" || { say "launchctl bootstrap failed; agent file is $plist"; exit 1; }
+      lc_reload "${CCH_LAUNCHCTL:-launchctl}" "$LABEL" "$plist" || { say "launchctl bootstrap failed ($LC_ERR); agent file is $plist"; exit 1; }
       say "scheduled at $(slots) local$(with_cli) via launchd ($plist); log: $LOG" ;;
     systemd)
       unit="$HOME/.config/systemd/user"; mkdir -p "$unit"

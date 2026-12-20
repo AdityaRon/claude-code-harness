@@ -101,6 +101,75 @@ OUT=$(bash "$UPD" 2>&1); RC=$?
 [ "$(ls "$HOME/.claude" | grep -c '^installed-')" = 1 ] && pass "install.sh not run again" || fail "reinstalled" ""
 
 echo ""
+echo "=== each run reloads the memory monitor's agent when launchd has lost it ==="
+# A launchctl that logs and keeps one agent's state in DIR, as tests/install-run.test.sh's:
+# lc.loaded while loaded; lc.linger0, print calls that still list it after a bootout
+# (a bootstrap fails meanwhile, 5); lc.failn, bootstraps that fail first.
+lcfake() {  # SCRIPT DIR
+  { printf '#!/bin/sh\nD="%s"\n' "$2"; cat <<'FAKE'
+echo "$*" >> "$D/launchctl.log"
+n=$(cat "$D/lc.linger" 2>/dev/null); n=${n:-0}
+case "$1" in
+  bootout) [ -e "$D/lc.loaded" ] || exit 3
+           rm -f "$D/lc.loaded"; [ -e "$D/lc.linger0" ] && cp "$D/lc.linger0" "$D/lc.linger"; exit 0 ;;
+  print) if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$D/lc.linger"; exit 0; fi
+         [ -e "$D/lc.loaded" ] && exit 0; exit 113 ;;
+  bootstrap) if [ "$n" -gt 0 ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+             f=$(cat "$D/lc.failn" 2>/dev/null); f=${f:-0}
+             if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$D/lc.failn"; echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+             : > "$D/lc.loaded"; exit 0 ;;
+esac
+exit 0
+FAKE
+  } > "$1"; chmod +x "$1"
+}
+LCD="$TMP/lc"; mkdir -p "$LCD"; lcfake "$TMP/lcfake" "$LCD"
+MPL="$HOME/Library/LaunchAgents/com.claude-code-harness.mem-monitor.plist"
+MFLAG="$HOME/.claude/state/mem-monitor-reload-failed"
+mkdir -p "$(dirname "$MPL")"; : > "$MPL"
+mrun() { CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/lcfake" CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" "$@" 2>&1; }
+mreset() { rm -f "$LCD"/*; [[ "${1:-}" == live ]] && : > "$LCD/lc.loaded"; return 0; }
+mreset
+OUT=$(mrun); RC=$?
+[[ "$RC" == 0 && "$OUT" == *"mem-monitor: launchd did not list it; reloaded"*"up to date: v1.0.1"* && -e "$LCD/lc.loaded" ]] \
+  && [[ "$(grep -cx 'Claude Code harness' <<<"$OUT")" == 0 ]] \
+  && pass "the agent's plist is there and launchd does not list it: reloaded, then the update goes on" \
+  || fail "lost agent reloaded" "rc=$RC [$(cat "$LCD/launchctl.log" 2>&1)] $OUT"
+mreset live
+OUT=$(mrun)
+[[ "$(cat "$LCD/launchctl.log")" == "print gui/$(id -u)/com.claude-code-harness.mem-monitor" && "$OUT" != *mem-monitor* ]] \
+  && pass "listed: one print, nothing reloaded, nothing said" || fail "listed agent left alone" "[$(cat "$LCD/launchctl.log")] $OUT"
+mreset; : > "$HOME/.claude/state/mem-monitor.off"
+OUT=$(mrun)
+[[ ! -e "$LCD/launchctl.log" ]] && pass "turned off (mem-monitor.off): launchctl not called" || fail "off marker" "$(cat "$LCD/launchctl.log")"
+rm -f "$HOME/.claude/state/mem-monitor.off"
+mreset
+OUT=$(mrun --check)
+[[ ! -e "$LCD/launchctl.log" ]] && pass "--check changes nothing: launchctl not called" || fail "--check reloaded" "$(cat "$LCD/launchctl.log")"
+mreset; echo 99 > "$LCD/lc.failn"
+OUT=$(CCH_LC_POLLS=2 mrun)
+[[ "$OUT" == *"mem-monitor: launchd does not list it, and a reload failed (Bootstrap failed: 5: Input/output error)"* \
+   && "$(grep -cx 'Claude Code harness' <<<"$OUT")" == 1 && -e "$MFLAG" ]] \
+  && pass "a reload that fails: logged, and one notification" || fail "reload fails" "[$(cat "$LCD/launchctl.log")] $OUT"
+OUT=$(CCH_LC_POLLS=2 mrun)
+[[ "$OUT" == *"a reload failed"* && "$(grep -cx 'Claude Code harness' <<<"$OUT")" == 0 ]] \
+  && pass "the next run that fails: logged again, no second notification" || fail "renotified" "$OUT"
+mreset
+OUT=$(mrun)
+[[ "$OUT" == *"reloaded"* && ! -e "$MFLAG" ]] && pass "a run that reloads it clears the flag, so a later failure is news again" \
+  || fail "flag kept" "$OUT"
+mreset
+printf '#!/bin/sh\necho "$*" >> "%s/real-launchctl.log"\nexit 113\n' "$TMP" > "$TMP/bin/launchctl"; chmod +x "$TMP/bin/launchctl"
+OUT=$(CCH_OS=Darwin CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1)
+[[ ! -e "$TMP/real-launchctl.log" ]] && pass "a test's HOME, no CCH_LAUNCHCTL: the launchctl on PATH is never called" \
+  || fail "test HOME reached launchctl" "$(cat "$TMP/real-launchctl.log")"
+rm -f "$MPL" "$TMP/bin/launchctl"
+L1=$(sed -n '/^# lc_reload: begin/,/^# lc_reload: end/p' "$PWD/install.sh")
+L2=$(sed -n '/^# lc_reload: begin/,/^# lc_reload: end/p' "$PWD/bin/harness-update.sh")
+[[ -n "$L1" && "$L1" == "$L2" && "$L1" == *"lc_reload() {"* ]] \
+  && pass "install.sh and bin/harness-update.sh hold the same lc_reload" || fail "lc_reload copies differ" "$(diff <(echo "$L1") <(echo "$L2"))"
+
+echo ""
 echo "=== up to date, a local-settings fragment saved since the install is merged ==="
 LS="$HOME/.claude/local-settings" MARK="$HOME/.claude/state/local-settings.merged"
 installs() { grep -cx install "$HOME/order.log"; }
@@ -291,7 +360,7 @@ OUT=$(bash "$UPD" --check --with-cli 2>&1); RC=$?
 
 echo ""
 echo "=== --schedule: launchd, four slots ==="
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/launchctl.log"\n' "$TMP" > "$TMP/bin/launchctl"; chmod +x "$TMP/bin/launchctl"
+lcfake "$TMP/bin/launchctl" "$TMP"   # bootout, a wait that ends once print fails, bootstrap, print
 PLIST="$HOME/Library/LaunchAgents/com.claude-code-harness.update.plist"
 OUT=$(HARNESS_SCHEDULER=launchd bash "$UPD" --schedule 2>&1); RC=$?
 [ "$RC" = 0 ] && [ -f "$PLIST" ] && pass "agent file written" || fail "plist" "rc=$RC $OUT"

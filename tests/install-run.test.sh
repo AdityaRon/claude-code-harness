@@ -20,9 +20,33 @@ export HOME="$TMP/home"
 unset XDG_CONFIG_HOME XDG_DATA_HOME
 export HARNESS_SCHEDULER=launchd   # harness-update.sh --scheduled then reads a file under this HOME, not a crontab
 mkdir -p "$HOME/.claude/rules"
-# Every install here finds a launchctl that only logs: an agent loaded from this
-# HOME would run on the machine (install.sh's mem-monitor section).
-mkdir -p "$TMP/bin"; printf '#!/bin/sh\necho "$*" >> "%s"\n' "$TMP/launchctl.log" > "$TMP/bin/launchctl"; chmod +x "$TMP/bin/launchctl"
+# Every install here finds a launchctl that only logs and keeps one agent's state:
+# an agent loaded from this HOME would run on the machine (install.sh's mem-monitor
+# section). lc.loaded while it is loaded; lc.linger0, how many print calls still
+# list it after a bootout (the old service launchd is still removing, which refuses
+# a bootstrap meanwhile, 5, as on 2026-12-20); lc.failn, how many bootstraps fail
+# first; lc.unlisted, print never lists it.
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/launchctl" <<FAKE
+#!/bin/sh
+D="$TMP"
+FAKE
+cat >> "$TMP/bin/launchctl" <<'FAKE'
+echo "$*" >> "$D/launchctl.log"
+n=$(cat "$D/lc.linger" 2>/dev/null); n=${n:-0}
+case "$1" in
+  bootout) [ -e "$D/lc.loaded" ] || exit 3
+           rm -f "$D/lc.loaded"; [ -e "$D/lc.linger0" ] && cp "$D/lc.linger0" "$D/lc.linger"; exit 0 ;;
+  print) if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$D/lc.linger"; exit 0; fi
+         [ -e "$D/lc.loaded" ] && [ ! -e "$D/lc.unlisted" ] && exit 0; exit 113 ;;
+  bootstrap) if [ "$n" -gt 0 ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+             f=$(cat "$D/lc.failn" 2>/dev/null); f=${f:-0}
+             if [ "$f" -gt 0 ]; then echo $((f - 1)) > "$D/lc.failn"; echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+             : > "$D/lc.loaded"; exit 0 ;;
+esac
+exit 0
+FAKE
+chmod +x "$TMP/bin/launchctl"
 # And a notifier that only logs what hooks/notify.sh would be given, a line a notification.
 printf 'cat >> "%s"\n' "$TMP/notified" > "$TMP/notify-stub"; export CCH_NOTIFY="$TMP/notify-stub"
 # And a python3 that is not /usr/bin/python3, as a pyenv shim would be: the plist must not pin it.
@@ -380,9 +404,10 @@ echo "=== mem-monitor: given a launchctl, booted out, then bootstrapped (any OS,
 rm -f "$TMP/launchctl.log"
 OUT6=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/bin/launchctl" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1)
 LC=$(cat "$TMP/launchctl.log" 2>/dev/null)
-[[ "$LC" == "bootout gui/$(id -u)/com.claude-code-harness.mem-monitor"$'\n'"bootstrap gui/$(id -u) $MMP" ]] \
+MMS="gui/$(id -u)/com.claude-code-harness.mem-monitor"
+[[ "$LC" == "bootout $MMS"$'\n'"print $MMS"$'\n'"bootstrap gui/$(id -u) $MMP"$'\n'"print $MMS" ]] \
   && grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT6" \
-  && pass "the agent is booted out, then bootstrapped from its plist" || fail "mem-monitor load" "[$LC] $(grep mem-monitor <<<"$OUT6")"
+  && pass "the agent is booted out, gone, bootstrapped from its plist, then listed" || fail "mem-monitor load" "[$LC] $(grep mem-monitor <<<"$OUT6")"
 
 echo ""
 echo "=== mem-monitor: --uninstall-mem-monitor removes it, and installs and updates keep it off ==="
@@ -455,12 +480,47 @@ OUT12=$(mmi); RC=$?
 [[ "$RC" == 0 && ! -e "$MMP" && ! -s "$TMP/launchctl.log" ]] && grep -qF "not installed, since $TMP/mmpy -c 1 fails" <<<"$OUT12" \
   && pass "python -c 1 fails: not installed, and it says why" || fail "python -c 1 fails" "rc=$RC [$(cat "$TMP/launchctl.log" 2>&1)] $(grep mem-monitor <<<"$OUT12")"
 notified_once "python -c 1 fails" "is not installed, since $TMP/mmpy -c 1 fails"
-rm -f "$TMP/py.fail" "$TMP/py.calls" "$TMP/launchctl.log"
-printf '#!/bin/sh\n[ "$1" = bootstrap ] && exit 5\nexit 0\n' > "$TMP/lc-fail"; chmod +x "$TMP/lc-fail"
-OUT13=$(cd "$REPO" && CCH_OS=Darwin CCH_LAUNCHCTL="$TMP/lc-fail" CCH_MM_PYTHON="$TMP/mmpy" CCH_SKIP_SELFTEST=1 bash install.sh 2>&1); RC=$?
-[[ "$RC" == 0 ]] && grep -qF "⚠ mem-monitor: launchctl bootstrap failed" <<<"$OUT13" \
-  && pass "launchctl bootstrap fails: the install goes on, and says so" || fail "bootstrap fails" "rc=$RC $(grep mem-monitor <<<"$OUT13")"
+rm -f "$TMP/py.fail" "$TMP/py.calls"
+
+echo ""
+echo "=== mem-monitor: a reload over a live agent waits for launchd to drop the old one ==="
+lcset() {  # reset the fake: the agent loaded (live) or not (gone), then NAME=VALUE files
+  rm -f "$TMP/launchctl.log" "$TMP/notified" "$TMP"/lc.*
+  [[ "$1" == live ]] && : > "$TMP/lc.loaded"; shift
+  while (($#)); do echo "${1#*=}" > "$TMP/lc.${1%%=*}"; shift; done
+}
+nlog() { grep -c "^$1 " "$TMP/launchctl.log" 2>/dev/null; }
+lcset live linger0=3
+OUT13=$(mmi); RC=$?
+[[ "$RC" == 0 && "$(cat "$TMP/launchctl.log")" == "bootout $MMS"$'\n'"print $MMS"$'\n'"print $MMS"$'\n'"print $MMS"$'\n'"print $MMS"$'\n'"bootstrap gui/$(id -u) $MMP"$'\n'"print $MMS" ]] \
+  && grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT13" && [[ -e "$TMP/lc.loaded" && ! -e "$TMP/notified" ]] \
+  && pass "launchd lists the old agent for 3 reads after bootout: bootstrapped once it does not, then ✓" \
+  || fail "a reload over a live agent" "rc=$RC [$(cat "$TMP/launchctl.log")] $(grep mem-monitor <<<"$OUT13")"
+lcset live failn=1
+OUT14=$(mmi)
+[[ "$(nlog bootstrap)" == 2 && -e "$TMP/lc.loaded" && ! -e "$TMP/notified" ]] && grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT14" \
+  && pass "a bootstrap that fails once is tried again, and the second loads it" \
+  || fail "bootstrap retried" "[$(cat "$TMP/launchctl.log")] $(grep mem-monitor <<<"$OUT14")"
+lcset live failn=9
+OUT15=$(mmi); RC=$?
+[[ "$RC" == 0 && "$(nlog bootstrap)" == 3 ]] && grep -qF "⚠ mem-monitor: launchctl bootstrap failed (Bootstrap failed: 5: Input/output error); agent file is $MMP" <<<"$OUT15" \
+  && ! grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT15" \
+  && pass "bootstrap fails 3 times: the install goes on, and says why" || fail "bootstrap fails" "rc=$RC [$(cat "$TMP/launchctl.log")] $(grep mem-monitor <<<"$OUT15")"
 notified_once "launchctl bootstrap fails" "may not be running, since launchctl bootstrap failed"
+lcset gone unlisted=1
+OUT16=$(mmi)
+grep -qF "⚠ mem-monitor: launchctl bootstrap failed (bootstrap returned 0, and launchd does not list com.claude-code-harness.mem-monitor)" <<<"$OUT16" \
+  && ! grep -qF "✓ mem-monitor (launchd agent" <<<"$OUT16" \
+  && pass "bootstrap returns 0 but launchd never lists it: no ✓" || fail "unlisted after bootstrap" "[$(cat "$TMP/launchctl.log")] $(grep mem-monitor <<<"$OUT16")"
+notified_once "listed nowhere" "may not be running, since launchctl bootstrap failed"
+lcset live linger0=99
+OUT17=$(CCH_LC_POLLS=3 mmi)
+[[ "$(nlog bootstrap)" == 0 && "$(nlog print)" == 9 ]] \
+  && grep -qF "⚠ mem-monitor: launchctl bootstrap failed (launchd still lists the old com.claude-code-harness.mem-monitor after a bootout)" <<<"$OUT17" \
+  && pass "launchd keeps listing the old agent: no bootstrap into it, 3 bounded waits, and it says so" \
+  || fail "the old agent stays listed" "[$(cat "$TMP/launchctl.log")] $(grep mem-monitor <<<"$OUT17")"
+notified_once "the old agent stays listed" "may not be running, since launchctl bootstrap failed"
+lcset gone
 rm -f "$TMP/py.calls"
 
 echo ""
