@@ -970,7 +970,7 @@ check_eq "and no notification" "" "$(cat "$TMP/notify.out")"
 : > "$MMP"; mmhb 700 "gauges read"; mmnew
 mmone "a heartbeat 11 min old" "its heartbeat is 11 min old" "$(mmstart)"
 mmhb 0 "gauges not read"; mmnew
-mmone "the last poll without the gauges" "its last poll could not read the compressor's gauges" "$(mmstart)"
+mmone "the last poll without the gauges" "its last poll could not read its memory gauges" "$(mmstart)"
 printf 'version=v1\nrepo=/x/clone\n' > "$TMP/mm-version"; mmnew
 check_contains "the doctor named is the installed clone's" "bash /x/clone/doctor.sh --smoke" "$(mmstart CLAUDE_HARNESS_VERSION="$TMP/mm-version")"
 rm -f "$MMP"; : > "$HS/mem-monitor.off"; mmnew

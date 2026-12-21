@@ -1,29 +1,28 @@
 #!/usr/bin/env python3
-"""Watches the macOS memory compressor and acts before the kernel's low-swap kill.
+"""Pauses a Claude Code session's process before it takes the machine down.
 
 A resident launchd agent (install.sh, macOS only; doctor.sh checks it). Every
-5 s, or every 1 s while the compressor holds 10% of its limit, it reads
-vm.compressor.pages_compressed, vm.compressor.pages_compressed_limit and
-kern.memorystatus_vm_pressure_level in-process with sysctlbyname. A poll starts
-no process.
+5 s, or every 1 s while memory pressure is at warning or worse, it reads
+kern.memorystatus_vm_pressure_level and hw.memsize in-process with
+sysctlbyname. A poll starts no process.
 
-At 10% of the limit it finds the
-largest process by footprint (proc_pid_rusage, in-process), names the Claude
-Code session it runs under and notifies through hooks/notify.sh. The session is
-confirmed only by the parent chain: a live claude process above it whose
-sessions/<pid>.json names it. CLAUDE_CODE_SESSION_ID in an environment only
-names a session in the alert, since a process that left its tree (Bazel, tmux,
-`code .`) or outlived its session still carries it.
+Under pressure (level 2, warning, or more) it finds the largest process by
+footprint (proc_pid_rusage, in-process; compressed pages included). When that
+process belongs to a confirmed Claude Code session and holds half of RAM or more,
+it stops it with SIGSTOP and shows an alert that stays until dismissed, naming
+kill -CONT and kill, and writes state/kill-latch/<session id>, which
+hooks/tcc-check.sh and hooks/git-guard.sh read. Anything else is left alone, with
+no alert: pressure is routine on an 8 GiB Mac, and the largest process then is an
+app (2026-12-20: 15 alerts, all at warning, 14 naming the Claude app or Chrome).
+The 2026-12-19 runaway, a mutant reading /dev/zero, was a session's own process.
 
-For a confirmed session it writes state/kill-latch/<session id>, which
-hooks/tcc-check.sh and hooks/git-guard.sh read, when the process holds more than
-half of what the compressor holds at 10% or more of the limit. Memory pressure
-alone does nothing: a warning is routine on an 8 GiB Mac, and the largest
-process then is an app (2026-12-20: 15 alerts, all at warning, 14 naming the
-Claude app or Chrome). At 40%, under the same conditions, it stops the process with
-SIGSTOP and shows an alert that stays until dismissed, naming kill -CONT and
-kill. It never signals a claude process. CLAUDE_MEM_MONITOR_PAUSE=off, in its
-environment or in settings.json env, keeps it to alerts.
+The session is confirmed only by the parent chain: a live claude process above it
+whose sessions/<pid>.json names it. A process that left its tree (a Bazel server,
+tmux, `code .`) is never paused. It never signals a claude process.
+CLAUDE_MEM_MONITOR_PAUSE=off, in its environment or in settings.json env, keeps
+it to the alert and the latch. Half of RAM is 4 GiB on an 8 GiB Mac: 17 times
+the largest unmutated suite measured (pr-review, 236 MB, 2026-12-21) and 4 times
+capped-run's default 1 GiB limit for a mutant run.
 
 Every 30 s it copies each session's status from ~/.claude/sessions/*.json into
 state/session-status/<session id> for hooks/session-start.sh, since those files
@@ -51,9 +50,8 @@ import subprocess
 import sys
 import time
 
-ALERT = 0.10   # of the compressor limit: alert; latch when one process holds most of it
-CLEAR = 0.08   # below this, an episode ends
-PAUSE = 0.40   # of the limit: SIGSTOP, under the latch's conditions
+HALF = 0.5     # of RAM (hw.memsize): a confirmed session's process this large is paused
+GAUGES = ('pressure', 'memsize')   # what a poll needs; the compressor's are for --bench
 SLOW, FAST, STATUS_EVERY = 5.0, 1.0, 30.0
 LATCH_TTL = 6 * 3600
 SID_RE = re.compile(r'^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$')
@@ -187,6 +185,7 @@ class DarwinOS(object):
         return {'compressed': self.int_by_name(b'vm.compressor.pages_compressed'),
                 'limit': self.int_by_name(b'vm.compressor.pages_compressed_limit'),
                 'pressure': self.int_by_name(b'kern.memorystatus_vm_pressure_level'),
+                'memsize': self.int_by_name(b'hw.memsize'),
                 'pagesize': self.int_by_name(b'vm.pagesize') or 16384}
 
     def boot_id(self):
@@ -337,7 +336,7 @@ class Monitor(object):
                 k, _, v = line.partition('=')
                 if v.strip().isdigit():
                     g[k.strip()] = int(v.strip())
-            return g if all(isinstance(g.get(k), int) for k in ('compressed', 'limit', 'pressure')) else None
+            return g if all(isinstance(g.get(k), int) for k in GAUGES) else None
         return self.os.gauges()
 
     def processes(self):
@@ -512,16 +511,6 @@ class Monitor(object):
             depth += 1
         return env, None, None
 
-    def unconfirmed(self, above, sess):
-        """Why a session named by an environment was not confirmed, for the alert."""
-        if above is None:
-            return 'with no live Claude Code process above it'
-        s = sess.get(above.pid)
-        if not s:
-            return 'under Claude Code pid %d, which has no session file' % above.pid
-        return 'under Claude Code pid %d, which runs session %s (%s)' % (
-            above.pid, s['name'] or s['sid'][:8], s['sid'][:8])
-
     def safe_to_stop(self, p):
         """Never a claude process, pid 1, this monitor or its parent; the pid must still
         be the process that was scanned, by its start time."""
@@ -593,81 +582,67 @@ class Monitor(object):
         """For tcc-check.sh, which quotes it only to the session it names."""
         self.save(os.path.join(self.state, 'mem-monitor', 'last-alert'), '%d\n%s\n%s\n' % (now, sid or '-', one_line(text, 600)))
 
-    def act(self, g, frac, now):
+    def act(self, g, now):
         procs = self.processes()
         cand = [p for p in procs.values() if p.pid != os.getpid()]
         if not cand:
             return
         top = max(cand, key=lambda p: p.fp)
+        if top.fp < g['memsize'] * HALF:
+            return
         sess, _ = self.sessions()
-        named, sid, above = self.attribute(top, procs, sess)
+        named, sid, _ = self.attribute(top, procs, sess)
+        if not sid:
+            return
         live = {s['sid']: s for s in sess.values()}
-        s = live.get(named) or (self.status_copy(named) if named else None)
-        name = (s and s['name']) or (named[:8] if named else '')
-        comp = g['compressed'] * g['pagesize']
+        s = live.get(sid) or self.status_copy(sid)
+        owner = 'session %s (%s)' % ((s and s['name']) or sid[:8], sid[:8])
         cmd = one_line(' '.join(top.argv or []) or top.exe or '?', 120)
-        if sid:
-            owner = 'session %s (%s)' % (name, sid[:8])
-        elif named:
-            owner = 'session %s (%s) by its environment only, %s' % (name, named[:8], self.unconfirmed(above, sess))
-        elif self.claude(top):
-            owner = 'a Claude Code process itself'
-        elif above is not None:
-            owner = 'no Claude Code session (%s)' % self.unconfirmed(above, sess)
-        else:
-            owner = 'no Claude Code session'
-        head = 'Memory: the compressor holds %.0f%% of its limit (%.1f of %.1f GiB)%s.' % (
-            frac * 100, comp / GIB, g['limit'] * g['pagesize'] / GIB,
-            ', pressure %s' % PRESSURE.get(g['pressure'], g['pressure']) if g['pressure'] >= 2 else '')
-        text = '%s Largest process: pid %d, %.1f GiB, %s, %s. To end it: kill %d' % (
-            head, top.pid, top.fp / GIB, cmd, owner, top.pid)
-        # A latch and a pause need a confirmed session and a process holding most of
-        # what the compressor holds.
-        most = bool(sid) and frac >= ALERT and top.fp > comp / 2
+        ram = '%.1f GiB, over half of the %.0f GiB of RAM, under memory pressure %s' % (
+            top.fp / GIB, g['memsize'] / GIB, PRESSURE.get(g['pressure'], g['pressure']))
+        text = 'Memory: pid %d holds %s. %s, %s. To end it: kill %d' % (top.pid, ram, cmd, owner, top.pid)
         # The pause first: at 8 GiB/s a notification's 300 ms is 2.4 GiB.
         key = (top.pid, top.start)
-        if most and frac >= PAUSE and self.pause_on and key not in self.stopped and self.safe_to_stop(top):
+        if self.pause_on and key not in self.stopped and self.safe_to_stop(top):
             try:
                 os.kill(top.pid, signal.SIGSTOP)
             except OSError as e:
                 log('SIGSTOP %d failed: %s' % (top.pid, e))
             else:
                 self.stopped.add(key)
-                msg = ('Paused pid %d (%s, %.1f GiB, %s) with SIGSTOP: the memory compressor reached %.0f%% of its '
-                       'limit, where the kernel starts killing. Resume it: kill -CONT %d. End it: kill %d.') % (
-                    top.pid, cmd, top.fp / GIB, owner, frac * 100, top.pid, top.pid)
+                msg = ('Paused pid %d (%s, %s) with SIGSTOP: it held %s. Resume it: kill -CONT %d. '
+                       'End it: kill %d.') % (top.pid, cmd, owner, ram, top.pid, top.pid)
                 log('PAUSED ' + msg)
                 self.alert('Claude Code harness: process paused', msg)
-                self.notified.add((top.pid, named))
+                self.notified.add((top.pid, sid))
                 self.latched.add(key + (sid,))
-                self.last_alert(now, named, msg)
+                self.last_alert(now, sid, msg)
                 self.latch(sid, msg, now)
                 return
-        if (top.pid, named) not in self.notified:
+        if (top.pid, sid) not in self.notified:
             log('ALERTED ' + text)
             self.notify(text, s and s['cwd'])
-            self.notified.add((top.pid, named))
-            self.last_alert(now, named, text)
-        if most and key + (sid,) not in self.latched:
+            self.notified.add((top.pid, sid))
+            self.last_alert(now, sid, text)
+        if key + (sid,) not in self.latched:
             self.latched.add(key + (sid,))
             log('LATCHED %s for pid %d' % (sid, top.pid))
             self.latch(sid, text, now)
 
     def poll(self, now):
+        """True while under pressure, when the next poll comes sooner."""
         g = self.gauges()
-        self.gauges_read = bool(g) and all(isinstance(g.get(k), int) for k in ('compressed', 'limit', 'pressure')) \
-            and g['limit'] > 0
+        self.gauges_read = bool(g) and all(isinstance(g.get(k), int) for k in GAUGES) and g['memsize'] > 0
         if not self.gauges_read:
-            return 0.0
-        frac = float(g['compressed']) / g['limit']
-        if frac >= ALERT:
+            return False
+        if g['pressure'] >= 2:
             self.episode = True
-            self.act(g, frac, now)
-        elif self.episode and frac < CLEAR:
+            self.act(g, now)
+        elif self.episode:
             self.episode = False
             self.notified.clear()
             self.latched.clear()
-        return frac
+        return self.episode
 
     def reap(self):
         self.children = [c for c in self.children if c.poll() is None]
@@ -682,10 +657,10 @@ class Monitor(object):
             # Each step alone, logged and passed over when it fails (a launchd agent):
             # a status copy that fails every time (a full disk) must not stop the poll.
             try:
-                frac = self.poll(now)
+                busy = self.poll(now)
             except Exception as e:
                 log('poll error: %s: %s' % (type(e).__name__, e))
-                frac = 0.0
+                busy = False
             if now >= next_status:
                 next_status = now + STATUS_EVERY
                 for step in (self.settings, self.copy_status, lambda: self.prune(now), lambda: self.heartbeat(now)):
@@ -698,7 +673,7 @@ class Monitor(object):
                 polls -= 1
                 if polls <= 0:
                     return 0
-            time.sleep(self.o['sleep'] if self.o['sleep'] is not None else (FAST if frac >= ALERT else SLOW))
+            time.sleep(self.o['sleep'] if self.o['sleep'] is not None else (FAST if busy else SLOW))
 
 
 def bench():
@@ -735,6 +710,11 @@ def bench():
         return 1
     print('compressor now: %d of %d pages (%.1f%%), pressure %s, page %d bytes' % (
         g['compressed'], g['limit'], 100.0 * g['compressed'] / g['limit'], g['pressure'], g['pagesize']))
+    if not g.get('memsize'):
+        print('RAM: not read')
+        return 1
+    print('RAM %.1f GiB: a session process at %.1f GiB or more is paused under pressure' % (
+        g['memsize'] / GIB, g['memsize'] * HALF / GIB))
     return 0
 
 

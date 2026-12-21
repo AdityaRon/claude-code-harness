@@ -320,7 +320,7 @@ if [[ "$B_OS" == darwin* && "$ATT" == 1 && -f "$MM_DIR/heartbeat" && ! -e "$HSTA
   if [[ ! -f "$MM_PLIST" ]]; then MM_WHY="its launchd agent is not installed"
   elif [[ ! "$MM_E" =~ ^[0-9]+$ ]]; then MM_WHY="its heartbeat cannot be read"
   elif [[ "$HC_NOW" =~ ^[0-9]+$ ]] && (( HC_NOW - 10#$MM_E > 600 )); then MM_WHY="its heartbeat is $(( (HC_NOW - 10#$MM_E) / 60 )) min old"
-  elif [[ "$MM_G" == "gauges not read" ]]; then MM_WHY="its last poll could not read the compressor's gauges"
+  elif [[ "$MM_G" == "gauges not read" ]]; then MM_WHY="its last poll could not read its memory gauges"
   fi
   if [[ -n "$MM_WHY" && -n "$HC_DAY" ]] && claim "$MM_DIR/start-notice" "$HC_DAY"; then
     MM_REPO="$HOME/.claude/harness-src"

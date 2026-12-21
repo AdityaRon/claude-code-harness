@@ -204,7 +204,7 @@ if [[ "${CCH_OS:-$(uname -s)}" == Darwin && ! -e "$HOME/.claude/state/mem-monito
       echo "MEM-MONITOR: installed but no heartbeat in 3 min (not counted above): launchctl print gui/$(id -u)/com.claude-code-harness.mem-monitor; log: ~/.claude/logs/mem-monitor.log"
     fi
   elif [[ "$MM_G" == "gauges not read" ]]; then
-    echo "MEM-MONITOR: running but its last poll could not read the compressor's gauges, so it cannot alert (not counted above): python3 ~/.claude/mem-monitor.py --bench"
+    echo "MEM-MONITOR: running but its last poll could not read its memory gauges, so it cannot pause a runaway (not counted above): python3 ~/.claude/mem-monitor.py --bench"
   elif [[ "$MM_C" == drift:* ]]; then
     echo "MEM-MONITOR: Claude Code's session files changed shape, $MM_C (not counted above): config/upstream-contract.json session_files"
   fi

@@ -187,7 +187,7 @@ OUT=$(mmd Darwin)
 [[ "$OUT" != *MEM-MONITOR* ]] && pass "its last poll read the gauges: silent" || fail "gauges read" "$OUT"
 printf '%s\ngauges not read\n' "$(date +%s)" > "$MH/state/mem-monitor/heartbeat"
 OUT=$(mmd Darwin)
-[[ "$OUT" == *"MEM-MONITOR: running but its last poll could not read the compressor's gauges"* ]] \
+[[ "$OUT" == *"MEM-MONITOR: running but its last poll could not read its memory gauges"* ]] \
   && pass "alive but blind (a sysctl it cannot read): named" || fail "gauges not read" "$OUT"
 printf '%s\ngauges read\n' "$(date +%s)" > "$MH/state/mem-monitor/heartbeat"
 printf 'drift: status missing in 2 of 3 session files\n' > "$MH/state/mem-monitor/contract"
