@@ -7,7 +7,7 @@ vm.compressor.pages_compressed, vm.compressor.pages_compressed_limit and
 kern.memorystatus_vm_pressure_level in-process with sysctlbyname. A poll starts
 no process.
 
-At 10% of the limit, or pressure level 2 (warning) or more, it finds the
+At 10% of the limit it finds the
 largest process by footprint (proc_pid_rusage, in-process), names the Claude
 Code session it runs under and notifies through hooks/notify.sh. The session is
 confirmed only by the parent chain: a live claude process above it whose
@@ -17,8 +17,10 @@ names a session in the alert, since a process that left its tree (Bazel, tmux,
 
 For a confirmed session it writes state/kill-latch/<session id>, which
 hooks/tcc-check.sh and hooks/git-guard.sh read, when the process holds more than
-half of what the compressor holds at 10% or more of the limit. Pressure alone
-only notifies. At 40%, under the same conditions, it stops the process with
+half of what the compressor holds at 10% or more of the limit. Memory pressure
+alone does nothing: a warning is routine on an 8 GiB Mac, and the largest
+process then is an app (2026-12-20: 15 alerts, all at warning, 14 naming the
+Claude app or Chrome). At 40%, under the same conditions, it stops the process with
 SIGSTOP and shows an alert that stays until dismissed, naming kill -CONT and
 kill. It never signals a claude process. CLAUDE_MEM_MONITOR_PAUSE=off, in its
 environment or in settings.json env, keeps it to alerts.
@@ -50,7 +52,7 @@ import sys
 import time
 
 ALERT = 0.10   # of the compressor limit: alert; latch when one process holds most of it
-CLEAR = 0.08   # below this, with pressure under 2, an episode ends
+CLEAR = 0.08   # below this, an episode ends
 PAUSE = 0.40   # of the limit: SIGSTOP, under the latch's conditions
 SLOW, FAST, STATUS_EVERY = 5.0, 1.0, 30.0
 LATCH_TTL = 6 * 3600
@@ -620,7 +622,7 @@ class Monitor(object):
         text = '%s Largest process: pid %d, %.1f GiB, %s, %s. To end it: kill %d' % (
             head, top.pid, top.fp / GIB, cmd, owner, top.pid)
         # A latch and a pause need a confirmed session and a process holding most of
-        # what the compressor holds; pressure alone only notifies.
+        # what the compressor holds.
         most = bool(sid) and frac >= ALERT and top.fp > comp / 2
         # The pause first: at 8 GiB/s a notification's 300 ms is 2.4 GiB.
         key = (top.pid, top.start)
@@ -658,7 +660,7 @@ class Monitor(object):
         if not self.gauges_read:
             return 0.0
         frac = float(g['compressed']) / g['limit']
-        if frac >= ALERT or g['pressure'] >= 2:
+        if frac >= ALERT:
             self.episode = True
             self.act(g, frac, now)
         elif self.episode and frac < CLEAR:

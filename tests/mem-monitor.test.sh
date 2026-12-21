@@ -119,11 +119,14 @@ has "and its text" "pid 9200020" "$(line "$S/mem-monitor/last-alert" 3)"
 rm -f "$S/kill-latch/S1"
 
 echo ""
-echo "=== notified, not latched: pressure alone, a process under half, an id with no live claude above it ==="
+echo "=== pressure alone is silent; notified, not latched: a process under half, an id with no live claude above it ==="
 gauges 3 2
 OUT=$(mon)
-has "pressure warning at 3%: alerts" "pressure warning" "$OUT"
-nolatch "but pressure alone latches nothing"
+lacks "pressure warning at 3%: silent (routine on an 8 GiB Mac)" "NOTIFY" "$OUT"
+gauges 3 4
+OUT=$(mon)
+lacks "pressure critical at 3%: silent too" "NOTIFY" "$OUT"
+nolatch "and pressure alone latches nothing"
 work 10000000000; gauges 12
 OUT=$(mon)
 has "at 12%, the largest holds under half of the compressed total: alerts" "pid 9200020, 9.3 GiB" "$OUT"
