@@ -8,6 +8,22 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.69 (2026-12-21)
+
+Merged since v1.4.68: 2 PRs.
+
+### Memory
+- mem-monitor: memory pressure alone no longer alerts (#473)
+
+### Other
+- Pin claude-code-skills v1.4.27 (#472)
+
+### Benchmark vs v1.4.68
+
+Gate script and corpus from `ecdf50c` (v1.4.68): 515 payloads, 0 of them new in this change.
+
+hooks/ and config/settings.json match v1.4.68; benchmark skipped (both sides would run the same files).
+
 ## v1.4.68 (2026-12-20)
 
 Merged since v1.4.67: 3 PRs.
