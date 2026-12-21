@@ -598,11 +598,13 @@ class Monitor(object):
         s = live.get(sid) or self.status_copy(sid)
         owner = 'session %s (%s)' % ((s and s['name']) or sid[:8], sid[:8])
         cmd = one_line(' '.join(top.argv or []) or top.exe or '?', 120)
-        ram = '%.1f GiB, over half of the %.0f GiB of RAM, under memory pressure %s' % (
+        ram = '%.1f GiB, at least half of the %.0f GiB of RAM, under memory pressure %s' % (
             top.fp / GIB, g['memsize'] / GIB, PRESSURE.get(g['pressure'], g['pressure']))
         text = 'Memory: pid %d holds %s. %s, %s. To end it: kill %d' % (top.pid, ram, cmd, owner, top.pid)
         # The pause first: at 8 GiB/s a notification's 300 ms is 2.4 GiB.
         key = (top.pid, top.start)
+        if key in self.stopped:
+            return   # paused already: it keeps its memory, and its alert stays up
         if self.pause_on and key not in self.stopped and self.safe_to_stop(top):
             try:
                 os.kill(top.pid, signal.SIGSTOP)

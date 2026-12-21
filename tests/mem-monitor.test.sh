@@ -109,7 +109,7 @@ T0=$(date +%s); OUT=$(mon)
 has "notified" "NOTIFY Claude Code · w1" "$OUT"
 has "names the session its claude parent's session file confirms" "session mutants (S1). To end it" "$OUT"
 has "names pid and size" "pid 9200020 holds 27.9 GiB" "$OUT"
-has "against RAM and the pressure" "over half of the 8 GiB of RAM, under memory pressure warning" "$OUT"
+has "against RAM and the pressure" "at least half of the 8 GiB of RAM, under memory pressure warning" "$OUT"
 has "and the command" "python3 -m pytest tests/mutants, session mutants (S1)" "$OUT"
 has "and how to end it" "To end it: kill 9200020" "$OUT"
 EXP=$(line "$S/kill-latch/S1" 1)
