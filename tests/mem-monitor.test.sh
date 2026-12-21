@@ -27,7 +27,9 @@ mon() {   # one poll on the fixtures, notifications printed; the log on stdout
   bounded "${MON_SECS:-30}" python3 "$MM" --state "$S" --sessions "$SS" --hooks hooks --gauges "$G" --procs "$P" \
     --boot-id BOOT2 --dry-run --once "$@" 2>&1
 }
-gauges() { printf 'compressed=%s\nlimit=%s\npressure=%s\npagesize=16384\n' "$(( LIMIT * $1 / 100 ))" "$LIMIT" "${2:-1}" > "$G"; }
+gauges() {   # gauges [PRESSURE]: 1 normal (the default), 2 warning, 4 critical; 8 GiB of RAM
+  printf 'compressed=1000\nlimit=%s\npressure=%s\nmemsize=8589934592\npagesize=16384\n' "$LIMIT" "${1:-1}" > "$G"
+}
 sess() {  # sess PID SID STATUS NAME CWD: a session file as Claude Code writes one, more fields than are read
   jq -nc --argjson p "$1" --arg s "$2" --arg st "$3" --arg n "$4" --arg c "$5" \
     '{pid:$p, sessionId:$s, cwd:$c, startedAt:1, version:"2.1.353", kind:"bg", name:$n, status:$st, statusUpdatedAt:2}' > "$SS/$1.json"
@@ -54,7 +56,7 @@ sess 9100001 S1 busy "mutants" "$TMP/w1"
 sess 9100002 S2 idle "docs" "$TMP/w2"
 printf '{}' > "$SS/notes.json"
 mkfifo "$SS/9100003.json"   # a FIFO named like a session file: never opened for a blocking read
-gauges 2; : > "$P"
+gauges; : > "$P"
 OUT=$(MON_SECS=10 mon); RC=$?
 eq "a cycle ends (no read blocked on the FIFO)" 0 "$RC"
 eq "busy copied" "busy" "$(line "$S/session-status/S1" 1)"
@@ -87,7 +89,7 @@ eq "and its status reads unknown" "unknown" "$(line "$S/session-status/S4" 1)"
 rm -f "$SS/9100004.json" "$SS/9100003.json"
 
 echo ""
-echo "=== at 10% of the limit: the largest process, its session, a notification and the latch ==="
+echo "=== under pressure, a confirmed session's process at half of RAM or more: notified and latched ==="
 sess 9200000 S7 busy "chain" "$TMP/w7"
 # S1's claude is pid 9100001 (its session file is above); the work runs under it.
 work() {   # work FOOTPRINT: python3 under a zsh carrying S1, under S1's claude
@@ -99,16 +101,17 @@ work() {   # work FOOTPRINT: python3 under a zsh carrying S1, under S1's claude
 }
 nolatch() { [[ -z "$(ls "$S/kill-latch" 2>/dev/null)" ]] && pass "$1" || fail "$1" "latched: $(ls "$S/kill-latch")"; }
 work 30000000000
-gauges 5
-lacks "at 5%, pressure normal: silent" "NOTIFY" "$(mon)"
-[[ -e "$S/kill-latch/S1" ]] && fail "no latch below the threshold" "written" || pass "no latch below the threshold"
-gauges 12
+gauges
+lacks "pressure normal: silent, however large the process" "NOTIFY" "$(mon)"
+[[ -e "$S/kill-latch/S1" ]] && fail "no latch without pressure" "written" || pass "no latch without pressure"
+gauges 2
 T0=$(date +%s); OUT=$(mon)
 has "notified" "NOTIFY Claude Code · w1" "$OUT"
 has "names the session its claude parent's session file confirms" "session mutants (S1). To end it" "$OUT"
-has "names pid, size and command" "pid 9200020, 27.9 GiB, python3 -m pytest tests/mutants" "$OUT"
+has "names pid and size" "pid 9200020 holds 27.9 GiB" "$OUT"
+has "against RAM and the pressure" "at least half of the 8 GiB of RAM, under memory pressure warning" "$OUT"
+has "and the command" "python3 -m pytest tests/mutants, session mutants (S1)" "$OUT"
 has "and how to end it" "To end it: kill 9200020" "$OUT"
-has "and the compressor" "holds 12% of its limit" "$OUT"
 EXP=$(line "$S/kill-latch/S1" 1)
 [[ "$EXP" =~ ^[0-9]+$ ]] && (( EXP >= T0 + 21600 - 5 && EXP <= T0 + 21600 + 60 )) \
   && pass "latch for S1, expiring in 6 h" || fail "latch expiry" "[$EXP] now $T0"
@@ -119,45 +122,34 @@ has "and its text" "pid 9200020" "$(line "$S/mem-monitor/last-alert" 3)"
 rm -f "$S/kill-latch/S1"
 
 echo ""
-echo "=== pressure alone is silent; notified, not latched: a process under half, an id with no live claude above it ==="
-gauges 3 2
+echo "=== silent: a session process under half of RAM, an app, a process outside a session's tree ==="
+work 3000000000; gauges 2
 OUT=$(mon)
-lacks "pressure warning at 3%: silent (routine on an 8 GiB Mac)" "NOTIFY" "$OUT"
-gauges 3 4
+lacks "pressure warning, the session's process at 2.8 of 8 GiB: silent" "NOTIFY" "$OUT"
+gauges 4
 OUT=$(mon)
-lacks "pressure critical at 3%: silent too" "NOTIFY" "$OUT"
-nolatch "and pressure alone latches nothing"
-work 10000000000; gauges 12
+lacks "pressure critical, the same: silent too" "NOTIFY" "$OUT"
+nolatch "and nothing latched"
+work 1000000000; gauges 2
 OUT=$(mon)
-has "at 12%, the largest holds under half of the compressed total: alerts" "pid 9200020, 9.3 GiB" "$OUT"
-nolatch "but does not latch"
+lacks "an app is the largest (Chrome, 1.9 GiB): silent (14 of 15 alerts on 2026-12-20)" "NOTIFY" "$OUT"
 printf '%s\n' $'9200020\t1\t30000000000\tpython3\tS1\tpython3 -m pytest tests/mutants' > "$P"
 OUT=$(mon)
-has "an inherited id, no claude above it (tmux, Bazel): alerted, named by its environment" \
-  "session mutants (S1) by its environment only, with no live Claude Code process above it" "$OUT"
-nolatch "but not latched"
+lacks "an inherited id, no claude above it (tmux, a Bazel server): silent" "NOTIFY" "$OUT"
 printf '%s\n' $'9200040\t1\t900000000\tclaude\t-\tclaude' $'9200020\t9200040\t30000000000\tpython3\tS1\tpython3 -m pytest' > "$P"
 OUT=$(mon)
-has "under a claude with no session file: named by its environment, and says which case" \
-  "(S1) by its environment only, under Claude Code pid 9200040, which has no session file" "$OUT"
-lacks "not that no claude is above it" "no live Claude Code process above it" "$OUT"
-nolatch "and not latched"
+lacks "under a claude with no session file: silent" "NOTIFY" "$OUT"
 printf '%s\n' $'9200000\t1\t900000000\tclaude\t-\tclaude' $'9200020\t9200000\t30000000000\tpython3\tS1\tpython3 -m pytest' > "$P"
 OUT=$(mon)
-has "an id other than its claude's session (S7, as after /clear): named by its environment, and the live one named" \
-  "(S1) by its environment only, under Claude Code pid 9200000, which runs session chain (S7)" "$OUT"
-lacks "not that no claude is above it" "no live Claude Code process above it" "$OUT"
-nolatch "and neither session latched"
-printf '%s\n' $'9200040\t1\t900000000\tclaude\t-\tclaude' $'9200020\t9200040\t30000000000\tpython3\t-\tpython3 -m pytest' > "$P"
-has "no id, under a claude with no session file: says so" \
-  "no Claude Code session (under Claude Code pid 9200040, which has no session file)" "$(mon)"
+lacks "an id other than its claude's session (S7, as after /clear): silent" "NOTIFY" "$OUT"
+nolatch "and none of them latched"
 
 echo ""
 echo "=== a state write that fails every time stops neither the poll nor the alert ==="
-work 30000000000; gauges 12
+work 30000000000; gauges 2
 rm -rf "$S/session-status"; : > "$S/session-status"
 OUT=$(mon)
-has "session-status is a file (every status copy fails): still notified at 12%" "NOTIFY" "$OUT"
+has "session-status is a file (every status copy fails): still notified" "NOTIFY" "$OUT"
 has "and the failed copy is logged" "status error" "$OUT"
 rm -f "$S/session-status" "$S/kill-latch/S1"
 mv "$S/mem-monitor" "$S/mm.aside"; : > "$S/mem-monitor"
@@ -179,12 +171,12 @@ echo "=== a disk that cannot take a byte: the log, latch and status writes fail,
 # record the call. Three polls: the monitor lives through its own failed writes.
 NH="$TMP/nhooks"; mkdir -p "$NH"
 printf '#!/bin/bash\nulimit -S -f unlimited 2>/dev/null\ncat > "%s"\n' "$TMP/notified" > "$NH/notify.sh"
-work 30000000000; gauges 12; rm -f "$TMP/notified" "$S/kill-latch/S1"
+work 30000000000; gauges 2; rm -f "$TMP/notified" "$S/kill-latch/S1"
 ( ulimit -S -f 0
   bounded 30 python3 "$MM" --state "$S" --sessions "$SS" --hooks "$NH" --gauges "$G" --procs "$P" \
     --boot-id BOOT2 --dry-run --polls 3 --sleep 0.05 > "$TMP/full.log" 2>&1 )
 RC=$?
-has "the monitor's log cannot grow: notify.sh still called at 12%" "pid 9200020" "$(cat "$TMP/notified" 2>/dev/null)"
+has "the monitor's log cannot grow: notify.sh still called" "pid 9200020" "$(cat "$TMP/notified" 2>/dev/null)"
 eq "and it ran its three polls to the end, exit 0 (the unswallowed error was 120)" 0 "$RC"
 [[ ! -s "$TMP/full.log" ]] && pass "nothing reached the log" || fail "full disk: the limit did not hold" "$(head -c 300 "$TMP/full.log")"
 eq "no half-written latch left beside the latch" "" "$(ls "$S/kill-latch" 2>/dev/null | grep -v '^S1$')"
@@ -196,20 +188,20 @@ printf '%s\n' \
   $'9200000\t1\t900000000\tclaude\t-\tclaude' \
   $'9200010\t9200000\t5000000\tzsh\t-\t/bin/zsh -c x' \
   $'9200020\t9200010\t30000000000\tpython3\t-\tpython3 -m pytest' > "$P"
-gauges 12
+gauges 2
 has "no id in any environment: the claude parent's sessions/<pid>.json" "session chain (S7)" "$(mon)"
 [[ -e "$S/kill-latch/S7" ]] && pass "latch for that session" || fail "latch S7" "missing"
 rm -f "$S/kill-latch/"*
 printf '%s\n' $'9200030\t1\t30000000000\tGoogle Chrome\t-\tGoogle Chrome' $'9200000\t1\t900000000\tclaude\t-\tclaude' > "$P"
 OUT=$(mon)
-has "no claude above it: said so" "no Claude Code session" "$OUT"
+lacks "no claude above it: silent" "NOTIFY" "$OUT"
 printf '%s\n' $'9200000\t1\t30000000000\tclaude\t-\tclaude --resume' > "$P"
 OUT2=$(mon)
-has "the largest is claude itself: said so" "a Claude Code process itself" "$OUT2"
+lacks "the largest is claude itself: silent (it is the session, not its work)" "NOTIFY" "$OUT2"
 [[ -z "$(ls "$S/kill-latch" 2>/dev/null)" ]] && pass "neither writes a latch" || fail "no latch" "$(ls "$S/kill-latch")"
 
 echo ""
-echo "=== at 40%: SIGSTOP, an alert that stays, the latch; only under every condition ==="
+echo "=== half of RAM or more, under pressure: SIGSTOP, an alert that stays, the latch; only under every condition ==="
 sess 9200001 S9 busy "pausing" "$TMP/w9"
 under9() {   # under9 PID [FOOTPRINT] [START]: PID under a zsh under S9's claude (9200001)
   printf '%s\n' $'9200001\t1\t900000000\tclaude\t-\tclaude' $'9200011\t9200001\t5000000\tzsh\t-\t/bin/zsh -c x' > "$P"
@@ -217,7 +209,7 @@ under9() {   # under9 PID [FOOTPRINT] [START]: PID under a zsh under S9's claude
 }
 stub S9
 under9 "$STUB"
-gauges 45
+gauges 2
 OUT=$(mon)
 stopped "$STUB" && pass "the session's largest process is stopped" || fail "SIGSTOP" "$(ps -o stat= -p "$STUB") $OUT"
 has "named by its claude parent's session file" "session pausing (S9)" "$OUT"
@@ -241,18 +233,24 @@ printf '{"env":{"CLAUDE_MEM_MONITOR_PAUSE":"off"}}' > "$HOME/.claude/settings.js
 mon >/dev/null
 running "settings.json env off: not stopped (launchd passes no settings env)"
 rm -f "$HOME/.claude/settings.json"
-under9 "$STUB" 40000000000
+under9 "$STUB" 4000000000
+OUT=$(mon)
+running "under half of RAM (3.7 of 8 GiB): not stopped"
+lacks "and not alerted" "NOTIFY" "$OUT"
+under9 "$STUB" 4294967296
 mon >/dev/null
-running "under half of the compressed total: not stopped"
+stopped "$STUB" && pass "exactly half of RAM (4 GiB): stopped" || fail "half of RAM" "$(ps -o stat= -p "$STUB")"
+kill -CONT "$STUB" 2>/dev/null
+unstub; stub S9
 under9 "$STUB"
-gauges 39
+gauges
 mon >/dev/null
-running "at 39%: not stopped"
-gauges 45
+running "pressure normal: not stopped"
+gauges 2
 printf '%s\t9200099\t60000000000\tpython3\t-\tpython3 -m pytest\n' "$STUB" > "$P"
 OUT=$(mon)
 running "S9 in its environment, no claude above it: not stopped"
-has "but alerted, naming S9 by its environment" "(S9) by its environment only" "$OUT"
+lacks "and not alerted: a process outside a session's tree (a Bazel server) is left alone" "NOTIFY" "$OUT"
 printf '%s\n' $'9200002\t1\t900000000\tclaude\t-\tclaude' > "$P"
 printf '%s\t9200002\t60000000000\tpython3\t-\tpython3 -m pytest\n' "$STUB" >> "$P"
 mon >/dev/null
@@ -278,8 +276,7 @@ unstub
 
 echo ""
 echo "=== one notification per process in an episode ==="
-printf '%s\n' $'9200020\t1\t30000000000\tpython3\tS1\tpython3 -m pytest' > "$P"
-gauges 12
+work 30000000000; gauges 2
 OUT=$(mon --polls 3 --sleep 0.05)
 eq "three polls, one notification" "1" "$(grep -c 'NOTIFY' <<<"$OUT")"
 
