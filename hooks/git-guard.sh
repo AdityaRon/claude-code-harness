@@ -560,7 +560,7 @@ if herestr "$CMD" grep -qE "$RE_BROAD_ADD" && ! proved_in_each_reading broad_add
   if [[ -n "$FOUND" ]]; then
     emit_deny "Blocked: this broad git add would stage $FOUND, a credential file. Stage files by name instead."
   else
-    emit_deny "Blocked: broad git add (., ./, -A, --all) may stage sensitive files, and this guard could not list what it would stage (a cd it cannot follow, -f, or a repo it cannot find). Stage files by name, or name the repo: \`git -C <path> add ...\`."
+    emit_deny "Blocked: broad git add (., ./, -A, --all) may stage sensitive files, and this guard could not list what it would stage (a cd it cannot follow, -f, or a repo it cannot find). Stage files by name, or name the repo: \`git -C <path> add ...\`. For a repo this call creates, run git init on its own first, then that \`git -C\` in a second call. If this is text in a file the call writes, write the file with the Write tool."
   fi
   exit 0
 fi

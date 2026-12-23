@@ -339,6 +339,9 @@ block() {   # block WHY MATCH [RULE] [HINT]: a RULE off in auto mode returns, an
   m=$(herestr "${2%%$'\n'*}" sed -E 's/^([|&;`([:space:]]|\$\()+//; s/[|&;`)>[:space:]]+$//' | cut -c1-80)
   [[ ( -z "$hint" || "$hint" == "$CLAUDE_JSON_HINT" ) && "$CMD" =~ $HEREDOC_INTERP && "$CMD" =~ $WORD_APOS ]] \
     && hint="$hint If \`$m\` is not a line your script runs (an apostrophe in a heredoc body can make this guard misread a later line), start the command with the interpreter alone on its line (\`python3 - <<'EOF'\`, nothing before it or after the <<), whose quoted body this guard does not read, or write it to a file and run it (\`python3 -I f.py\`)."
+  # The word alone is what matched, so a variable of that name, or a script's text, denies too.
+  [[ "$1" == "opens a raw socket" ]] \
+    && hint="$hint If it is a variable's name here, use another name; if it is text in a file this call writes, write the file with the Write tool."
   decide deny "${3:-}" "Blocked: \`$m\` $1. Reference variables by name in code; do not print, dump, or transmit their values.$hint"
 }
 

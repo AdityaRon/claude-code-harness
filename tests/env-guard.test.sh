@@ -587,6 +587,15 @@ APOS=$'python3 - <<\'EOF\'\nm = \'it\\\'s\'\nassert s==set(p)|r, (set(p)|r)-s\nE
 check "the apostrophe repro, python alone on its line: allowed" allow "$APOS"
 check "the apostrophe repro after cd &&: a deny" deny  "cd /tmp && $APOS"
 hinted "the apostrophe repro after cd &&: the reason names the workaround" yes "cd /tmp && $APOS"
+for c in 'nc=$(wc -l < f); echo $nc' $'cat > a.py <<\'EOF\'\n  nc += 1\nEOF'; do
+  check "nc as a name or text: still a deny" deny "$c"
+  R=$(reason "$c")
+  if [[ "$R" == *"use another name"*"with the Write tool"* ]]; then echo "  OK: and the reason says how to get past it"; PASS=$((PASS+1))
+  else echo "  FAIL: raw socket reason  [$R]"; FAIL=$((FAIL+1)); fi
+done
+R=$(reason 'printenv')
+if [[ -n "$R" && "$R" != *"use another name"* ]]; then echo "  OK: another deny does not carry that hint"; PASS=$((PASS+1))
+else echo "  FAIL: hint on printenv  [$R]"; FAIL=$((FAIL+1)); fi
 hinted "a plain printenv: no hint"              no    'printenv'
 hinted "cat .env: no hint"                      no    'cat .env'
 # A real dump in a heredoc, with no apostrophe in a word, gets no hint: it would show the way past.
