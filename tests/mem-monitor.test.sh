@@ -275,12 +275,13 @@ kids[1].kill()
 PY
 )"
 # A resumed process is the user's to keep: the next alert neither names it nor offers to end it.
+# The sleep before each resume lets a poll (every 0.5 s) see the process stopped.
 kill -CONT "$ONE" "$TWO" 2>/dev/null; rm -f "$S/kill-latch/"*
 two9 1000000000
 ( bounded 30 python3 "$MM" --state "$S" --sessions "$SS" --hooks hooks --gauges "$G" --procs "$P" \
     --boot-id BOOT2 --dry-run --polls 8 --sleep 0.5 > "$TMP/two.log" 2>&1 ) & MPID=$!
 for _ in $(seq 40); do stopped "$ONE" && break; sleep 0.1; done
-kill -CONT "$ONE"; two9 50000000000; wait "$MPID"
+sleep 1; kill -CONT "$ONE"; two9 50000000000; wait "$MPID"
 has "one resumed before the second pause: the new alert names the second alone" "End it: kill $TWO." "$(grep ' ALERT ' "$TMP/two.log" | tail -1)"
 lacks "and does not name the resumed one" "$ONE" "$(grep ' ALERT ' "$TMP/two.log" | tail -1)"
 stopped "$ONE" && fail "the resumed one is left running" "stopped" || pass "the resumed one is left running"
@@ -303,7 +304,7 @@ two9 1000000000
 ( bounded 30 python3 "$MM" --state "$S" --sessions "$SS" --hooks hooks --gauges "$G" --procs "$P" \
     --boot-id BOOT2 --dry-run --polls 8 --sleep 0.5 > "$TMP/two.log" 2>&1 ) & MPID=$!
 for _ in $(seq 40); do stopped "$ONE" && break; sleep 0.1; done
-kill -CONT "$ONE"; under9 "$ONE"
+sleep 1; kill -CONT "$ONE"; under9 "$ONE"
 printf '%s\t9200011\t50000000000\tpython3\t-\tpython3 -m pytest tests/second\t1\n' "$TWO" >> "$P"; wait "$MPID"
 L=$(line "$S/kill-latch/S9" 3)
 lacks "the first resumed, then the second refused: the latch no longer offers to end the first" "$ONE" "$L"
@@ -328,6 +329,29 @@ eq "two sessions: an alert each" 2 "$(grep -c ' ALERT ' <<<"$OUT")"
 has "S9's latch names its own" "kill -CONT $ONE" "$(line "$S/kill-latch/S9" 3)"
 has "S10's names its own" "kill -CONT $STWO" "$(line "$S/kill-latch/S10" 3)"
 kill -KILL "$STWO" 2>/dev/null; rm -f "$SS/9200005.json"
+eq "one slow to stop is still named; resumed once seen stopped, it is not; the text is kept past 600" "both one long" "$(python3 - "$MM" "$TMP/slow" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('mm', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+m.log = lambda msg: None
+mon = m.Monitor({'state': sys.argv[2], 'boot_id': 'B', 'procs': None})
+said, state = [], {}
+mon.alert = lambda title, msg: said.append(msg)
+mon.notify = lambda msg, cwd: None
+mon.os.is_stopped = lambda pid: state.get(pid, False)
+mon.os.identity = lambda pid: ([], '', 1)
+mon.processes = lambda: {}
+s = {'name': 'S', 'cwd': ''}
+a, b, c = (m.Proc(n, 1, 5 << 30, ['x' * 200], 'x', 1) for n in (9100101, 9100102, 9100103))
+g = {'pressure': 2, 'memsize': 1}
+mon.tell('S', [a], [], s, 'half', 1)
+mon.act(g, 1); mon.tell('S', [b], [], s, 'half', 2)
+first = 'both' if '-CONT 9100101 9100102' in said[-1] else said[-1]
+state.update({9100101: True, 9100102: True}); mon.act(g, 3); state[9100101] = False
+mon.tell('S', [], [c], dict(s, name='n' * 120), 'half' * 30, 4)
+text = open(sys.argv[2] + '/kill-latch/S').read().split('\n')[2]
+print(first, 'one' if '9100101' not in text else text, 'long' if len(text) > 600 and 'kill 9100103' in text else len(text))
+PY
+)"
 eq "an episode's end forgets its alerts: a later one closes none of them" "0 0" "$(python3 - "$MM" "$TMP/five" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('mm', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)

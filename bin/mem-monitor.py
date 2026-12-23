@@ -334,7 +334,8 @@ class Monitor(object):
         self.state = opts['state']
         self.boot = opts['boot_id'] or self.os.boot_id() or '-'
         self.told = set()        # (pid, start, session id) not paused, and told this episode
-        self.stopped = set()     # (pid, start) stopped once: never again
+        self.stopped = set()     # (pid, start) sent SIGSTOP once: never again
+        self.halted = set()      # (pid, start) of those, seen stopped
         self.paused = {}         # session id -> the Procs paused this episode
         self.alerts = {}         # session id -> the alert on screen for them
         self.episode = False
@@ -620,8 +621,10 @@ class Monitor(object):
 
     def paused_msg(self, sid, new, owner, limit):
         """What is paused in SID now, or '': a process the user resumed, or that ended, is not
-        named. NEW, paused in this poll, is named unread: a busy one may take a moment to stop."""
-        ps = self.paused[sid] = [p for p in self.paused.get(sid, []) if self.os.is_stopped(p.pid)
+        named. Resumed is: seen stopped by an earlier poll, and not now. One that is paging can
+        take a while to stop, and is named meanwhile."""
+        ps = self.paused[sid] = [p for p in self.paused.get(sid, [])
+                                 if (self.os.is_stopped(p.pid) or (p.pid, p.start) not in self.halted)
                                  and (self.os.identity(p.pid) or (0, 0, None))[2] == p.start] + new
         pids = ' '.join(str(p.pid) for p in ps)
         if not ps:
@@ -669,6 +672,7 @@ class Monitor(object):
     def act(self, g, now):
         """Every process at half of RAM or more, largest first, but one paused already: it keeps
         its memory, so looking only at the largest would hide the next behind it."""
+        self.halted.update((p.pid, p.start) for ps in self.paused.values() for p in ps if self.os.is_stopped(p.pid))
         procs = self.processes()
         big = [p for p in procs.values() if p.pid != os.getpid() and p.fp >= g['memsize'] * HALF
                and (p.pid, p.start) not in self.stopped]
