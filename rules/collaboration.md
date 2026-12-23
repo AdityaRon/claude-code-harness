@@ -10,8 +10,8 @@
 
 ## Handing work back
 
-- The handoff IS the deliverable: per item, the link, the verdict, and what the user
-  must do. Separate "approved, needs a merge" from "needs you to read and approve".
+- Hand back, per item, the link, the verdict, and what the user must do.
+  Separate "approved, needs a merge" from "needs you to read and approve".
 - Approval, merges and outward-facing acts are the user's unless they or the task
   grant them; for those, present the facts and the call.
 - Never say tests or builds passed unless you ran them.
