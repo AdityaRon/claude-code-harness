@@ -69,6 +69,64 @@ if [[ "$out" == *'"permissionDecision":"deny"'*"could not read this tool call"* 
 else echo "  FAIL (expected deny): the separator byte in a path  [$out]"; FAIL=$((FAIL+1)); fi
 
 echo ""
+echo "=== Large payloads ==="
+sized() {   # sized LABEL WANT HOOK JQ-FILTER [REASON [NAME]]: $a is 1.1 MB of text; NAME is exported
+  local o; o=$(jq -nc --arg h "$TMP" '("a" * 1100000) as $a | '"$4" | HOME="$TMP" env "${6:-CCH_X}=x" bash "hooks/$3.sh" 2>/dev/null)
+  if [[ "$o" == *"\"permissionDecision\":\"$2\""*"${5:-}"* ]]; then echo "  OK ($2): $1"; PASS=$((PASS+1))
+  else echo "  FAIL (expected $2): $1  [${o:0:200}]"; FAIL=$((FAIL+1)); fi
+}
+K="AKIA""Q3EGW7PZJ4XN2KHM"
+sized "sensitive-file-guard" deny sensitive-file-guard '{tool_name:"Write", tool_input:{file_path:"/x/.env", content:$a}}'
+sized "config-guard" ask config-guard '{tool_name:"Write", tool_input:{file_path:($h + "/.claude/hooks/a.sh"), content:$a}}'
+sized "secret-scanner, Write" deny secret-scanner '{tool_name:"Write", tool_input:{file_path:"/x/a", content:("'"$K"' " + $a)}}'
+sized "secret-scanner, Edit" deny secret-scanner '{tool_name:"Edit", tool_input:{file_path:"/x/a", old_string:"q", new_string:("'"$K"' " + $a)}}'
+sized "secret-scanner, CONTENT preset" deny secret-scanner '{tool_name:"Write", tool_input:{file_path:"/x/a", content:("'"$K"' " + $a)}}' "" CONTENT
+sized "bash-guards, 120,001 bytes" deny bash-guards '{tool_name:"Bash", tool_input:{command:("echo \u00e9" + ("a" * 119994))}}' "120001 bytes long"
+sized "bash-guards, 120,000 bytes: read" deny bash-guards '{tool_name:"Bash", tool_input:{command:("echo \"" + ("a b c d\n" * 14990) + "\"; git push origin main \\\n --force" + (" " * 40))}}' force-push
+sized "sensitive-file-guard, a path of 1,025 bytes" deny sensitive-file-guard '{tool_name:"Read", tool_input:{file_path:("/" + ("a" * 1024))}}' "1025 bytes long"
+sized "sensitive-file-guard, a glob of 1,025 bytes" deny sensitive-file-guard '{tool_name:"Grep", tool_input:{pattern:"x", path:"/x", glob:("a" * 1025)}}' "1025 bytes long"
+sized "mod-gate, a path of 1,025 bytes" deny mod-gate '{tool_name:"Write", tool_input:{file_path:("/" + ("a" * 1021) + ".js"), content:"x"}}' "1025 bytes long"
+OUT=$(jq -nc '{tool_name:"Read", tool_input:{file_path:("/" + ("a" * 1023))}}' | bash hooks/sensitive-file-guard.sh)
+if [[ -z "$OUT" ]]; then echo "  OK (allow): a path of 1,024 bytes"; PASS=$((PASS+1)); else echo "  FAIL (expected allow): a path of 1,024 bytes  [$OUT]"; FAIL=$((FAIL+1)); fi
+
+echo ""
+echo "=== A guard's own variables stay its own ==="
+# Every name the hooks assign, preset by the shell that starts the guard.
+NAMES=$(cat hooks/*guard*.sh hooks/secret-scanner.sh hooks/mod-gate.sh hooks/lib.sh hooks/lib/*.sh | grep -v '^ *#' \
+  | grep -oE '(^|[ ;({])[A-Za-z_][A-Za-z0-9_]*\+?=|read( -[a-z]+( [0-9]+)?)*( [A-Za-z_]+)+|(printf -v|jq_set|for|jq_get) [A-Za-z_]+' \
+  | sed -E 's/^(read|printf -v|jq_set|for|jq_get) //; s/[=;({+]/ /g' | tr ' ' '\n' | grep -E '^[A-Za-z_][A-Za-z0-9_]*$' | sort -u)
+KEPT=$(env -i PATH="$PATH" bash -c '
+  while read -r n; do case "$n" in PATH|HOME|PWD|TMPDIR|LC_ALL|IFS|_|_own) ;; *) export "$n=x" 2>/dev/null ;; esac; done <<< "$1"
+  . hooks/lib.sh; INPUT="{}"; unset HARNESS_PRESET; require_jq_or_deny; compgen -e' _ "$NAMES" | grep -vE '^(PATH|PWD|SHLVL|_|(CLAUDE|HARNESS|GIT)_.*)$' | tr '\n' ' ')
+N=$(printf '%s\n' "$NAMES" | wc -l)
+if (( N > 200 )) && [[ "$NAMES" == *$'\nSCAN\n'* && -z "$KEPT" ]]; then echo "  OK: none of $((N)) names is passed on"; PASS=$((PASS+1))
+else echo "  FAIL: passed on: $KEPT (of $((N)))"; FAIL=$((FAIL+1)); fi
+OUT=$(env KEEP_X=1 GIT_X=1 SSH_X=1 GH_X=1 GITHUB_X=1 AWS_X=1 GNUPGHOME=1 VAULT_X=1 ASDF_X=1 MISE_X=1 https_proxy=1 KUBECONFIG=1 bash -c '. hooks/lib.sh; INPUT="{}"; require_jq_or_deny; compgen -e')
+if [[ $'\n'"$OUT" == *$'\nGIT_X'* && "$OUT" == *SSH_X* && "$OUT" == *GH_X* && "$OUT" == *GITHUB_X* && "$OUT" == *AWS_X* && "$OUT" == *GNUPGHOME* && "$OUT" == *VAULT_X* && "$OUT" == *ASDF_X* && "$OUT" == *MISE_X* && "$OUT" == *https_proxy* && "$OUT" == *KUBECONFIG* && "$OUT" == *HOME* && "$OUT" != *KEEP_X* ]]; then echo "  OK: what the programs need is"; PASS=$((PASS+1))
+else echo "  FAIL: what the programs need is"; FAIL=$((FAIL+1)); fi
+for v in CMD SCAN SCAN_LC C; do
+  out=$(jq -nc '{tool_name:"Bash", tool_input:{command:("git push --force; echo " + ("a" * 100000))}}' \
+    | bash -c 'printf -v CCH_BALLAST "%900000s" x; export CCH_BALLAST; export "$1=x"; exec bash hooks/bash-guards.sh' _ $v 2>/dev/null)
+  if [[ "$out" == *'"deny"'*force-push* ]]; then echo "  OK (deny): bash-guards, $v preset"; PASS=$((PASS+1))
+  else echo "  FAIL (expected deny): bash-guards, $v preset  [${out:0:200}]"; FAIL=$((FAIL+1)); fi
+done
+
+echo ""
+echo "=== Exit 2 when jq fails ==="
+for h in sensitive-file-guard secret-scanner config-guard; do
+  out=$(printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"/x/.env","content":"x"}}' \
+    | bash -c 'printf -v CCH_BALLAST "%1100000s" x; export CCH_BALLAST; . "$1"' "hooks/$h.sh" "hooks/$h.sh" 2>&1); rc=$?
+  if [[ $rc -eq 2 && "$out" == *"Blocked:"* ]]; then echo "  OK (exit 2): $h"; PASS=$((PASS+1))
+  else echo "  FAIL (expected exit 2): $h  [rc $rc: ${out:0:200}]"; FAIL=$((FAIL+1)); fi
+done
+
+for f in emit_deny emit_ask; do
+  out=$(bash -c '. hooks/lib.sh; jq() { return 5; }; "$1" "the reason"' _ $f 2>&1); rc=$?
+  if [[ $rc -eq 2 && "$out" == *"the reason"* ]]; then echo "  OK (exit 2): $f"; PASS=$((PASS+1))
+  else echo "  FAIL (expected exit 2): $f  [rc $rc: ${out:0:200}]"; FAIL=$((FAIL+1)); fi
+done
+
+echo ""
 echo "=== Guards fail closed on input jq cannot parse (expect: deny) ==="
 # jq_get swallows a parse error into "" and every guard then reads that as
 # "no command in this payload" and exits 0. A truncated or corrupted payload

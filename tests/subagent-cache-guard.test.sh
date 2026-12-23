@@ -26,6 +26,11 @@ gaps() { cut -d' ' -f2 "$TMP/state/$1"; }
 stop() { jq -nc --arg a "$1" '{hook_event_name:"SubagentStop",agent_id:$a,agent_type:"general-purpose",session_id:"s1"}' \
   | bash "$HOOK" >/dev/null 2>&1; }
 
+echo "=== a large payload, INPUT preset ==="
+mkdir -p "$TMP/state"; ago big 10 5 1
+OUT=$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:("a" * 1100000)},session_id:"s1",agent_id:"big"}' | INPUT=x bash "$HOOK" 2>/dev/null)
+[[ "$OUT" == *'"permissionDecision":"deny"'* ]] && { echo "  OK (deny): a stopped subagent"; PASS=$((PASS+1)); } || { echo "  FAIL (expected deny): a stopped subagent"; FAIL=$((FAIL+1)); }
+rm -rf "$TMP/state"
 echo "=== a main session is never counted ==="
 call "no agent_id" allow
 [[ ! -d "$TMP/state" ]] && { echo "  OK: no state written"; PASS=$((PASS+1)); } || { echo "  FAIL: state written"; FAIL=$((FAIL+1)); }

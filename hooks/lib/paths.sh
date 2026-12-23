@@ -101,6 +101,18 @@ match_names_home_claude_json() {   # M TEXT
   return 1
 }
 
+byte_length() { local LC_ALL=C; BYTES=${#1}; }
+
+# A path over macOS's PATH_MAX (1,024 bytes) is denied, not resolved.
+path_length_or_deny() {   # PATH...
+  local p BYTES
+  for p in "$@"; do
+    byte_length "$p"; (( BYTES > 1024 )) || continue
+    emit_deny "Blocked: this path or glob is $BYTES bytes long, and the guards read at most 1,024. Use a plain absolute path and a short glob."
+    exit 0
+  done
+}
+
 # Resolve a path to its canonical form (symlinks, /private/var aliases).
 # Falls back gracefully when the path does not exist.
 canonical_path() {

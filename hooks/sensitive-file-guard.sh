@@ -6,6 +6,7 @@ read_input
 require_jq_or_deny
 jq_fields_or_deny FILE .tool_input.file_path FPATH .tool_input.path NBPATH .tool_input.notebook_path \
   GLOB .tool_input.glob TOOL .tool_name CWD .cwd
+path_length_or_deny "$FILE" "$FPATH" "$NBPATH" "$GLOB"
 FILE=${FILE:-${FPATH:-$NBPATH}}
 
 # Grep names its target differently from the file tools: `path` (a file OR a
