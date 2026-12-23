@@ -106,9 +106,11 @@ OUT=$(for n in KEEP_X $NEED; do export "$n=1"; done; bash -c '. hooks/lib.sh; IN
 GONE=""; for n in HOME PATH $NEED; do [[ $'\n'"$OUT"$'\n' == *$'\n'"$n"$'\n'* ]] || GONE="$GONE $n"; done
 if [[ -z "$GONE" && "$OUT" != *KEEP_X* ]]; then echo "  OK: what the programs need is"; PASS=$((PASS+1))
 else echo "  FAIL: not passed on:$GONE"; FAIL=$((FAIL+1)); fi
+# macOS limits the environment as a whole, so it starts nearly full; Linux limits each value.
+FILL=0; [[ "$(uname)" == Darwin ]] && FILL=900000
 for v in CMD SCAN SCAN_LC C; do
   out=$(jq -nc '{tool_name:"Bash", tool_input:{command:("git push --force; echo " + ("a" * 100000))}}' \
-    | bash -c 'printf -v CCH_BALLAST "%900000s" x; export CCH_BALLAST; export "$1=x"; exec bash hooks/bash-guards.sh' _ $v 2>/dev/null)
+    | bash -c 'printf -v CCH_BALLAST "%$2s" x; export CCH_BALLAST; export "$1=x"; exec bash hooks/bash-guards.sh' _ $v $FILL 2>/dev/null)
   if [[ "$out" == *'"deny"'*force-push* ]]; then echo "  OK (deny): bash-guards, $v preset"; PASS=$((PASS+1))
   else echo "  FAIL (expected deny): bash-guards, $v preset  [${out:0:200}]"; FAIL=$((FAIL+1)); fi
 done
