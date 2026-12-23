@@ -34,6 +34,9 @@ for path in sys.argv[1:]:
         if not sep or not re.fullmatch(r'[A-Za-z]+', k):
             print(f'{stem}: not a key: value line: {ln[:40]}'); continue
         fm[k] = v.strip()
+        # A strict YAML reader (GitHub's page) refuses these unquoted; Claude Code does not.
+        if re.search(r'^[^"\'].*(:(\s|$)|\s#)|^[#&*!|>%@`\[{]', fm[k]):
+            print(f'{stem}: {k} needs quotes in YAML')
     body = '\n'.join(lines[end + 1:])
     if fm.get('name') != stem:
         print(f'{stem}: name is {fm.get("name")!r}, not the file name')
@@ -95,6 +98,8 @@ broken search  's/Write, //'                                          "Write is 
 broken search  '/^maxTurns:/d'                                        "maxTurns None"    "search with no turn limit"
 broken search  's/^maxTurns: 40$/maxTurns: 0/'                        "maxTurns '0'"     "a turn limit of 0"
 broken search  's/^maxTurns: 40$/max turns: 40/'                     "not a key: value line" "a key with a space"
+broken search  's/^description: Find and read /description: Find and read: /'  "description needs quotes in YAML" "a colon and a space in a description"
+broken search  's/^description: /description: #/'                     "description needs quotes in YAML" "a description YAML reads as a comment"
 # measure's and done-check's own rules, on copies of them.
 sed '/^maxTurns:/d' agents/measure.md > "$TMP/measure.md"
 o=$(check "$TMP/measure.md" | grep -v '^MODEL ')

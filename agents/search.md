@@ -1,6 +1,6 @@
 ---
 name: search
-description: Find and read: code, docs, logs, PRs, web pages. Reports what it found with paths. No edits, no judgment calls.
+description: Find and read code, docs, logs, PRs and web pages. Reports what it found with paths. No edits, no judgment calls.
 model: sonnet
 disallowedTools: Agent, Edit, Write, NotebookEdit
 maxTurns: 40
