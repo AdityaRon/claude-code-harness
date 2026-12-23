@@ -101,9 +101,11 @@ KEPT=$(env -i PATH="$PATH" bash -c '
 N=$(printf '%s\n' "$NAMES" | wc -l)
 if (( N > 200 )) && [[ "$NAMES" == *$'\nSCAN\n'* && -z "$KEPT" ]]; then echo "  OK: none of $((N)) names is passed on"; PASS=$((PASS+1))
 else echo "  FAIL: passed on: $KEPT (of $((N)))"; FAIL=$((FAIL+1)); fi
-OUT=$(env KEEP_X=1 GIT_X=1 SSH_X=1 GH_X=1 GITHUB_X=1 AWS_X=1 GNUPGHOME=1 VAULT_X=1 ASDF_X=1 MISE_X=1 https_proxy=1 KUBECONFIG=1 bash -c '. hooks/lib.sh; INPUT="{}"; require_jq_or_deny; compgen -e')
-if [[ $'\n'"$OUT" == *$'\nGIT_X'* && "$OUT" == *SSH_X* && "$OUT" == *GH_X* && "$OUT" == *GITHUB_X* && "$OUT" == *AWS_X* && "$OUT" == *GNUPGHOME* && "$OUT" == *VAULT_X* && "$OUT" == *ASDF_X* && "$OUT" == *MISE_X* && "$OUT" == *https_proxy* && "$OUT" == *KUBECONFIG* && "$OUT" == *HOME* && "$OUT" != *KEEP_X* ]]; then echo "  OK: what the programs need is"; PASS=$((PASS+1))
-else echo "  FAIL: what the programs need is"; FAIL=$((FAIL+1)); fi
+NEED="GIT_X SSH_X GH_X GITHUB_X AWS_X DBUS_X GNUPGHOME PASSWORD_STORE_X VAULT_X ASDF_X MISE_X DISABLE_X https_proxy HTTPS_PROXY KUBECONFIG CLAUDE_X"
+OUT=$(for n in KEEP_X $NEED; do export "$n=1"; done; bash -c '. hooks/lib.sh; INPUT="{}"; require_jq_or_deny; compgen -e')
+GONE=""; for n in HOME PATH $NEED; do [[ $'\n'"$OUT"$'\n' == *$'\n'"$n"$'\n'* ]] || GONE="$GONE $n"; done
+if [[ -z "$GONE" && "$OUT" != *KEEP_X* ]]; then echo "  OK: what the programs need is"; PASS=$((PASS+1))
+else echo "  FAIL: not passed on:$GONE"; FAIL=$((FAIL+1)); fi
 for v in CMD SCAN SCAN_LC C; do
   out=$(jq -nc '{tool_name:"Bash", tool_input:{command:("git push --force; echo " + ("a" * 100000))}}' \
     | bash -c 'printf -v CCH_BALLAST "%900000s" x; export CCH_BALLAST; export "$1=x"; exec bash hooks/bash-guards.sh' _ $v 2>/dev/null)
