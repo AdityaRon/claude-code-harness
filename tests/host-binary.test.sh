@@ -196,6 +196,7 @@ OUT=$(kp PostToolUseFailure k1 $'Exit code 137\nKilled: 9')
 fires "Exit code 137: exit 2" "$OUT"
 has "says SIGKILL" "ended by SIGKILL (Exit code 137)" "$OUT"
 has "says do not re-run, commit, push or merge, end the turn" "Do not re-run the command, its tests or mutants, and do not commit, push or merge" "$OUT"
+has "says a partial output is not a result" "its output is incomplete. Discard it." "$OUT"
 has "names the latch" "$KLD/k1" "$OUT"
 has "and how it lifts" "The latch lifts at the user's next prompt, or expires 6 h after it was written." "$OUT"
 [[ "$(sed -n 2p "$KLD/k1" 2>/dev/null)" == "tcc-check "* && "$(sed -n 3p "$KLD/k1")" == "Exit code 137 from: python3 -m pytest tests/mutants" ]] \
@@ -208,11 +209,11 @@ silent "exit 137 only in the output's text: silent" "$(kp PostToolUseFailure k2 
 silent "a 137 quoted in stdout: silent" "$(kp PostToolUse k2 '"error":"Exit code 137')"
 silent "Exit code 1370 is not 137" "$(kp PostToolUseFailure k2 'Exit code 1370')"
 silent "not a Bash call: silent" "$(kp PostToolUse k1 ok Read)"
-printf '%s\nmem-monitor 2026-12-19T00:47:00-0800\nMemory: the compressor holds 41%% of its limit. Largest process: pid 45288\n' "$(( $(date +%s) + 600 ))" > "$KLD/k3"
+printf '%s\nmem-monitor 2026-12-19T00:47:00-0800\nPaused pid 45288\n' "$(( $(date +%s) + 600 ))" > "$KLD/k3"
 OUT=$(kp PostToolUse k3 ok)
 fires "the monitor's latch: exit 2" "$OUT"
-has "says the monitor found it" "mem-monitor found a process in this session's work holding more than half of what the memory compressor holds" "$OUT"
-has "and quotes its alert" "mem-monitor's alert: Memory: the compressor holds 41% of its limit. Largest process: pid 45288" "$OUT"
+has "says the monitor found it" "mem-monitor found a process in this session's work holding at least half of RAM, under memory pressure" "$OUT"
+has "and quotes its alert" "mem-monitor's alert: Paused pid 45288" "$OUT"
 [[ "$(sed -n 4p "$KLD/k3")" == armed ]] && pass "telling the model arms the monitor's latch" || fail "monitor latch armed" "$(cat "$KLD/k3")"
 mkdir -p "$CLAUDE_HARNESS_STATE/mem-monitor"
 printf '%s\nk4\nMemory: pid 70245, 30.1 GiB\n' "$(( $(date +%s) - 120 ))" > "$CLAUDE_HARNESS_STATE/mem-monitor/last-alert"
@@ -221,6 +222,12 @@ OUT=$(kp PostToolUseFailure k7 'Exit code 137')
 fires "a 137 in another session: stops it" "$OUT"
 lacks "but never quotes an alert that names a different session" "70245" "$OUT"
 printf '%s\n-\nMemory: pid 70245, 30.1 GiB\n' "$(( $(date +%s) - 120 ))" > "$CLAUDE_HARNESS_STATE/mem-monitor/last-alert"
+AT=$(( $(date +%s) - 120 ))
+printf '%s\nk2\nPaused pid 111\n%s\nk20\nPaused pid 222\n%s\nk20\nPaused pid 333\n' "$AT" "$AT" "$AT" > "$CLAUDE_HARNESS_STATE/mem-monitor/last-alert"
+OUT=$(kp PostToolUseFailure k20 'Exit code 137')
+has "of several alerts, the newest to this session is quoted" "last alert (2 min ago): Paused pid 222" "$OUT"
+lacks "and not another session's newer one" "pid 111" "$OUT"
+printf '%s\n-\nMemory: pid 70245, 30.1 GiB\n' "$AT" > "$CLAUDE_HARNESS_STATE/mem-monitor/last-alert"
 lacks "nor one that names no session" "70245" "$(kp PostToolUseFailure k8 'Exit code 137')"
 printf '%s\nmem-monitor x\nold\n' "$(( $(date +%s) - 1 ))" > "$KLD/k5"
 silent "an expired latch: silent" "$(kp PostToolUse k5 ok)"

@@ -35,11 +35,11 @@ for K in kill reboot; do
   if (( EXP <= NOW )); then rm -f -- "$F" 2>/dev/null; continue; fi
   { printf 'armed\n' >> "$F"; } 2>/dev/null
   if [[ "$WHO" == mem-monitor* ]]; then
-    printf '%s\n' "memory-stop: mem-monitor found a process in this session's work holding more than half of what the memory compressor holds (${WHO#mem-monitor }), and no hook has told you of it yet."
+    printf '%s\n' "memory-stop: mem-monitor found a process in this session's work holding at least half of RAM, under memory pressure (${WHO#mem-monitor }), and no hook has told you of it yet."
   else
     printf '%s\n' "memory-stop: a command in this session was ended by SIGKILL (${TEXT:0:300}; ${WHO:0:80}), which is how macOS and Linux end a process when memory runs out."
   fi
-  printf '%s\n' "Before acting on this prompt, tell the user what was running and what was killed or paused. Do not re-run that command, its tests or mutants, and do not commit, push or merge this turn: git-guard denies git commit, git push and gh pr merge while $F exists. It lifts at the user's next prompt, or expires $(( (EXP - NOW + 59) / 60 )) min from now."
-  [[ "$WHO" == mem-monitor* && -n "$TEXT" ]] && printf '%s\n' "mem-monitor's alert: ${TEXT:0:600}"
+  printf '%s\n' "Before acting on this prompt, tell the user what was running and what was killed or paused. If a process was ended, its output is incomplete. Discard it. Do not re-run that command, its tests or mutants, and do not commit, push or merge this turn: git-guard denies git commit, git push and gh pr merge while $F exists. It lifts at the user's next prompt, or expires $(( (EXP - NOW + 59) / 60 )) min from now."
+  [[ "$WHO" == mem-monitor* && -n "$TEXT" ]] && printf '%s\n' "mem-monitor's alert: ${TEXT:0:1200}"
 done
 exit 0
