@@ -263,10 +263,12 @@ def alert(title, msg):
     kids.append(subprocess.Popen(['sleep', '30']))
     return kids[-1]
 mon.alert = alert
+mon.os.is_stopped = lambda pid: False   # not stopped yet, as a busy process may read
 m.log = lambda msg: None
 me = m.Proc(os.getpid(), 1, 5 << 30, ['x'], 'x', mon.os.identity(os.getpid())[2])
-mon.tell_paused('S', [me], 'session S', 'half', 1)
-mon.tell_paused('S', [me], 'session S', 'half', 2)
+s = {'name': 'S', 'cwd': ''}
+mon.tell('S', [me], [], s, 'half', 1)
+mon.tell('S', [me], [], s, 'half', 2)
 kids[0].wait(timeout=10)
 sys.stdout.write('%s %s\n' % ('closed', 'open' if kids[1].poll() is None else 'shut'))
 kids[1].kill()
@@ -295,6 +297,27 @@ L=$(line "$S/kill-latch/S9" 3)
 has "one paused, one not: the latch keeps how to resume the paused one" "kill -CONT $ONE" "$L"
 has "and names the other" "Memory: pid $TWO" "$L"
 kill -CONT "$ONE" 2>/dev/null; rm -f "$S/kill-latch/"*
+# The first resumed, the second refused later: the latch names only what holds now.
+rm -f "$S/kill-latch/"*
+two9 1000000000
+( bounded 30 python3 "$MM" --state "$S" --sessions "$SS" --hooks hooks --gauges "$G" --procs "$P" \
+    --boot-id BOOT2 --dry-run --polls 8 --sleep 0.5 > "$TMP/two.log" 2>&1 ) & MPID=$!
+for _ in $(seq 40); do stopped "$ONE" && break; sleep 0.1; done
+kill -CONT "$ONE"; under9 "$ONE"
+printf '%s\t9200011\t50000000000\tpython3\t-\tpython3 -m pytest tests/second\t1\n' "$TWO" >> "$P"; wait "$MPID"
+L=$(line "$S/kill-latch/S9" 3)
+lacks "the first resumed, then the second refused: the latch no longer offers to end the first" "$ONE" "$L"
+has "and names the second" "To end it: kill $TWO" "$L"
+rm -f "$S/kill-latch/"*
+# Refused on one poll and paused on the next: named once.
+under9 "$TWO" 50000000000 1
+( bounded 30 python3 "$MM" --state "$S" --sessions "$SS" --hooks hooks --gauges "$G" --procs "$P" \
+    --boot-id BOOT2 --dry-run --polls 8 --sleep 0.5 > "$TMP/two.log" 2>&1 ) & MPID=$!
+for _ in $(seq 40); do [[ -e "$S/kill-latch/S9" ]] && break; sleep 0.1; done
+under9 "$TWO" 50000000000; wait "$MPID"
+L=$(line "$S/kill-latch/S9" 3)
+[[ "$L" == "Paused pid $TWO "* && "$L" != *"Memory:"* ]] && pass "refused, then paused: the latch says paused, once" || fail "refused then paused" "$L"
+kill -CONT "$TWO" 2>/dev/null; rm -f "$S/kill-latch/"*
 # Two sessions in one poll: an alert and a latch each.
 sess 9200005 S10 busy "other" "$TMP/w10"
 under9 "$ONE"; printf '%s\n' $'9200005\t1\t900000000\tclaude\t-\tclaude' >> "$P"

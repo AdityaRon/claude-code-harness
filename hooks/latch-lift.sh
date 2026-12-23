@@ -40,6 +40,6 @@ for K in kill reboot; do
     printf '%s\n' "memory-stop: a command in this session was ended by SIGKILL (${TEXT:0:300}; ${WHO:0:80}), which is how macOS and Linux end a process when memory runs out."
   fi
   printf '%s\n' "Before acting on this prompt, tell the user what was running and what was killed or paused. If a process was ended, its output is incomplete. Discard it. Do not re-run that command, its tests or mutants, and do not commit, push or merge this turn: git-guard denies git commit, git push and gh pr merge while $F exists. It lifts at the user's next prompt, or expires $(( (EXP - NOW + 59) / 60 )) min from now."
-  [[ "$WHO" == mem-monitor* && -n "$TEXT" ]] && printf '%s\n' "mem-monitor's alert: ${TEXT:0:600}"
+  [[ "$WHO" == mem-monitor* && -n "$TEXT" ]] && printf '%s\n' "mem-monitor's alert: ${TEXT:0:1200}"
 done
 exit 0
