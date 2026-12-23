@@ -293,8 +293,8 @@ DD_READ="\bdd\b[^|;&]*if=[^|;&]*${DOTFILES}"
 # shapes are hard-denied here. Secret-var exfil is caught by the VAR rules.
 NET_EXFIL_FILE='(curl|wget)\b[^|;&]*((-d|--data|--data-binary|--data-urlencode|--data-raw|--json|--post-data)(=|\s)*@|(-F|--form)\s+[^|;&@]*@|(-T|--upload-file|--post-file|--body-file)\b|--data-urlencode(=|\s)+["'"'"']?[^=@"'"'"'[:space:]]*@)'
 
-# Sockets.
-SOCKETS='\b(nc|ncat|socat)\b'
+# Sockets. `nc=3` assigns a variable; `nc =x` runs nc.
+SOCKETS='\b(nc|ncat|socat)\b([^=]|$)'
 
 # Eval / indirect execution of env-dumping content.
 EVAL_ENV='\beval\b[^|;&]*\$\(.*(printenv|env\b|cat\b)'

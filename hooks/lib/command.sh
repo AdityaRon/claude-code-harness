@@ -526,7 +526,8 @@ inert_split() {   # READING
        | grep -qvE "^[[:space:]]*\$|^[[:space:]]*${INERT_SEG#^}"; then
     return 1
   fi
-  # Every target must be prose: each > or >> target, and every file tee is given
+  # Every target must be prose, or a .py, which no shell reads and the Write tool
+  # writes unscanned: each > or >> target, and every file tee is given
   # (`tee a.md b.sh` writes both; reading only the first let a script through).
   # A whole-word "$F" assigned once in this command is its value. A `<<` word
   # on tee's line is its heredoc, not a file it writes.
@@ -539,7 +540,7 @@ inert_split() {   # READING
        { t = unq($0); k = t; gsub(/^\$[{]?|[}]$/, "", k)
          if (t ~ /^\$[{]?[A-Za-z_][A-Za-z0-9_]*[}]?$/ && n[k] == 1) t = v[k]
          print t }' <(printf '%s\n' "$1" | tr '\n' ';' | sed -E 's/\|\||&&/;/g; s/[|;&]/\n/g' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//') - 2>/dev/null \
-       | grep -qvE '\.(md|txt|rst|log|csv)$'; then
+       | grep -qvE '\.(md|txt|rst|log|csv|py)$'; then
     return 1
   fi
   return 0
