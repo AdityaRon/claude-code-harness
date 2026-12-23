@@ -102,6 +102,8 @@ check_eq "--- plus six comments is six, not seven" "" "$(run "$(write_payload "$
 SEVEN=$(printf '# 1\n# 2\n# 3\n# 4\n# 5\n# 6\n# 7\nx = 1')
 check_contains "file_text is read like content" "a comment block of 7 lines" \
   "$(run "$(jq -nc --arg p "$TMP/ft.py" --arg c "$SEVEN" '{tool_name:"Write", tool_input:{file_path:$p, file_text:$c}}')")"
+check_eq "exactly seven comment lines and no more: flagged" "yes" \
+  "$([[ -n "$(run "$(jq -nc --arg p "$TMP/seven.py" --arg c "$(printf '# 1\n# 2\n# 3\n# 4\n# 5\n# 6\n# 7')" '{tool_name:"Write", tool_input:{file_path:$p, content:$c}}')")" ]] && echo yes)"
 git init -q "$TMP/repo" && printf '%s\n' "$SEVEN" > "$TMP/repo/kept.py" \
   && git -C "$TMP/repo" add kept.py && git -C "$TMP/repo" -c user.name=t -c user.email=t@t commit -qm x
 check_eq "re-writing a committed file with its block is silent" "" "$(run "$(write_payload "$TMP/repo/kept.py" "$SEVEN")")"

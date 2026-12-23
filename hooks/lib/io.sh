@@ -84,22 +84,32 @@ jq_get() {
   fi
 }
 
-# Several fields from one jq, for the hooks the dispatcher does not run: each NAME is
-# set to its EXPR as $(jq_get EXPR) would give it, NULs and trailing newlines dropped,
-# "" for one that is absent or errors. Past 5,000 characters (file content) the
-# trailing newlines stay: that regex took 1.7 s on 30,000 of them.
-# Returns 1, with every NAME empty, when jq is missing or cannot read $INPUT.
+# Several fields from one jq, for the hooks the dispatcher does not run. Each NAME is set
+# to its EXPR as $(jq_get EXPR) would give it: NULs and trailing newlines dropped, "" when
+# absent. Returns 1, with every NAME empty, when jq is missing, $INPUT is not one JSON
+# document, an EXPR errors, or a field but the last holds the \001 that separates them.
+# So file content goes last. No eval: bash 3.2 took 15 s to read 600 KB of quotes back.
+# Past 5,000 characters a field but the last keeps its trailing newlines, for the regex.
 jq_fields() {   # NAME EXPR [NAME EXPR]...
-  local prog="" out="" JQ_FIELDS_OK=""
+  local LC_ALL=C prog="" out f i sep=$'\001'
+  local -a names=()
   while (( $# > 1 )); do
     printf -v "$1" '%s' ""
-    prog="$prog\"$1=\" + ((try ($2) catch null) // \"\" | tostring | split(\"\\u0000\") | join(\"\")"
-    prog="$prog | (if length < 5000 then sub(\"\\n+\\\\z\"; \"\") else . end) | @sh), "
+    names+=("$1"); prog="${prog:+$prog, }((($2) // \"\") | field)"
     shift 2
   done
-  out=$(printf '%s\n' "$INPUT" | jq -r "${prog}\"JQ_FIELDS_OK=1\"" 2>/dev/null) || return 1
-  eval "$out"
-  [[ -n "$JQ_FIELDS_OK" ]]
+  out=$(printf '%s\n' "$INPUT" | jq -nj '
+    def field: tostring | split("\u0000") | join("");
+    [inputs] | if length == 1 then .[0] else error("not one document") end
+    | ['"$prog"']
+    | (.[:-1][] | (if length < 5000 then sub("\n+\\z"; "") else . end)
+        | if index("\u0001") then error("separator") else . + "\u0001" end), .[-1]' 2>/dev/null) || return 1
+  for (( i = 0; i < ${#names[@]} - 1; i++ )); do
+    f=${out%%"$sep"*}
+    printf -v "${names[i]}" '%s' "$f"
+    out=${out:$(( ${#f} + 1 ))}
+  done
+  printf -v "${names[i]}" '%s' "$out"
 }
 
 # jq_fields for a guard: no payload at all is no tool call, and passes as before;
@@ -289,7 +299,7 @@ redact_secrets() {
 }
 
 # Append to the audit log. Creates parent dir, rotates at 10MB, keeps 5 backups,
-# and restricts perms to 0600. Never fails the hook on error.
+# and creates it 0600. Never fails the hook on error.
 log_audit() {
   local line="$1"
   local log
@@ -310,8 +320,7 @@ log_audit() {
     fi
   fi
 
-  # Only a log this call creates: one chmod a file, and never on a device (/dev/null).
-  local new=""; [[ -e "$log" ]] || new=1
-  printf '%s\n' "$line" | redact_secrets >> "$log" 2>/dev/null || return 0
-  [[ -z "$new" ]] || chmod 600 "$log" 2>/dev/null || true
+  # Created 0600, by the umask of the pipeline's own subshell: no chmod, so none on a
+  # device either (CLAUDE_AUDIT_LOG=/dev/null).
+  printf '%s\n' "$line" | { umask 077; redact_secrets >> "$log"; } 2>/dev/null || return 0
 }

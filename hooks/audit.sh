@@ -14,10 +14,10 @@ if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   #
 read_input
 # The fields of a Bash, Edit, Write or Read line, and the time, from one jq: this runs
 # after every such call. CLEAN is sanitize's first two steps, done there.
-CLEAN='| values | tostring | sub("\n+\\z"; "") | .[0:4000] | gsub("[\n\r\t]"; " ") | gsub("[\u0001-\u001f]"; "")'
-jq_fields EVENT .hook_event_name TS 'now | strftime("%Y-%m-%dT%H:%M:%SZ")' TOOL ".tool_name $CLEAN" \
+CLEAN='? | values | tostring | sub("\n+\\z"; "") | .[0:4000] | gsub("[\n\r\t]"; " ") | gsub("[\u0001-\u001f]"; "")'
+jq_fields EVENT .hook_event_name? TS 'now | strftime("%Y-%m-%dT%H:%M:%SZ")' TOOL ".tool_name $CLEAN" \
   CMD ".tool_input.command $CLEAN" \
-  FILE "[.tool_input | .file_path, .path, .notebook_path | values | select(. != \"\")][0] $CLEAN"
+  FILE "[.tool_input | .file_path?, .path?, .notebook_path? | values | select(. != \"\")][0] $CLEAN"
 [[ -z "$EVENT" ]] && EVENT="unknown"
 [[ -n "$TS" ]] || TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 DIR=$PWD

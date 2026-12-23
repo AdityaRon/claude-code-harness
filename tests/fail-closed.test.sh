@@ -55,7 +55,7 @@ check_deny_no_jq "secret-scanner"       secret-scanner.sh       '{"tool_name":"W
 echo ""
 echo "=== The file guards fail closed when the one jq for their fields fails (expect: deny) ==="
 mkdir -p "$TMP/bin2"; cp -P "$TMP/bin/"* "$TMP/bin2/"
-printf '#!/bin/sh\ncase "$*" in *JQ_FIELDS_OK*) exit 5 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$TMP/bin2/jq"; chmod +x "$TMP/bin2/jq"
+printf '#!/bin/sh\ncase "$*" in *"not one document"*) exit 5 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$TMP/bin2/jq"; chmod +x "$TMP/bin2/jq"
 mkdir -p "$TMP/h2"; cp -R hooks/. "$TMP/h2/"; sed "s#^export PATH=.*#export PATH=\"$TMP/bin2\"#" hooks/lib.sh > "$TMP/h2/lib.sh"
 for h in sensitive-file-guard secret-scanner; do
   out=$(printf '%s' '{"tool_name":"Write","tool_input":{"content":"hello","file_path":"/tmp/x"}}' | bash "$TMP/h2/$h.sh" 2>/dev/null)
