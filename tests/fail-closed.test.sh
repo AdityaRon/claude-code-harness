@@ -53,6 +53,17 @@ check_deny_no_jq "sensitive-file-guard" sensitive-file-guard.sh '{"tool_input":{
 check_deny_no_jq "secret-scanner"       secret-scanner.sh       '{"tool_name":"Write","tool_input":{"content":"hello","file_path":"/tmp/x"}}'
 
 echo ""
+echo "=== The file guards fail closed when the one jq for their fields fails (expect: deny) ==="
+mkdir -p "$TMP/bin2"; cp -P "$TMP/bin/"* "$TMP/bin2/"
+printf '#!/bin/sh\ncase "$*" in *JQ_FIELDS_OK*) exit 5 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$TMP/bin2/jq"; chmod +x "$TMP/bin2/jq"
+mkdir -p "$TMP/h2"; cp -R hooks/. "$TMP/h2/"; sed "s#^export PATH=.*#export PATH=\"$TMP/bin2\"#" hooks/lib.sh > "$TMP/h2/lib.sh"
+for h in sensitive-file-guard secret-scanner; do
+  out=$(printf '%s' '{"tool_name":"Write","tool_input":{"content":"hello","file_path":"/tmp/x"}}' | bash "$TMP/h2/$h.sh" 2>/dev/null)
+  if [[ "$out" == *'"permissionDecision":"deny"'*"could not read this tool call"* ]]; then echo "  OK (deny): $h"; PASS=$((PASS+1))
+  else echo "  FAIL (expected deny): $h  [$out]"; FAIL=$((FAIL+1)); fi
+done
+
+echo ""
 echo "=== Guards fail closed on input jq cannot parse (expect: deny) ==="
 # jq_get swallows a parse error into "" and every guard then reads that as
 # "no command in this payload" and exits 0. A truncated or corrupted payload

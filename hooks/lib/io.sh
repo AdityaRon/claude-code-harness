@@ -84,6 +84,34 @@ jq_get() {
   fi
 }
 
+# Several fields from one jq, for the hooks the dispatcher does not run: each NAME is
+# set to its EXPR as $(jq_get EXPR) would give it, NULs and trailing newlines dropped,
+# "" for one that is absent or errors. Past 5,000 characters (file content) the
+# trailing newlines stay: that regex took 1.7 s on 30,000 of them.
+# Returns 1, with every NAME empty, when jq is missing or cannot read $INPUT.
+jq_fields() {   # NAME EXPR [NAME EXPR]...
+  local prog="" out="" JQ_FIELDS_OK=""
+  while (( $# > 1 )); do
+    printf -v "$1" '%s' ""
+    prog="$prog\"$1=\" + ((try ($2) catch null) // \"\" | tostring | split(\"\\u0000\") | join(\"\")"
+    prog="$prog | (if length < 5000 then sub(\"\\n+\\\\z\"; \"\") else . end) | @sh), "
+    shift 2
+  done
+  out=$(printf '%s\n' "$INPUT" | jq -r "${prog}\"JQ_FIELDS_OK=1\"" 2>/dev/null) || return 1
+  eval "$out"
+  [[ -n "$JQ_FIELDS_OK" ]]
+}
+
+# jq_fields for a guard: no payload at all is no tool call, and passes as before;
+# one whose fields cannot be read is denied, not taken for a call with none.
+jq_fields_or_deny() {   # NAME EXPR [NAME EXPR]...
+  jq_fields "$@" && return 0
+  require_parsable_or_deny
+  [[ -z "$INPUT" ]] && return 0
+  emit_deny "Blocked: the security harness could not read this tool call's fields, and it will not allow a call it cannot inspect. Retry the call."
+  exit 0
+}
+
 # Each Bash guard first asks whether the command names any of its words once " '
 # and \ are out, and most commands name none. cmd_bare sets BARE to that text and
 # word_filter matches ERE against it, case-folded. Under the dispatcher the text
@@ -125,17 +153,27 @@ head_utf8() {
   head -c "$1" | if command -v iconv >/dev/null; then iconv -f UTF-8 -t UTF-8 -c 2>/dev/null; else cat; fi
 }
 
+# head_utf8 200 into NAME, a process only when VALUE is past 200 bytes.
+cut_field() {   # NAME VALUE
+  local LC_ALL=C
+  if (( ${#2} <= 200 )); then printf -v "$1" '%s' "$2"; else printf -v "$1" '%s' "$(printf '%s' "$2" 2>/dev/null | head_utf8 200)"; fi
+}
+
 # One audit line per guard decision. The PostToolUse audit only sees calls that
 # ran, so without this a deny left no record at all. The target is the command,
 # path or URL, never file content: secret-scanner denies on content.
 log_decision() {
-  local target=""
+  local target="" ts="" self=${0##*/}
   [[ -n "${JOINED_PASS:-}" ]] && return 0   # the run that reads the lines joined: the first run logs
+  # The time and the target from one jq.
   command -v jq &>/dev/null && target=$(printf '%s' "$INPUT" 2>/dev/null \
-    | jq -j '.tool_input | .command // .file_path // .path // .notebook_path // .url // .ws.url // ""' 2>/dev/null \
-    | tr '\n\t' '  ' 2>/dev/null | head_utf8 200)
+    | jq -j '(now | strftime("%Y-%m-%dT%H:%M:%SZ ")), (.tool_input
+        | .command // .file_path // .path // .notebook_path // .url // .ws.url // ""
+        | if type == "string" then .[0:200] | gsub("[\n\t]"; " ") else tojson end)' 2>/dev/null)
+  if [[ "$target" == 2*Z\ * ]]; then ts=${target%% *} target=${target#* }; else ts=$(date -u +%Y-%m-%dT%H:%M:%SZ) target=""; fi
+  cut_field target "$target"
   # Under the dispatcher $0 is bash-guards.sh; GUARD_NAME names the guard.
-  log_audit "$(date -u +%Y-%m-%dT%H:%M:%SZ) | GUARD | $1 | ${GUARD_NAME:-$(basename "$0" .sh)} | ${target:-unknown} | $PWD"
+  log_audit "$ts | GUARD | $1 | ${GUARD_NAME:-${self%.sh}} | ${target:-unknown} | $PWD"
 }
 
 # Emit a PreToolUse deny decision with a reason. Safe against quotes/backslashes.
@@ -255,15 +293,15 @@ redact_secrets() {
 log_audit() {
   local line="$1"
   local log
-  log=$(expand_tilde "${CLAUDE_AUDIT_LOG:-$HOME/.claude/logs/audit.log}")
-  local dir
-  dir=$(dirname "$log")
-  mkdir -p "$dir" 2>/dev/null || return 0
+  log=${CLAUDE_AUDIT_LOG:-$HOME/.claude/logs/audit.log}; log=${log/#\~/$HOME}
+  [[ "$log" == */* ]] || log=./$log
+  [[ -d "${log%/*}/" ]] || mkdir -p "${log%/*}" 2>/dev/null || return 0
 
   # Rotate if >10MB
   if [[ -f "$log" ]]; then
     local size
-    size=$(stat -c%s "$log" 2>/dev/null || stat -f%z "$log" 2>/dev/null || echo 0)
+    if [[ "${OSTYPE:-}" == darwin* ]]; then size=$(stat -f%z "$log" 2>/dev/null || stat -c%s "$log" 2>/dev/null || echo 0)
+    else size=$(stat -c%s "$log" 2>/dev/null || stat -f%z "$log" 2>/dev/null || echo 0); fi
     if [[ "$size" -gt 10485760 ]]; then
       for i in 4 3 2 1; do
         [[ -f "${log}.${i}" ]] && mv -f "${log}.${i}" "${log}.$((i+1))" 2>/dev/null
@@ -272,6 +310,8 @@ log_audit() {
     fi
   fi
 
+  # Only a log this call creates: one chmod a file, and never on a device (/dev/null).
+  local new=""; [[ -e "$log" ]] || new=1
   printf '%s\n' "$line" | redact_secrets >> "$log" 2>/dev/null || return 0
-  chmod 600 "$log" 2>/dev/null || true
+  [[ -z "$new" ]] || chmod 600 "$log" 2>/dev/null || true
 }

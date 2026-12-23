@@ -12,6 +12,7 @@ run(){ printf '%s' "$1" | bash "$HOOK" >/dev/null 2>&1; }
 
 echo "=== Bash command is logged ==="
 run '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"git status --short"}}'
+[[ "$(ls -l "$CLAUDE_AUDIT_LOG")" == -rw-------* ]] && pass "the log it creates is 0600" || fail "log mode" "$(ls -l "$CLAUDE_AUDIT_LOG")"
 grep -qF "| Bash | git status --short |" "$CLAUDE_AUDIT_LOG" && pass "bash command logged" || fail "bash command logged" "$(cat "$CLAUDE_AUDIT_LOG")"
 
 echo ""

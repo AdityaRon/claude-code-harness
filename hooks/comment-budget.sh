@@ -19,14 +19,13 @@ if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   #
 
 read_input
 command -v jq &>/dev/null || exit 0     # advisory only; never fail a write
-TOOL=$(jq_get '.tool_name')
+jq_fields TOOL .tool_name FILE .tool_input.file_path OLD .tool_input.old_string NEW '
+  .tool_input | .new_string // .content // .file_text // .file_content'
 
 case "$TOOL" in
   Edit|MultiEdit|Write) ;;
   *) exit 0 ;;
 esac
-
-FILE=$(jq_get '.tool_input.file_path')
 [ -n "$FILE" ] || exit 0
 
 # A repo that ships its own comment-budget.py owns this check for itself.
@@ -71,42 +70,34 @@ longest_run() {
 
 FOUND=""
 
-# check_pair <old_b64> <new_b64> — decodes both sides and flags OLD only when
-# the new run is both over budget and longer than what was already there, so
-# an untouched pre-existing block never fires.
-check_pair() {
-  local old new run_new run_old
-  old=$(printf '%s' "$1" | base64 --decode 2>/dev/null)
-  new=$(printf '%s' "$2" | base64 --decode 2>/dev/null)
-  run_new=$(printf '%s\n' "$new" | longest_run)
-  run_old=$(printf '%s\n' "$old" | longest_run)
-  if [ "$run_new" -gt "$MAX_RUN" ] && [ "$run_new" -gt "$run_old" ]; then
-    FOUND="$run_new"
-  fi
+over_budget() {   # NEW: sets RUN_NEW; no process for text of too few lines to hold a long run
+  local nl=$'\n'
+  [[ "$1" == *"$nl"*"$nl"*"$nl"*"$nl"*"$nl"*"$nl"* ]] || return 1
+  RUN_NEW=$(printf '%s\n' "$1" | longest_run)
+  [ "$RUN_NEW" -gt "$MAX_RUN" ]
 }
+# Flags NEW only when its run is also longer than what was already there, so an
+# untouched pre-existing block never fires.
+longer_than() { [ "$RUN_NEW" -gt "$(printf '%s\n' "$1" | longest_run)" ] && FOUND=$RUN_NEW; }
 
 case "$TOOL" in
   Edit)
-    OLD_B64=$(printf '%s' "$INPUT" | jq -r '(.tool_input.old_string // "") | @base64')
-    NEW_B64=$(printf '%s' "$INPUT" | jq -r '(.tool_input.new_string // "") | @base64')
-    check_pair "$OLD_B64" "$NEW_B64"
+    over_budget "$NEW" && longer_than "$OLD"
     ;;
   Write)
-    NEW_B64=$(printf '%s' "$INPUT" | jq -r '(.tool_input.content // .tool_input.file_text // .tool_input.file_content // "") | @base64')
     # The committed copy is the old side, so re-writing a file whose block was
     # already there stays silent.
-    OLD_B64=$(cd "$(dirname "$FILE")" 2>/dev/null && git show "HEAD:./$(basename "$FILE")" 2>/dev/null | base64 | tr -d '\n')
-    check_pair "$OLD_B64" "$NEW_B64"
+    over_budget "$NEW" \
+      && longer_than "$(cd "$(dirname "$FILE")" 2>/dev/null && git show "HEAD:./$(basename "$FILE")" 2>/dev/null)"
     ;;
   MultiEdit)
-    # NUL/newline-unsafe fields go through base64 first — old_string/new_string
-    # can hold anything, including the tab a bare @tsv would otherwise break on.
-    # Split on "," (never in base64), not tab: read drops an empty first field
-    # when IFS is whitespace, so an empty old_string shifted new into old.
+    # Fields go through base64: old_string and new_string can hold anything. Split
+    # on "," (never in base64), not tab: read drops an empty first field when IFS
+    # is whitespace, so an empty old_string shifted new into old.
     while IFS=, read -r ob nb; do
-      [ -z "$ob$nb" ] && continue
-      check_pair "$ob" "$nb"
-      [ -n "$FOUND" ] && break
+      [ -n "$nb" ] || continue
+      over_budget "$(printf '%s' "$nb" | base64 --decode 2>/dev/null)" \
+        && longer_than "$(printf '%s' "$ob" | base64 --decode 2>/dev/null)" && break
     done < <(exec 2>/dev/null; printf '%s' "$INPUT" | jq -r '.tool_input.edits[]? | [(.old_string // "" | @base64), (.new_string // "" | @base64)] | join(",")')
     ;;
 esac

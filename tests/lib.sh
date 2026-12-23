@@ -14,6 +14,17 @@ results() {  # the Results line, with ", T timed out" when any did; exits with t
   exit "$n"
 }
 
+# A hook's answer from its output, with no process: this runs once a row, and a program
+# start is most of a row's cost on a slow machine. Anything but emit_deny's or
+# emit_ask's one line (or nothing: allow) reads as malformed.
+decision() {   # decision OUTPUT: sets DECISION
+  DECISION=allow
+  [[ -n "$1" ]] || return 0
+  DECISION=malformed
+  [[ "$1" =~ ^\{\"hookSpecificOutput\":\{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"([a-z]+)\",.*\}\}$ ]] && DECISION=${BASH_REMATCH[1]}
+  return 0
+}
+
 # No suite reaches GitHub: install.sh fetches claude-code-skills, so a suite
 # that wants the skills points HARNESS_SKILLS_URL at a local clone itself.
 export HARNESS_SKILLS_URL=/nonexistent/claude-code-skills

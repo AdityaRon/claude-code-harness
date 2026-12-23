@@ -191,7 +191,7 @@ for k in measured jobs_bytes jobs_count transcripts_big transcript_mb jobs_dir; 
   full 0 $((T0 - 7200)) "$k"; check "$H/.claude/harness-checkup.py"
   [[ "$(jobs_from)" == *'"disk-space.py report"'* ]] && pass "a stamp with no $k: disk-space runs" || fail "no $k" "$(jobs_from)"
 done
-full 0 $((T0 - 720)); check "$H/.claude/harness-checkup.py"
+full 0 $(($(date +%s) - 720)); check "$H/.claude/harness-checkup.py"
 [[ "$(jobs_from)" == *'"the disk stamp, measured 12 min ago"'* ]] && pass "a stamp under an hour old gives its age in minutes" || fail "minutes" "$(jobs_from)"
 stamp "$(date +%s)"
 

@@ -87,6 +87,8 @@ check_write "GCP private_key"    deny "{ \"private${ZZ}_key\": \"-----BEGIN${ZZ}
 
 echo ""
 echo "=== NotebookEdit is scanned — M2 (expect: deny) ==="
+nul_out=$(jq -nc --arg n "KEY = \"AKIA${ZZ}Q3EG" --arg m "W7PZJ4XN2KHM\"" '{tool_name:"Write", tool_input:{content:($n + "\u0000" + $m), file_path:"/tmp/x"}}' | bash "$HOOK" 2>/dev/null)
+[[ "$nul_out" == *'"deny"'* ]] && pass "a key with a NUL inside is still a key" || fail "NUL in a key" "$nul_out"
 nb_payload=$(jq -nc --arg n "KEY = \"AKIA${ZZ}Q3EGW7PZJ4XN2KHM\"" '{tool_name:"NotebookEdit", tool_input:{new_source:$n, notebook_path:"/tmp/x.ipynb"}}')
 nb_out=$(printf '%s\n' "$nb_payload" | bash "$HOOK" 2>/dev/null)
 nb_got=$([ -z "$nb_out" ] && echo allow || printf '%s\n' "$nb_out" | jq -r '.hookSpecificOutput.permissionDecision // "allow"')
