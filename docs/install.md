@@ -96,8 +96,8 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
                              each memory index, then week over week from state/spend-weeks/;
                              no network, no prompt text, no dollar amounts
   relocate-clones.sh       ← moves a clone out of ~/Desktop, ~/Documents or ~/Downloads
-  mem-monitor.py           ← macOS: the launchd agent that watches the memory compressor, notifies,
-                             latches and, at 40% of its limit, pauses a session's runaway process
+  mem-monitor.py           ← macOS: the launchd agent that, under memory pressure, pauses a
+                             session's process at half of RAM or more, alerts and latches
   harness-update.sh        ← moves this machine to the newest release
   harness-update.conf      ← with_cli=1 or 0, from --with-cli or --no-cli
   harness-src/             ← harness-update.sh's own clone, made on its first run

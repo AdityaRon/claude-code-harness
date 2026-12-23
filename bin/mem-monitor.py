@@ -6,12 +6,12 @@ A resident launchd agent (install.sh, macOS only; doctor.sh checks it). Every
 kern.memorystatus_vm_pressure_level and hw.memsize in-process with
 sysctlbyname. A poll starts no process.
 
-Under pressure (level 2, warning, or more) it finds the largest process by
-footprint (proc_pid_rusage, in-process; compressed pages included). When that
-process belongs to a confirmed Claude Code session and holds half of RAM or more,
-it stops it with SIGSTOP and shows an alert that stays until dismissed, naming
-kill -CONT and kill, and writes state/kill-latch/<session id>, which
-hooks/tcc-check.sh and hooks/git-guard.sh read. Anything else is left alone, with
+Under pressure (level 2, warning, or more) it finds the processes whose footprint
+(proc_pid_rusage, in-process; compressed pages included) is half of RAM or more.
+One that belongs to a confirmed Claude Code session it stops with SIGSTOP. It shows
+one alert a session, naming each with kill -CONT and kill, which stays until
+dismissed, and writes state/kill-latch/<session id>, which hooks/tcc-check.sh and
+hooks/git-guard.sh read. Anything else is left alone, with
 no alert: pressure is routine on an 8 GiB Mac, and the largest process then is an
 app (2026-12-20: 15 alerts, all at warning, 14 naming the Claude app or Chrome).
 The 2026-12-19 runaway, a mutant reading /dev/zero, was a session's own process.
@@ -54,6 +54,7 @@ HALF = 0.5     # of RAM (hw.memsize): a confirmed session's process this large i
 GAUGES = ('pressure', 'memsize')   # what a poll needs; the compressor's are for --bench
 SLOW, FAST, STATUS_EVERY = 5.0, 1.0, 30.0
 LATCH_TTL = 6 * 3600
+ALERTS_KEPT = 5
 SID_RE = re.compile(r'^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$')
 STATUS_RE = re.compile(r'^[A-Za-z_-]{1,32}$')
 CONTRACT_FIELDS = ('sessionId', 'name', 'cwd', 'status')
@@ -319,6 +320,8 @@ class Monitor(object):
         self.notified = set()    # (pid, session id) told this episode
         self.latched = set()     # (pid, start, session id) latched this episode
         self.stopped = set()     # (pid, start) stopped once: never again
+        self.paused = {}         # session id -> the Procs paused this episode
+        self.alerts = {}         # session id -> the alert on screen for them
         self.episode = False
         self.children = []
         self.pause_on = True
@@ -551,20 +554,22 @@ class Monitor(object):
             log('notify.sh failed: %s' % e)
 
     def alert(self, title, msg):
-        """An alert that stays until dismissed. Not waited for."""
+        """An alert that stays until dismissed. Not waited for: its process, or None."""
         if self.o['dry_run']:
             log('ALERT %s | %s' % (title, msg))
-            return
+            return None
         if DARWIN:
             cmd = ['osascript', '-e', 'on run argv',
                    '-e', 'display alert (item 1 of argv) message (item 2 of argv) as critical', '-e', 'end run', title, msg]
         else:
             cmd = ['notify-send', '-u', 'critical', '--', title, msg]
         try:
-            self.children.append(subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                                  stderr=subprocess.DEVNULL))
+            c = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as e:
             log('alert failed: %s' % e)
+            return None
+        self.children.append(c)
+        return c
 
     def save(self, path, text):
         """A state write that cannot stop the alert it follows: a failure is logged."""
@@ -579,57 +584,95 @@ class Monitor(object):
                                                 one_line(text, 600)))
 
     def last_alert(self, now, sid, text):
-        """For tcc-check.sh, which quotes it only to the session it names."""
-        self.save(os.path.join(self.state, 'mem-monitor', 'last-alert'), '%d\n%s\n%s\n' % (now, sid or '-', one_line(text, 600)))
+        """The newest ALERTS_KEPT alerts, newest first, three lines each. For tcc-check.sh,
+        which quotes the newest that names its own session."""
+        path = os.path.join(self.state, 'mem-monitor', 'last-alert')
+        old = (read_small(path) or b'').decode('utf-8', 'replace').split('\n')[:3 * (ALERTS_KEPT - 1)]
+        old = old[:len(old) // 3 * 3]
+        self.save(path, '\n'.join(['%d' % now, sid or '-', one_line(text, 600)] + old) + '\n')
+
+    def pause(self, p):
+        """SIGSTOP P. False when it is not paused: the setting, a process never to stop, a refusal."""
+        if not self.pause_on or not self.safe_to_stop(p):
+            return False
+        try:
+            os.kill(p.pid, signal.SIGSTOP)
+        except OSError as e:
+            log('SIGSTOP %d failed: %s' % (p.pid, e))
+            return False
+        self.stopped.add((p.pid, p.start))
+        return True
+
+    def tell_paused(self, sid, new, owner, limit, now):
+        """One alert for each session: a later pause in the episode closes the alert on screen
+        and shows one naming every process still paused."""
+        still = [p for p in self.paused.get(sid, []) if (self.os.identity(p.pid) or (0, 0, None))[2] == p.start]
+        all_ = self.paused[sid] = still + new
+        n = max(40, 120 // len(all_))
+        cmds = [one_line(' '.join(p.argv or []) or p.exe or '?', n) for p in all_]
+        pids = ' '.join(str(p.pid) for p in all_)
+        if len(all_) == 1:
+            msg = ('Paused pid %s (%s, %s) with SIGSTOP: it held %.1f GiB, %s. Resume it: kill -CONT %s. '
+                   'End it: kill %s. If it is ended, its output is incomplete: discard it.') % (
+                       pids, cmds[0], owner, all_[0].fp / GIB, limit, pids, pids)
+        else:
+            msg = ('Paused %d processes of %s with SIGSTOP, each holding %s. Resume them: kill -CONT %s. '
+                   'End them: kill %s. If one is ended, its output is incomplete: discard it. %s') % (
+                       len(all_), owner, limit, pids, pids,
+                       '; '.join('pid %d, %.1f GiB: %s' % (p.pid, p.fp / GIB, c) for p, c in zip(all_, cmds)))
+        log('PAUSED ' + msg)
+        shown = self.alerts.pop(sid, None)
+        if shown is not None and shown.poll() is None:
+            shown.terminate()
+        self.alerts[sid] = self.alert('Claude Code harness: process paused', msg)
+        for p in new:
+            self.notified.add((p.pid, sid))
+            self.latched.add((p.pid, p.start, sid))
+        self.last_alert(now, sid, msg)
+        self.latch(sid, msg, now)
 
     def act(self, g, now):
+        """Every process at half of RAM or more, largest first, but one paused already: it keeps
+        its memory, so looking only at the largest would hide the next behind it."""
         procs = self.processes()
-        cand = [p for p in procs.values() if p.pid != os.getpid()]
-        if not cand:
-            return
-        top = max(cand, key=lambda p: p.fp)
-        if top.fp < g['memsize'] * HALF:
+        big = [p for p in procs.values() if p.pid != os.getpid() and p.fp >= g['memsize'] * HALF
+               and (p.pid, p.start) not in self.stopped]
+        if not big:
             return
         sess, _ = self.sessions()
-        named, sid, _ = self.attribute(top, procs, sess)
-        if not sid:
-            return
         live = {s['sid']: s for s in sess.values()}
-        s = live.get(sid) or self.status_copy(sid)
-        owner = 'session %s (%s)' % ((s and s['name']) or sid[:8], sid[:8])
-        cmd = one_line(' '.join(top.argv or []) or top.exe or '?', 120)
-        ram = '%.1f GiB, at least half of the %.0f GiB of RAM, under memory pressure %s' % (
-            top.fp / GIB, g['memsize'] / GIB, PRESSURE.get(g['pressure'], g['pressure']))
-        text = 'Memory: pid %d holds %s. %s, %s. To end it: kill %d' % (top.pid, ram, cmd, owner, top.pid)
-        # The pause first: at 8 GiB/s a notification's 300 ms is 2.4 GiB.
-        key = (top.pid, top.start)
-        if key in self.stopped:
-            return   # paused already: it keeps its memory, and its alert stays up
-        if self.pause_on and key not in self.stopped and self.safe_to_stop(top):
-            try:
-                os.kill(top.pid, signal.SIGSTOP)
-            except OSError as e:
-                log('SIGSTOP %d failed: %s' % (top.pid, e))
+        limit = 'at least half of the %.0f GiB of RAM, under memory pressure %s' % (
+            g['memsize'] / GIB, PRESSURE.get(g['pressure'], g['pressure']))
+        paused, left = {}, []
+        # The pauses first: at 8 GiB/s a notification's 300 ms is 2.4 GiB.
+        for p in sorted(big, key=lambda p: -p.fp):
+            _, sid, _ = self.attribute(p, procs, sess)
+            if not sid:
+                continue
+            if self.pause(p):
+                paused.setdefault(sid, []).append(p)
             else:
-                self.stopped.add(key)
-                msg = ('Paused pid %d (%s, %s) with SIGSTOP: it held %s. Resume it: kill -CONT %d. '
-                       'End it: kill %d.') % (top.pid, cmd, owner, ram, top.pid, top.pid)
-                log('PAUSED ' + msg)
-                self.alert('Claude Code harness: process paused', msg)
-                self.notified.add((top.pid, sid))
-                self.latched.add(key + (sid,))
-                self.last_alert(now, sid, msg)
-                self.latch(sid, msg, now)
-                return
-        if (top.pid, sid) not in self.notified:
-            log('ALERTED ' + text)
-            self.notify(text, s and s['cwd'])
-            self.notified.add((top.pid, sid))
-            self.last_alert(now, sid, text)
-        if key + (sid,) not in self.latched:
-            self.latched.add(key + (sid,))
-            log('LATCHED %s for pid %d' % (sid, top.pid))
-            self.latch(sid, text, now)
+                left.append((p, sid))
+
+        def named(sid):
+            s = live.get(sid) or self.status_copy(sid)
+            return s, 'session %s (%s)' % (s['name'] or sid[:8], sid[:8])
+        for sid, new in paused.items():
+            self.tell_paused(sid, new, named(sid)[1], limit, now)
+        for p, sid in left:
+            s, owner = named(sid)
+            cmd = one_line(' '.join(p.argv or []) or p.exe or '?', 120)
+            text = 'Memory: pid %d holds %.1f GiB, %s. %s, %s. To end it: kill %d. Its output is then incomplete: discard it.' % (
+                p.pid, p.fp / GIB, limit, cmd, owner, p.pid)
+            if (p.pid, sid) not in self.notified:
+                log('ALERTED ' + text)
+                self.notify(text, s['cwd'])
+                self.notified.add((p.pid, sid))
+                self.last_alert(now, sid, text)
+            if (p.pid, p.start, sid) not in self.latched:
+                self.latched.add((p.pid, p.start, sid))
+                log('LATCHED %s for pid %d' % (sid, p.pid))
+                self.latch(sid, text, now)
 
     def poll(self, now):
         """True while under pressure, when the next poll comes sooner."""
@@ -644,6 +687,8 @@ class Monitor(object):
             self.episode = False
             self.notified.clear()
             self.latched.clear()
+            self.paused.clear()
+            self.alerts.clear()
         return self.episode
 
     def reap(self):

@@ -48,22 +48,24 @@ if [[ -n "$KL_ANY$KL_137" ]] && command -v jq &>/dev/null; then
             && mv -f "$KL_LATCH.$$" "$KL_LATCH"; } 2>/dev/null || rm -f "$KL_LATCH.$$" 2>/dev/null
       fi
       [[ -n "$KL_ARMED$KAG" ]] || { printf 'armed\n' >> "$KL_LATCH"; } 2>/dev/null
-      # The monitor's last alert, when the latch is not its own: at most an hour
-      # old, and only when it names this session.
+      # The monitor's last alert to this session (newest first, three lines each), when the latch is not its own: at most an hour
+      # old.
       KL_LAST="" KL_LAT="" KL_LSID=""
       if [[ "$KL_WHO" != mem-monitor* && -f "$KL_STATE/mem-monitor/last-alert" ]]; then
-        { IFS= read -r KL_LAT; IFS= read -r KL_LSID; IFS= read -r KL_LAST; } 2>/dev/null < "$KL_STATE/mem-monitor/last-alert"
+        while IFS= read -r KL_LAT && IFS= read -r KL_LSID && IFS= read -r KL_LAST; do
+          [[ "$KL_LSID" == "$KSID" ]] && break
+        done 2>/dev/null < "$KL_STATE/mem-monitor/last-alert"
         [[ "$KL_LSID" == "$KSID" && "$KL_LAT" =~ ^[0-9]+$ && "$KL_NOW" =~ ^[0-9]+$ ]] && (( KL_NOW - KL_LAT < 3600 )) || KL_LAST=""
       fi
       {
         if [[ "$KX" == true ]]; then
           echo "memory-stop: this command was ended by SIGKILL (Exit code 137), which is how macOS and Linux end a process when memory runs out."
         elif [[ "$KL_WHO" == mem-monitor* ]]; then
-          echo "memory-stop: mem-monitor found a process in this session's work holding more than half of what the memory compressor holds."
+          echo "memory-stop: mem-monitor found a process in this session's work holding at least half of RAM, under memory pressure."
         else
           echo "memory-stop: an earlier command in this session was ended by SIGKILL ($KL_TEXT; $KL_WHO)."
         fi
-        echo "Do not re-run the command, its tests or mutants, and do not commit, push or merge: git-guard denies git commit, git push and gh pr merge while $KL_LATCH exists. End the turn now and report to the user what was running and what was killed or paused."
+        echo "Do not re-run the command, its tests or mutants, and do not commit, push or merge: git-guard denies git commit, git push and gh pr merge while $KL_LATCH exists. If a process was ended, its output is incomplete. Discard it. End the turn now and report to the user what was running and what was killed or paused."
         [[ "$KL_WHO" == mem-monitor* && -n "$KL_TEXT" ]] && echo "mem-monitor's alert: $KL_TEXT"
         [[ -n "$KL_LAST" ]] && echo "mem-monitor's last alert ($(( (KL_NOW - KL_LAT) / 60 )) min ago): $KL_LAST"
         echo "The latch lifts at the user's next prompt, or expires 6 h after it was written."

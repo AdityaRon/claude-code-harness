@@ -13,6 +13,7 @@
   closes: `disk-space.py clone PATH` lists both, and its
   `--apply` deletes them. It keeps a linked worktree: `git worktree remove` that,
   and `disk-space.py bazel --sweep` lists its output base after. Not `rm -rf`.
+- Search a commit with `git grep -I`, and `-F` or `-P` over `-E`.
 - Old transcripts move with `disk-space.py transcripts`, not `mv`.
 - Write memory files with Write or Edit, never a shell redirect or heredoc: only the
   file tools get the CLI's `modified` stamp and memory-lint.

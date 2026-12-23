@@ -694,6 +694,9 @@ OUT=$(ds bazel --root "$PB" --json)
 bu() { jqr "$OUT" ".bases[] | select(.name == \"$1\") | .users"; }
 [ "$(bu $P6)" = "pid $P6PID's working folder is inside" ] && [ "$(bu $P7)" = "pid $P7PID's command line names it" ] \
   && pass "a base a process works in, or whose path a command line names, is in use, whatever server.pid.txt says" || fail "base users" "$(bu $P6) / $(bu $P7)"
+OUT=$(bash -c 'python3 "$1" bazel --sweep --root "$2" --json; exit $?' "names $PB/$P3" "$DS" "$PB")
+[ "$(jqr "$OUT" '[.targets[].name] | join(" ")')" = $P3 ] \
+  && pass "the shell that ran it names the base: that is no use of it (P7, an unrelated process, is above)" || fail "caller names the base" "$(jqr "$OUT" ".bases[] | select(.name == \"$P3\") | .users")"
 CMD=$(python3 "$HOME/.claude/disk-space.py" bazel --sweep --root "$PB" | sed -n 's/^To delete exactly these: //p')
 RP=$(rule_prefix "bazel --sweep --apply")
 [[ -n "$RP" && "$CMD" == "$RP $SD "* ]] && pass "installed, the sweep command is one the ask rule names: $RP" || fail "sweep rule prefix" "rule=$RP cmd=$CMD"

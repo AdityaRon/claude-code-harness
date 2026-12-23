@@ -281,6 +281,21 @@ def processes():
     return procs
 
 
+def own_pids():
+    """This process and its ancestors: the shells and session that ran this command, whose command
+    lines may name what it was asked about. This process alone when ps fails."""
+    pid, own = os.getpid(), {os.getpid()}
+    try:
+        p = subprocess.run(["ps", "-ax", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=60)
+        up = dict(ln.split() for ln in p.stdout.splitlines() if len(ln.split()) == 2)
+    except (OSError, subprocess.SubprocessError):
+        return own
+    while str(pid) in up and int(up[str(pid)]) > 1 and int(up[str(pid)]) not in own:
+        pid = int(up[str(pid)])
+        own.add(pid)
+    return own
+
+
 def spellings(path):
     """The ways a command line may name PATH: as given, resolved, and without macOS's /private."""
     s = {path, os.path.realpath(path)}
@@ -312,7 +327,7 @@ def server_state(base, procs, named=None):
 
 def base_users(base, cwds, procs):
     """Why a process may be using output base BASE, whatever server.pid.txt says: a working folder
-    inside it, or a command line naming it. None when neither; a reason too when lsof or ps failed."""
+    inside it, or a command line naming it, other than own_pids's. None when neither; a reason too when lsof or ps failed."""
     if cwds is None or procs is None:
         return "process working folders or command lines unknown"
     real = os.path.realpath(base)
@@ -320,8 +335,10 @@ def base_users(base, cwds, procs):
         if inside(cwd, real):
             return "pid %d's working folder is inside" % pid
     names = spellings(base)
-    for pid, cmd in procs.items():
-        if pid != os.getpid() and any(n in cmd for n in names):
+    hits = [pid for pid, cmd in procs.items() if any(n in cmd for n in names)]
+    own = own_pids() if hits else ()
+    for pid in hits:
+        if pid not in own:
             return "pid %d's command line names it" % pid
     return None
 
