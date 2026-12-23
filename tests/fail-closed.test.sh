@@ -63,6 +63,11 @@ for h in sensitive-file-guard secret-scanner; do
   else echo "  FAIL (expected deny): $h  [$out]"; FAIL=$((FAIL+1)); fi
 done
 
+# The byte that separates the fields, in a path: it would shift them, so /x/a would be judged.
+out=$(printf '%s' '{"tool_name":"Read","tool_input":{"file_path":"/x/a\u0001.env"}}' | bash hooks/sensitive-file-guard.sh 2>/dev/null)
+if [[ "$out" == *'"permissionDecision":"deny"'*"could not read this tool call"* ]]; then echo "  OK (deny): the separator byte in a path"; PASS=$((PASS+1))
+else echo "  FAIL (expected deny): the separator byte in a path  [$out]"; FAIL=$((FAIL+1)); fi
+
 echo ""
 echo "=== Guards fail closed on input jq cannot parse (expect: deny) ==="
 # jq_get swallows a parse error into "" and every guard then reads that as
