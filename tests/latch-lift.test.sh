@@ -40,6 +40,8 @@ kept "a monitor latch no hook has told the model of: kept for this turn" "$KL/p2
 # The arming step is the telling: stdout is the model's context.
 [[ "$OUT" == "memory-stop: mem-monitor found a process in this session's work"*"(2026-12-19T00:47:00-0800)"* ]] \
   && pass "and the prompt that arms it tells the model, on stdout" || fail "armed untold" "[$OUT]"
+[[ "$OUT" == *"holding at least half of RAM, under memory pressure"*"its output is incomplete. Discard it."* ]] \
+  && pass "and names today's rule, and that a partial output is not a result" || fail "latch text" "$OUT"
 [[ "$OUT" == *"do not commit, push or merge this turn: git-guard denies"*"$KL/p2 exists"* && "$OUT" == *"mem-monitor's alert: Memory: pid 45288"* \
    && "$OUT" == *"lifts at the user's next prompt"* && "$OUT" == *$'\nrc=0' ]] \
   && pass "with what not to do, the latch, the monitor's alert, and exit 0" || fail "notice text" "[$OUT]"

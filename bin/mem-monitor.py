@@ -208,6 +208,9 @@ class DarwinOS(object):
         return (int.from_bytes(raw[16:20], sys.byteorder), int.from_bytes(raw[20:24], sys.byteorder),
                 int.from_bytes(raw[120:128], sys.byteorder))
 
+    def is_stopped(self, pid):
+        return self.bsdinfo(pid) is not None and int.from_bytes(self.bsd.raw[4:8], sys.byteorder) == 4   # SSTOP
+
     def footprint(self, pid):
         if self.lib.proc_pid_rusage(pid, 0, self.ru) != 0:   # RUSAGE_INFO_V0
             return None
@@ -299,6 +302,10 @@ class LinuxOS(object):
         except OSError:
             return ''
 
+    def is_stopped(self, pid):
+        raw = read_small('/proc/%d/stat' % pid, 4096) or b''
+        return raw.rsplit(b')', 1)[-1].split()[:1] == [b'T']
+
     def identity(self, pid):
         raw = read_small('/proc/%d/stat' % pid, 4096)
         if raw is None:
@@ -317,11 +324,11 @@ class Monitor(object):
         self.os = DarwinOS() if DARWIN else LinuxOS()
         self.state = opts['state']
         self.boot = opts['boot_id'] or self.os.boot_id() or '-'
-        self.notified = set()    # (pid, session id) told this episode
-        self.latched = set()     # (pid, start, session id) latched this episode
+        self.told = set()        # (pid, start, session id) not paused, and told this episode
         self.stopped = set()     # (pid, start) stopped once: never again
         self.paused = {}         # session id -> the Procs paused this episode
         self.alerts = {}         # session id -> the alert on screen for them
+        self.paused_text, self.left_text = {}, {}   # session id -> its latch's two parts
         self.episode = False
         self.children = []
         self.pause_on = True
@@ -606,7 +613,8 @@ class Monitor(object):
     def tell_paused(self, sid, new, owner, limit, now):
         """One alert for each session: a later pause in the episode closes the alert on screen
         and shows one naming every process still paused."""
-        still = [p for p in self.paused.get(sid, []) if (self.os.identity(p.pid) or (0, 0, None))[2] == p.start]
+        still = [p for p in self.paused.get(sid, [])
+                 if (self.os.identity(p.pid) or (0, 0, None))[2] == p.start and self.os.is_stopped(p.pid)]
         all_ = self.paused[sid] = still + new
         n = max(40, 120 // len(all_))
         cmds = [one_line(' '.join(p.argv or []) or p.exe or '?', n) for p in all_]
@@ -625,11 +633,9 @@ class Monitor(object):
         if shown is not None and shown.poll() is None:
             shown.terminate()
         self.alerts[sid] = self.alert('Claude Code harness: process paused', msg)
-        for p in new:
-            self.notified.add((p.pid, sid))
-            self.latched.add((p.pid, p.start, sid))
         self.last_alert(now, sid, msg)
-        self.latch(sid, msg, now)
+        self.paused_text[sid] = msg
+        self.latch_all(sid, now)
 
     def act(self, g, now):
         """Every process at half of RAM or more, largest first, but one paused already: it keeps
@@ -643,7 +649,7 @@ class Monitor(object):
         live = {s['sid']: s for s in sess.values()}
         limit = 'at least half of the %.0f GiB of RAM, under memory pressure %s' % (
             g['memsize'] / GIB, PRESSURE.get(g['pressure'], g['pressure']))
-        paused, left = {}, []
+        paused, left = {}, {}
         # The pauses first: at 8 GiB/s a notification's 300 ms is 2.4 GiB.
         for p in sorted(big, key=lambda p: -p.fp):
             _, sid, _ = self.attribute(p, procs, sess)
@@ -652,27 +658,40 @@ class Monitor(object):
             if self.pause(p):
                 paused.setdefault(sid, []).append(p)
             else:
-                left.append((p, sid))
+                left.setdefault(sid, []).append(p)
 
         def named(sid):
             s = live.get(sid) or self.status_copy(sid)
             return s, 'session %s (%s)' % (s['name'] or sid[:8], sid[:8])
         for sid, new in paused.items():
             self.tell_paused(sid, new, named(sid)[1], limit, now)
-        for p, sid in left:
-            s, owner = named(sid)
-            cmd = one_line(' '.join(p.argv or []) or p.exe or '?', 120)
-            text = 'Memory: pid %d holds %.1f GiB, %s. %s, %s. To end it: kill %d. Its output is then incomplete: discard it.' % (
-                p.pid, p.fp / GIB, limit, cmd, owner, p.pid)
-            if (p.pid, sid) not in self.notified:
-                log('ALERTED ' + text)
-                self.notify(text, s['cwd'])
-                self.notified.add((p.pid, sid))
-                self.last_alert(now, sid, text)
-            if (p.pid, p.start, sid) not in self.latched:
-                self.latched.add((p.pid, p.start, sid))
-                log('LATCHED %s for pid %d' % (sid, p.pid))
-                self.latch(sid, text, now)
+        for sid, ps in left.items():
+            if any((p.pid, p.start, sid) not in self.told for p in ps):
+                self.tell_left(sid, ps, named(sid), limit, now)
+
+    def tell_left(self, sid, ps, named, limit, now):
+        """One notification for a session's processes that were not paused."""
+        s, owner = named
+        pids = ' '.join(str(p.pid) for p in ps)
+        cmds = [one_line(' '.join(p.argv or []) or p.exe or '?', max(40, 120 // len(ps))) for p in ps]
+        if len(ps) == 1:
+            text = 'Memory: pid %s holds %.1f GiB, %s. %s, %s. To end it: kill %s. Its output is then incomplete: discard it.' % (
+                pids, ps[0].fp / GIB, limit, cmds[0], owner, pids)
+        else:
+            text = ('Memory: %d processes of %s, each holding %s. To end them: kill %s. '
+                    'Their output is then incomplete: discard it. %s') % (
+                        len(ps), owner, limit, pids,
+                        '; '.join('pid %d, %.1f GiB: %s' % (p.pid, p.fp / GIB, c) for p, c in zip(ps, cmds)))
+        log('ALERTED ' + text)
+        self.notify(text, s['cwd'])
+        self.told.update((p.pid, p.start, sid) for p in ps)
+        self.last_alert(now, sid, text)
+        self.left_text[sid] = text
+        self.latch_all(sid, now)
+
+    def latch_all(self, sid, now):
+        """The session's latch: what is paused, then what is not. The model is quoted only this."""
+        self.latch(sid, ' '.join(t for t in (self.paused_text.get(sid), self.left_text.get(sid)) if t), now)
 
     def poll(self, now):
         """True while under pressure, when the next poll comes sooner."""
@@ -685,10 +704,8 @@ class Monitor(object):
             self.act(g, now)
         elif self.episode:
             self.episode = False
-            self.notified.clear()
-            self.latched.clear()
-            self.paused.clear()
-            self.alerts.clear()
+            for d in (self.told, self.paused, self.alerts, self.paused_text, self.left_text):
+                d.clear()
         return self.episode
 
     def reap(self):

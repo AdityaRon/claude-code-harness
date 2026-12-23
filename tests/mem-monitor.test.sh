@@ -272,6 +272,49 @@ sys.stdout.write('%s %s\n' % ('closed', 'open' if kids[1].poll() is None else 's
 kids[1].kill()
 PY
 )"
+# A resumed process is the user's to keep: the next alert neither names it nor offers to end it.
+kill -CONT "$ONE" "$TWO" 2>/dev/null; rm -f "$S/kill-latch/"*
+two9 1000000000
+( bounded 30 python3 "$MM" --state "$S" --sessions "$SS" --hooks hooks --gauges "$G" --procs "$P" \
+    --boot-id BOOT2 --dry-run --polls 8 --sleep 0.5 > "$TMP/two.log" 2>&1 ) & MPID=$!
+for _ in $(seq 40); do stopped "$ONE" && break; sleep 0.1; done
+kill -CONT "$ONE"; two9 50000000000; wait "$MPID"
+has "one resumed before the second pause: the new alert names the second alone" "End it: kill $TWO." "$(grep ' ALERT ' "$TMP/two.log" | tail -1)"
+lacks "and does not name the resumed one" "$ONE" "$(grep ' ALERT ' "$TMP/two.log" | tail -1)"
+stopped "$ONE" && fail "the resumed one is left running" "stopped" || pass "the resumed one is left running"
+kill -CONT "$TWO" 2>/dev/null; rm -f "$S/kill-latch/"*
+two9 50000000000
+OUT=$(CLAUDE_MEM_MONITOR_PAUSE=off mon)
+eq "pause off, two large: one notification" 1 "$(grep -c 'NOTIFY' <<<"$OUT")"
+has "and the latch names both" "kill $ONE $TWO" "$(line "$S/kill-latch/S9" 3)"
+# One paused, one refused (a start time that is not its own): the latch says both.
+rm -f "$S/kill-latch/"*; under9 "$ONE"
+printf '%s\t9200011\t50000000000\tpython3\t-\tpython3 -m pytest tests/second\t1\n' "$TWO" >> "$P"
+mon >/dev/null
+L=$(line "$S/kill-latch/S9" 3)
+has "one paused, one not: the latch keeps how to resume the paused one" "kill -CONT $ONE" "$L"
+has "and names the other" "Memory: pid $TWO" "$L"
+kill -CONT "$ONE" 2>/dev/null; rm -f "$S/kill-latch/"*
+# Two sessions in one poll: an alert and a latch each.
+sess 9200005 S10 busy "other" "$TMP/w10"
+under9 "$ONE"; printf '%s\n' $'9200005\t1\t900000000\tclaude\t-\tclaude' >> "$P"
+printf '%s\t9200005\t50000000000\tpython3\tS10\tpython3 -m pytest tests/second\t-\n' "$TWO" >> "$P"
+kill -KILL "$TWO" 2>/dev/null; STUB=""; stub S10; STWO=$STUB; sed -i.bak "s/^$TWO"$'\t'"/$STWO"$'\t'"/" "$P"
+OUT=$(mon)
+eq "two sessions: an alert each" 2 "$(grep -c ' ALERT ' <<<"$OUT")"
+has "S9's latch names its own" "kill -CONT $ONE" "$(line "$S/kill-latch/S9" 3)"
+has "S10's names its own" "kill -CONT $STWO" "$(line "$S/kill-latch/S10" 3)"
+kill -KILL "$STWO" 2>/dev/null; rm -f "$SS/9200005.json"
+eq "an episode's end forgets its alerts: a later one closes none of them" "0 0" "$(python3 - "$MM" "$TMP/five" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('mm', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+mon = m.Monitor({'state': sys.argv[2], 'boot_id': 'B'})
+mon.episode = True; mon.paused['S'] = [1]; mon.alerts['S'] = 1
+mon.gauges = lambda: {'pressure': 1, 'memsize': 1}
+mon.poll(0)
+print(len(mon.paused), len(mon.alerts))
+PY
+)"
 kill -KILL "$ONE" "$TWO" 2>/dev/null
 rm -f "$S/kill-latch/"*
 # Not stopped; a stub stopped in error is resumed, so the next case starts clean.
