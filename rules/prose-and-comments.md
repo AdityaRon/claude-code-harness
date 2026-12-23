@@ -10,7 +10,7 @@ comments, reports.
 
 ## Voice
 
-- No em dashes, no tidy aphorisms; they are what read as machine-written.
+- No em dashes, no tidy aphorisms: they read as machine-written.
 - Humble and kind, and more respectful than a terse draft defaults to. Ask rather
   than assert where the reader may know better.
 - Never characterise the reader or their workload.
@@ -22,5 +22,4 @@ comments, reports.
 - A non-technical reader gets a different message, not a preface. Say what they
   must do or decide.
 - Keep measured numbers separate from inferred ones.
-- Every number carries its source in the sentence that claims it. Expect *"where
-  did you measure this?"*
+- Every number carries its source in the sentence that claims it.
