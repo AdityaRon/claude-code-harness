@@ -671,7 +671,7 @@ check "git \$X inside a commit message"      allow 'git commit -m "run git $X la
 check "git \$X inside an echo"               allow 'echo "git $X"'
 check "a repo made in the same call"     deny  "git init NEW && git -C NEW add -A"
 R=$(jq -nc '{tool_input:{command:"cd NEW && git init && git add -A"}}' | bash "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
-if [[ "$R" == *"run git init on its own first, then add in a second call"*"with the Write tool"* ]]; then echo "  OK: the reason says to init first, in its own call"; PASS=$((PASS+1))
+if [[ "$R" == *"run git init on its own first, then that \`git -C\` in a second call"*"with the Write tool"* ]]; then echo "  OK: the reason says to init first, in its own call"; PASS=$((PASS+1))
 else echo "  FAIL: init reason  [$R]"; FAIL=$((FAIL+1)); fi
 check "a code span in a heredoc, git first"  allow $'git status; cat > notes.md <<\'EOF\'\nthe check (`git` in a compound form, `bash` running a script)\nEOF'
 check "a code span in a heredoc, git after"  allow $'cat > notes.md <<\'EOF\'\nthe check (`git` in a compound form)\nEOF\ngit status'
