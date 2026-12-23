@@ -10,13 +10,13 @@
 [[ "$INPUT" =~ \.(js|mjs|cjs|jsx|ts|mts|cts|tsx)\" || "$INPUT" =~ (plugin|hooks)\.json\" ]] || exit 0
 
 if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   # dirname "$0", with no process
-export INPUT
 require_jq_or_deny
 require_parsable_or_deny
 
 FILE=$(expand_tilde "$(jq_get '.tool_input.file_path')")
 [[ -z "$FILE" ]] && exit 0
 case "$FILE" in /*) ;; *) FILE="$PWD/$FILE" ;; esac
+path_length_or_deny "$FILE"
 
 # The mod is the nearest directory above the file with a manifest. None yet:
 # nothing can load, and the manifest's own write will be reviewed instead.
@@ -32,7 +32,11 @@ CLAUDE_BIN=${CLAUDE_MOD_GATE_CLI:-$(command -v claude)}
 [[ -z "$CLAUDE_BIN" ]] && exit 0
 
 # Review the mod as it will be after this write, in a scratch copy.
-WORK=$(mktemp -d) || exit 0
+unwritten() {
+  emit_ask "This mod file could not be reviewed: the write could not be made in a scratch copy of the mod (a linked folder, a full disk, or no temporary folder). Read the change before allowing it."
+  exit 0
+}
+WORK=$(mktemp -d) || unwritten
 trap 'rm -rf "$WORK"' EXIT
 # node_modules and .git are not the mod's code, and copying them cost ~0.3 s.
 if command -v rsync >/dev/null; then rsync -a --exclude node_modules --exclude .git "$ROOT/" "$WORK/" 2>/dev/null
@@ -40,14 +44,17 @@ else cp -R "$ROOT/." "$WORK/" 2>/dev/null; fi
 REL="${FILE#"$ROOT"/}"
 TARGET="$WORK/$REL"
 mkdir -p "$(dirname "$TARGET")"
+# A link would take the write out of the copy: a linked file is copied, a linked folder is not reviewed.
+[[ "$(cd "${TARGET%/*}" 2>/dev/null && pwd -P)/" == "$(cd "$WORK" && pwd -P)/"* ]] || unwritten
+if [[ -L "$TARGET" ]]; then rm -f "$TARGET"; cp "$FILE" "$TARGET" 2>/dev/null; fi
 TOOL=$(jq_get '.tool_name')
 case "$TOOL" in
   Write)
-    printf '%s' "$INPUT" | jq -j '.tool_input.content // .tool_input.file_text // .tool_input.file_content // ""' > "$TARGET" ;;
+    printf '%s' "$INPUT" | jq -j '.tool_input.content // .tool_input.file_text // .tool_input.file_content // ""' > "$TARGET" || unwritten ;;
   Edit|MultiEdit)
     [[ -f "$TARGET" ]] || : > "$TARGET"
     # Literal replacement: split/join, never a regex built from Claude's text.
-    jq -Rsj --argjson in "$INPUT" '
+    jq -Rsj --slurpfile in <(printf '%s' "$INPUT" 2>/dev/null) '
       def apply($o; $n; $all):
         if $o == "" then . else
           split($o) as $p
@@ -55,9 +62,9 @@ case "$TOOL" in
             elif $all then $p | join($n)
             else $p[0] + $n + ($p[1:] | join($o)) end
         end;
-      reduce ($in.tool_input | if .edits then .edits[] else . end) as $e
+      reduce ($in[0].tool_input | if .edits then .edits[] else . end) as $e
         (.; apply($e.old_string // ""; $e.new_string // ""; $e.replace_all // false))
-    ' "$TARGET" > "$TARGET.new" 2>/dev/null && mv "$TARGET.new" "$TARGET" ;;
+    ' "$TARGET" > "$TARGET.new" 2>/dev/null && mv "$TARGET.new" "$TARGET" || unwritten ;;
   *) exit 0 ;;
 esac
 

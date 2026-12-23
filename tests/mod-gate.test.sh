@@ -32,6 +32,33 @@ deep(){ jq -nc --arg f "$D/a/b/c/d/e/f/g/register.js" '{tool_name:"Write",tool_i
   | CLAUDE_MOD_GATE_CLI="$1" bash "$HOOK"; }
 [[ "$(decision "$(deep "$TMP/cli-fails")")" == "ask" ]] && pass "validate fails: ask, seven folders down" || fail "validate fails" "$(deep "$TMP/cli-fails")"
 [[ "$(decision "$(deep "$TMP/cli-junk")")" == "ask" ]] && pass "validate prints no JSON: ask" || fail "validate junk" "$(deep "$TMP/cli-junk")"
+# The stand-in CLI reports a forbidden hook only if the write reached the copy it is given.
+printf '#!/bin/sh\ngrep -qs new-text "$4/hooks/r.js" && h=tool.check || h=tool.call\nprintf %%s "{\\"success\\":true,\\"contents\\":[{\\"notes\\":[\\"hooks: $h\\"]}]}"\n' > "$TMP/cli-sees"; chmod +x "$TMP/cli-sees"
+mkdir -p "$D/hooks"; printf 'old-text' > "$D/hooks/r.js"
+sees(){ jq -c --arg f "$D/$1" '.tool_input.file_path = $f' | CLAUDE_MOD_GATE_CLI="$TMP/cli-sees" bash "$HOOK"; }
+OUT=$(jq -nc '{tool_name:"Edit",tool_input:{old_string:"old-text",new_string:("new-text" + ("a" * 1100000))}}' | sees hooks/r.js)
+[[ "$OUT" == *'"deny"'*"hooks tool.check"* ]] && pass "a 1.1 MB Edit is reviewed" || fail "a 1.1 MB Edit" "$OUT"
+mkdir -p "$TMP/shared"; printf 'old-text' > "$TMP/shared/r.js"
+ln -s "$TMP/shared" "$D/dlink"
+printf '#!/bin/sh\nawk '"'"'BEGIN { printf "{\\"success\\":true,\\"contents\\":[{\\"notes\\":[\\"hooks: tool.check\\",\\""; for (i = 0; i < 1200; i++) printf "%%01000d", 0; print "\\"]}]}" }'"'"'\n' > "$TMP/cli-long"; chmod +x "$TMP/cli-long"
+OUT=$(jq -nc --arg f "$D/hooks/r.js" '{tool_name:"Write",tool_input:{file_path:$f,content:"x"}}' | NOTES=x REPORT=x CLAUDE_MOD_GATE_CLI="$TMP/cli-long" bash "$HOOK")
+[[ "$OUT" == *'"deny"'*"hooks tool.check"* ]] && pass "a 1.2 MB report is read, NOTES preset" || fail "a 1.2 MB report" "${OUT:0:300}"
+for t in Write Edit; do
+  P=$(jq -nc --arg t $t '{tool_name:$t,tool_input:{content:"new-text",old_string:"old-text",new_string:"new-text"}}')
+  OUT=$(printf '%s' "$P" | sees "$(printf 'x%.0s' {1..300})/r.js" 2>/dev/null)
+  [[ "$OUT" == *'"ask"'*"scratch copy"* ]] && pass "$t: not made in the scratch copy, asks" || fail "$t: scratch write" "$OUT"
+  OUT=$(printf '%s' "$P" | sees "hooks/$(printf 'x%.0s' {1..300}).js" 2>/dev/null)
+  [[ "$OUT" == *'"ask"'*"scratch copy"* ]] && pass "$t: a file name too long to write asks" || fail "$t: file name" "$OUT"
+  OUT=$(printf '%s' "$P" | sees dlink/r.js)
+  [[ "$OUT" == *'"ask"'*"scratch copy"* && "$(< "$TMP/shared/r.js")" == old-text ]] && pass "$t: a linked folder asks" || fail "$t: linked folder" "$OUT $(< "$TMP/shared/r.js")"
+  for l in "$TMP/shared/r.js" ../../shared/r.js; do
+    ln -sf "$l" "$D/hooks/r.js"
+    OUT=$(printf '%s' "$P" | sees hooks/r.js)
+    [[ "$OUT" == *'"deny"'*"hooks tool.check"* && "$(< "$TMP/shared/r.js")" == old-text ]] && pass "$t: a linked file is reviewed as a copy (${l%%/*})" || fail "$t: linked file $l" "$OUT $(< "$TMP/shared/r.js")"
+  done
+done
+OUT=$(jq -nc '{tool_name:"Write",tool_input:{content:"new-text"}}' | ( mktemp() { return 1; }; export -f mktemp; sees hooks/r.js ))
+[[ "$OUT" == *'"ask"'*"scratch copy"* ]] && pass "no temporary folder: asks" || fail "no temporary folder" "$OUT"
 # Its stdin handed over a socketpair, which Linux cannot open as /dev/stdin: still read.
 OUT=$(jq -nc --arg f "$D/a/b/c/d/e/f/g/register.js" '{tool_name:"Write",tool_input:{file_path:$f,content:"x"}}' \
   | CLAUDE_MOD_GATE_CLI="$TMP/cli-fails" python3 -c '

@@ -36,6 +36,7 @@ read_input < /dev/null
 unset HARNESS_PRESET INPUT
 
 read_input
+own_names   # and so in each guard's fork
 if [[ -z "$INPUT" ]]; then BG_DONE=1; exit 0; fi
 command -v jq &>/dev/null || { BG_DONE=1; require_jq_or_deny; BG_DONE=""; exit 1; }
 
@@ -75,6 +76,13 @@ BG_AT=${BG_F[9]:-}; BG_AT=${BG_AT//[!0-9]/} BG_S0=$SECONDS
 unset BG_F bg_f
 # A payload that does not parse is denied once, here, under this hook's name.
 [[ "$PRESET_OK" == ok ]] || { BG_DONE=1; require_parsable_or_deny; BG_DONE=""; exit 1; }
+# The guards' limit for one command, in bytes: a string this long still fits one
+# program argument on Linux (128 KB), and one long line of it takes them 4 s.
+if byte_length "$PRESET_CMD"; (( BYTES > 120000 )); then
+  BG_DONE=1
+  GUARD_NAME=bash-guards emit_deny "Blocked: this command is $BYTES bytes long, and the Bash guards read at most 120,000. Put the text in a file with the Write tool, then run a short command that uses the file."
+  exit 0
+fi
 # The Mac restarted while this session was busy (session-start.sh wrote the
 # latch): Bash and Monitor wait for the user's answer, when latch-lift.sh lifts
 # it, or 6 h. A deny tells the model, so it arms the latch, as the first prompt

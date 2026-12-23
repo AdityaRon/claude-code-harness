@@ -16,7 +16,25 @@ read_input() {
   else
     { INPUT=$(</dev/stdin); } 2>/dev/null || [[ -n "$INPUT" ]] || INPUT=$(cat)
   fi
-  export INPUT
+  export -n INPUT   # for a hook that does not call own_names
+}
+
+# The programs a guard starts get these names from its environment. Any other name
+# is the guard's own variable, whatever the user's shell exports. 2 ms, no fork.
+own_names() {
+  local IFS=$' \t\n' _own
+  for _own in ${!A@} ${!B@} ${!C@} ${!D@} ${!E@} ${!F@} ${!G@} ${!H@} ${!I@} ${!J@} ${!K@} ${!L@} ${!M@} \
+    ${!N@} ${!O@} ${!P@} ${!Q@} ${!R@} ${!S@} ${!T@} ${!U@} ${!V@} ${!W@} ${!X@} ${!Y@} ${!Z@} \
+    ${!a@} ${!b@} ${!c@} ${!d@} ${!e@} ${!f@} ${!g@} ${!h@} ${!i@} ${!j@} ${!k@} ${!l@} ${!m@} \
+    ${!n@} ${!o@} ${!p@} ${!q@} ${!r@} ${!s@} ${!t@} ${!u@} ${!v@} ${!w@} ${!x@} ${!y@} ${!z@} \
+    ${!_@}; do
+    case "$_own" in
+      HOME|PATH|PWD|USER|LOGNAME|SHELL|TMPDIR|TERM|LANG|LC_*|TZ|KUBECONFIG|DEVELOPER_DIR|*_PROXY|*_proxy|_) ;;
+      CLAUDE*|CCH_*|HARNESS_*|ANTHROPIC_*|GIT_*|XDG_*|NODE_*|PYTHON*|LD_*|DYLD_*|SSL_*|NIX_*|SSH_*|GH_*|GITHUB_*|AWS_*) ;;
+      DBUS_*|GNUPGHOME|PASSWORD_STORE_*|VAULT_*|ASDF_*|MISE_*|DISABLE_*) ;;
+      *) export -n "${_own?}" ;;
+    esac
+  done
 }
 
 # Fail closed for PreToolUse guards: without jq we cannot reliably parse the
@@ -24,6 +42,7 @@ read_input() {
 # Call this immediately after read_input in every deny-capable Bash/file guard.
 # Only denies when there is actually input to evaluate (a real tool call).
 require_jq_or_deny() {
+  [[ -n "${HARNESS_PRESET:-}" ]] || own_names
   command -v jq &>/dev/null && return 0
   [[ -z "$INPUT" ]] && return 0
   emit_deny "Blocked: the security harness cannot parse this tool call because jq is not installed, and it will not allow commands it cannot inspect. Install jq (brew install jq) and retry."
@@ -193,7 +212,8 @@ emit_deny() {
   log_decision deny
   if command -v jq &>/dev/null; then
     jq -nc --arg r "$reason" \
-      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}' \
+      || { printf '%s\n' "$reason" >&2; exit 2; }   # jq failed
   else
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' \
       "$(printf '%s' "$reason" | sed 's/\\/\\\\/g; s/"/\\"/g')"
@@ -207,7 +227,8 @@ emit_ask() {
   log_decision ask
   if command -v jq &>/dev/null; then
     jq -nc --arg r "$reason" \
-      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'
+      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}' \
+      || { printf '%s\n' "$reason" >&2; exit 2; }   # jq failed
   else
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' \
       "$(printf '%s' "$reason" | sed 's/\\/\\\\/g; s/"/\\"/g')"
