@@ -6,6 +6,8 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 HOOK=hooks/config-guard.sh
 PASS=0; FAIL=0
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source tests/lib.sh || exit 1
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cfg.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home" CLAUDE_AUDIT_LOG=/dev/null
 unset CLAUDE_PROJECT_DIR   # rows below set it where they read it
@@ -23,15 +25,14 @@ mkdir -p "$HOME/.claude/skills/plain"
 [[ "$HOME/.claude" -ef "$HOME/.CLAUDE" ]] || { mkdir -p "$HOME/.CLAUDE/skills/tally/.claude-plugin"
   printf '{"name":"x"}' > "$HOME/.CLAUDE/skills/tally/.claude-plugin/plugin.json"; }
 
-verdict() {   # verdict TOOL JSON-INPUT [CWD]
+verdict() {   # verdict TOOL COMMAND|JSON-INPUT [CWD]: the command itself for Bash
   local out
-  out=$(jq -nc --arg t "$1" --argjson i "$2" --arg c "${3:-$TMP/proj}" \
-        '{tool_name:$t, tool_input:$i, session_id:"x", cwd:$c}' | bash "$HOOK" 2>/dev/null)
-  [[ -z "$out" ]] && { echo allow; return; }
-  printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision'
+  out=$(jq -nc --arg t "$1" --arg i "$2" --arg c "${3:-$TMP/proj}" \
+        '{tool_name:$t, tool_input:(if $t == "Bash" then {command:$i} else $i | fromjson end), session_id:"x", cwd:$c}' | bash "$HOOK" 2>/dev/null)
+  decision "$out"; echo "$DECISION"
 }
 bash_is() {   # bash_is WANT COMMAND [CWD]
-  local got; got=$(verdict Bash "$(jq -nc --arg c "$2" '{command:$c}')" "${3:-}")
+  local got; got=$(verdict Bash "$2" "${3:-}")
   if [[ "$got" == "$1" ]]; then echo "  OK ($1): $2"; PASS=$((PASS+1))
   else echo "  FAIL: want $1, got $got: $2"; FAIL=$((FAIL+1)); fi
 }
@@ -419,9 +420,9 @@ SPLIT=("cp x ~/'.cl'aude/settings.json" 'cp x ~/.cl"aude"/settings.json' "cp x ~
 for c in "${SPLIT[@]}"; do bash_is ask "$c"; done
 dispatch_is() {   # dispatch_is WANT COMMAND [CWD]: the answer through hooks/bash-guards.sh
   local got
-  got=$(jq -nc --arg c "$2" --arg d "${3:-/srv}" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:"x"}' \
-    | CLAUDE_GUARD_TIMING_LOG=/dev/null bash hooks/bash-guards.sh 2>/dev/null \
-    | jq -r '.hookSpecificOutput.permissionDecision // "allow"' 2>/dev/null)
+  decision "$(jq -nc --arg c "$2" --arg d "${3:-/srv}" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,session_id:"x"}' \
+    | CLAUDE_GUARD_TIMING_LOG=/dev/null bash hooks/bash-guards.sh 2>/dev/null)"
+  got=$DECISION
   if [[ "${got:-allow}" == "$1" ]]; then echo "  OK ($1, dispatcher): $2"; PASS=$((PASS+1))
   else echo "  FAIL: want $1, got ${got:-allow} through the dispatcher: $2"; FAIL=$((FAIL+1)); fi
 }

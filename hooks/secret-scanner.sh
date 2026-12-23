@@ -8,18 +8,14 @@ if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   #
 
 read_input
 require_jq_or_deny
-require_parsable_or_deny
-TOOL=$(jq_get '.tool_name')
-FILE=$(jq_get '.tool_input.file_path')
-
-case "$TOOL" in
-  # Claude Code 2.1.280 accepts file_text and file_content as aliases for content.
-  Write)         CONTENT=$(jq_get '.tool_input.content // .tool_input.file_text // .tool_input.file_content') ;;
-  Edit)          CONTENT=$(jq_get '.tool_input.new_string') ;;
-  MultiEdit)     CONTENT=$(printf '%s\n' "$INPUT" | jq -r '.tool_input.edits[]?.new_string // ""' 2>/dev/null) ;;
-  NotebookEdit)  CONTENT=$(jq_get '.tool_input.new_source') ;;
-  *)             exit 0 ;;
-esac
+# Claude Code 2.1.280 accepts file_text and file_content as aliases for content.
+# The name is compared as bash compares it, with no NUL or trailing newline.
+jq_fields_or_deny TOOL .tool_name FILE .tool_input.file_path CONTENT '
+  (.tool_name // "" | tostring | split("\u0000") | join("") | sub("\n+\\z"; "")) as $t
+  | if $t == "Write" then .tool_input | .content // .file_text // .file_content
+  elif $t == "Edit" then .tool_input.new_string
+  elif $t == "MultiEdit" then [.tool_input.edits[]? | .new_string // "" | tostring] | join("\n")
+  elif $t == "NotebookEdit" then .tool_input.new_source else null end'
 
 [[ -z "$CONTENT" ]] && exit 0
 

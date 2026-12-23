@@ -4,19 +4,15 @@ if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   #
 
 read_input
 require_jq_or_deny
-require_parsable_or_deny
-FILE=$(jq_get '.tool_input.file_path')
-[[ -z "$FILE" ]] && FILE=$(jq_get '.tool_input.path')
-[[ -z "$FILE" ]] && FILE=$(jq_get '.tool_input.notebook_path')
+jq_fields_or_deny FILE .tool_input.file_path FPATH .tool_input.path NBPATH .tool_input.notebook_path \
+  GLOB .tool_input.glob TOOL .tool_name CWD .cwd
+FILE=${FILE:-${FPATH:-$NBPATH}}
 
 # Grep names its target differently from the file tools: `path` (a file OR a
 # directory, read above) and `glob` (which files under it to search). Its
 # third field, `pattern`, is the text being searched FOR — never a target, so
 # grepping source for the string `process.env.API_KEY` stays an ordinary read.
-GLOB=$(jq_get '.tool_input.glob')
-
-TOOL=$(jq_get '.tool_name')
-
+# GLOB, read above.
 [[ -z "$FILE" && -z "$GLOB" && "$TOOL" != Grep ]] && exit 0
 
 BLOCKED=("${CREDENTIAL_FILES[@]}")   # lib.sh; git-guard's broad add reads the same list
@@ -37,13 +33,13 @@ CRED_DIRS=(
 # Committed template files (.env.example, credentials.json.sample, …) are safe
 # to read/edit/commit — never a real secret.
 is_template() {
-  herestr "$1" grep -qE '\.(example|sample|template|dist|tpl)$'
+  [[ "$1" =~ \.(example|sample|template|dist|tpl)$ ]]
 }
 
 # Without case: `.ENV` opens `.env` on the default macOS filesystem. is_template
 # keeps its case, so `.env.EXAMPLE` stays blocked as it was.
 # One grep over the alternation, not one per pattern: each fork cost ~2.5 ms, and
-# this runs up to four times on every Read, Edit, Write and Grep.
+# this runs twice on every Read, Edit, Write and Grep.
 matches_any() {
   local target="$1"; shift
   local IFS='|'
@@ -55,12 +51,13 @@ matches_any() {
 # one too, so a link named x.env.example pointing at .env is not.
 [[ -n "$FILE" ]] && CANON=$(canonical_path "$FILE")
 if [[ -n "$FILE" ]] && ! { is_template "$FILE" && is_template "$CANON"; }; then
-  if matches_any "$FILE" "${BLOCKED[@]}" || matches_any "$CANON" "${BLOCKED[@]}"; then
+  two_lines PATHS "$FILE" "$CANON"
+  if matches_any "$PATHS" "${BLOCKED[@]}"; then
     H=""; [[ "$TOOL" == Read ]] && { names_home_claude_json "$FILE" || names_home_claude_json "$CANON"; } && H=$CLAUDE_JSON_HINT
     emit_deny "Blocked: $FILE is a sensitive credentials file. Read env values from process.env in code — do not open the file directly.$H"
     exit 0
   fi
-  if matches_any "$FILE" "${CRED_DIRS[@]}" || matches_any "$CANON" "${CRED_DIRS[@]}"; then
+  if matches_any "$PATHS" "${CRED_DIRS[@]}"; then
     emit_deny "Blocked: $FILE is a credentials directory, and searching it prints the keys inside. Name the specific non-secret file you need."
     exit 0
   fi
@@ -99,7 +96,7 @@ fi
 # glob check above reads * and one level of braces; ? and [..] it cannot, so a
 # glob using them asks rather than passes.
 if [[ "$TOOL" == Grep ]]; then
-  WHERE=${FILE:-$(jq_get '.cwd')}
+  WHERE=${FILE:-$CWD}
   if [[ -n "$WHERE" ]]; then
     W=$(canonical_path "$WHERE"); HC=$(canonical_path "$HOME")
     case "$HC/" in "${W%/}/"*)

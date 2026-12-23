@@ -11,6 +11,8 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/cch.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
 export CLAUDE_AUDIT_LOG="$TMP/audit.log"  # guard decisions are audited; keep test ones out of the real log
 HOOK="hooks/secret-scanner.sh"
 PASS=0; FAIL=0
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source tests/lib.sh || exit 1
 
 # Shell-level splitter: expands to empty, defeats static pattern matches.
 # (Don't use `_` — bash overwrites it with the last argument of each command.)
@@ -87,6 +89,30 @@ check_write "GCP private_key"    deny "{ \"private${ZZ}_key\": \"-----BEGIN${ZZ}
 
 echo ""
 echo "=== NotebookEdit is scanned — M2 (expect: deny) ==="
+K="AKIA${ZZ}Q3EGW7PZJ4XN2KHM"
+multi() {   # multi LABEL EDITS-FILTER: a MultiEdit whose edits hold the key $k
+  local o; o=$(jq -nc --arg k "KEY = \"$K\"" "{tool_name:\"MultiEdit\", tool_input:{file_path:\"/tmp/x\", edits:$2}}" | bash "$HOOK" 2>/dev/null)
+  [[ "$o" == *'"deny"'* ]] && pass "$1" || fail "$1" "$o"
+}
+multi "MultiEdit: a key in the second edit" '[{old_string:"a", new_string:"b"}, {old_string:"c", new_string:$k}]'
+multi "MultiEdit: a key, then an edit that is a string" '[{old_string:"a", new_string:$k}, "x"]'
+multi "MultiEdit: a key, then an edit that is a number" '[{old_string:"a", new_string:$k}, 7]'
+multi "MultiEdit: a key inside an array new_string" '[{old_string:"a", new_string:[$k]}]'
+multi "MultiEdit: a key inside an object new_string" '[{old_string:"a", new_string:{k:$k}}]'
+for t in 'Write\n' 'Write\u0000'; do
+  o=$(printf '{"tool_name":"%s","tool_input":{"file_path":"/tmp/x","content":"%s"}}' "$t" "$K" | bash "$HOOK" 2>/dev/null)
+  [[ "$o" == *'"deny"'* ]] && pass "a tool_name of $t is Write" || fail "tool_name $t" "$o"
+done
+o=$(printf '{"tool_name":"Write","tool_input":{"file_path":"/tmp/x","content":"%s"}}{}' "$K" | bash "$HOOK" 2>/dev/null)
+[[ "$o" == *'"deny"'* ]] && pass "a second JSON document after the call: denied" || fail "two documents" "$o"
+o=$(printf '{}{"tool_name":"Write","tool_input":{"file_path":"/tmp/x","content":"%s"}}' "$K" | bash "$HOOK" 2>/dev/null)
+[[ "$o" == *'"deny"'* ]] && pass "and one before it: denied" || fail "a document before the call" "$o"
+# 600 KB of single quotes under a UTF-8 locale: read back through eval it took bash 3.2 15 s.
+s0=$SECONDS
+o=$(jq -nc '{tool_name:"Write", tool_input:{file_path:"/tmp/x", content:("\u0027" * 600000)}}' | LC_ALL=en_US.UTF-8 bash "$HOOK" 2>/dev/null)
+[[ -z "$o" ]] && (( SECONDS - s0 < 8 )) && pass "600 KB of quotes is read in seconds" || fail "quotes" "$((SECONDS - s0)) s: ${o:0:200}"
+nul_out=$(jq -nc --arg n "KEY = \"AKIA${ZZ}Q3EG" --arg m "W7PZJ4XN2KHM\"" '{tool_name:"Write", tool_input:{content:($n + "\u0000" + $m), file_path:"/tmp/x"}}' | bash "$HOOK" 2>/dev/null)
+[[ "$nul_out" == *'"deny"'* ]] && pass "a key with a NUL inside is still a key" || fail "NUL in a key" "$nul_out"
 nb_payload=$(jq -nc --arg n "KEY = \"AKIA${ZZ}Q3EGW7PZJ4XN2KHM\"" '{tool_name:"NotebookEdit", tool_input:{new_source:$n, notebook_path:"/tmp/x.ipynb"}}')
 nb_out=$(printf '%s\n' "$nb_payload" | bash "$HOOK" 2>/dev/null)
 nb_got=$([ -z "$nb_out" ] && echo allow || printf '%s\n' "$nb_out" | jq -r '.hookSpecificOutput.permissionDecision // "allow"')

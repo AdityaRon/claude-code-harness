@@ -25,17 +25,6 @@ trap bg_exit EXIT
 unset HARNESS_PRESET GUARD_NAME GUARD_SELF
 SECONDS=0   # the guards' deadline counts from here; bash takes SECONDS from the environment
 
-# log_audit, in each guard that answers, runs dirname on its log path. This is
-# POSIX dirname without an exec.
-dirname() {
-  local p=$1
-  case "$p" in *[!/]*) ;; '') printf '.\n'; return 0 ;; *) printf '/\n'; return 0 ;; esac
-  p=${p%"${p##*[!/]}"}
-  case "$p" in */*) ;; *) printf '.\n'; return 0 ;; esac
-  p=${p%/*}
-  p=${p%"${p##*[!/]}"}
-  printf '%s\n' "${p:-/}"
-}
 if [[ "$0" == */* ]]; then BG_DIR=${0%/*}; else BG_DIR=.; fi   # dirname "$0", with no fork
 source "$BG_DIR/lib.sh" && declare -F read_input jq_get jq_set herestr two_lines emit_deny log_decision decide word_filter >/dev/null || exit 1
 # A lib.sh without the seams would have each fork read an empty stdin and allow.

@@ -84,6 +84,44 @@ jq_get() {
   fi
 }
 
+# Several fields from one jq, for the hooks the dispatcher does not run. Each NAME is set
+# to its EXPR as $(jq_get EXPR) would give it: NULs and trailing newlines dropped, "" when
+# absent. Returns 1, with every NAME empty, when jq is missing, $INPUT is not one JSON
+# document, an EXPR errors, or a field but the last holds the \001 that separates them.
+# So file content goes last. No eval: bash 3.2 took 15 s to read 600 KB of quotes back.
+# Past 5,000 characters a field but the last keeps its trailing newlines, for the regex.
+jq_fields() {   # NAME EXPR [NAME EXPR]...
+  local LC_ALL=C prog="" out f i sep=$'\001'
+  local -a names=()
+  while (( $# > 1 )); do
+    printf -v "$1" '%s' ""
+    names+=("$1"); prog="${prog:+$prog, }((($2) // \"\") | field)"
+    shift 2
+  done
+  out=$(printf '%s\n' "$INPUT" | jq -nj '
+    def field: tostring | split("\u0000") | join("");
+    [inputs] | if length == 1 then .[0] else error("not one document") end
+    | ['"$prog"']
+    | (.[:-1][] | (if length < 5000 then sub("\n+\\z"; "") else . end)
+        | if index("\u0001") then error("separator") else . + "\u0001" end), .[-1]' 2>/dev/null) || return 1
+  for (( i = 0; i < ${#names[@]} - 1; i++ )); do
+    f=${out%%"$sep"*}
+    printf -v "${names[i]}" '%s' "$f"
+    out=${out:$(( ${#f} + 1 ))}
+  done
+  printf -v "${names[i]}" '%s' "$out"
+}
+
+# jq_fields for a guard: no payload at all is no tool call, and passes as before;
+# one whose fields cannot be read is denied, not taken for a call with none.
+jq_fields_or_deny() {   # NAME EXPR [NAME EXPR]...
+  jq_fields "$@" && return 0
+  require_parsable_or_deny
+  [[ -z "$INPUT" ]] && return 0
+  emit_deny "Blocked: the security harness could not read this tool call's fields, and it will not allow a call it cannot inspect. Retry the call."
+  exit 0
+}
+
 # Each Bash guard first asks whether the command names any of its words once " '
 # and \ are out, and most commands name none. cmd_bare sets BARE to that text and
 # word_filter matches ERE against it, case-folded. Under the dispatcher the text
@@ -125,17 +163,27 @@ head_utf8() {
   head -c "$1" | if command -v iconv >/dev/null; then iconv -f UTF-8 -t UTF-8 -c 2>/dev/null; else cat; fi
 }
 
+# head_utf8 200 into NAME, a process only when VALUE is past 200 bytes.
+cut_field() {   # NAME VALUE
+  local LC_ALL=C
+  if (( ${#2} <= 200 )); then printf -v "$1" '%s' "$2"; else printf -v "$1" '%s' "$(printf '%s' "$2" 2>/dev/null | head_utf8 200)"; fi
+}
+
 # One audit line per guard decision. The PostToolUse audit only sees calls that
 # ran, so without this a deny left no record at all. The target is the command,
 # path or URL, never file content: secret-scanner denies on content.
 log_decision() {
-  local target=""
+  local target="" ts="" self=${0##*/}
   [[ -n "${JOINED_PASS:-}" ]] && return 0   # the run that reads the lines joined: the first run logs
+  # The time and the target from one jq.
   command -v jq &>/dev/null && target=$(printf '%s' "$INPUT" 2>/dev/null \
-    | jq -j '.tool_input | .command // .file_path // .path // .notebook_path // .url // .ws.url // ""' 2>/dev/null \
-    | tr '\n\t' '  ' 2>/dev/null | head_utf8 200)
+    | jq -j '(now | strftime("%Y-%m-%dT%H:%M:%SZ ")), (.tool_input
+        | .command // .file_path // .path // .notebook_path // .url // .ws.url // ""
+        | if type == "string" then .[0:200] | gsub("[\n\t]"; " ") else tojson end)' 2>/dev/null)
+  if [[ "$target" == 2*Z\ * ]]; then ts=${target%% *} target=${target#* }; else ts=$(date -u +%Y-%m-%dT%H:%M:%SZ) target=""; fi
+  cut_field target "$target"
   # Under the dispatcher $0 is bash-guards.sh; GUARD_NAME names the guard.
-  log_audit "$(date -u +%Y-%m-%dT%H:%M:%SZ) | GUARD | $1 | ${GUARD_NAME:-$(basename "$0" .sh)} | ${target:-unknown} | $PWD"
+  log_audit "$ts | GUARD | $1 | ${GUARD_NAME:-${self%.sh}} | ${target:-unknown} | $PWD"
 }
 
 # Emit a PreToolUse deny decision with a reason. Safe against quotes/backslashes.
@@ -251,19 +299,19 @@ redact_secrets() {
 }
 
 # Append to the audit log. Creates parent dir, rotates at 10MB, keeps 5 backups,
-# and restricts perms to 0600. Never fails the hook on error.
+# and creates it 0600. Never fails the hook on error.
 log_audit() {
   local line="$1"
   local log
-  log=$(expand_tilde "${CLAUDE_AUDIT_LOG:-$HOME/.claude/logs/audit.log}")
-  local dir
-  dir=$(dirname "$log")
-  mkdir -p "$dir" 2>/dev/null || return 0
+  log=${CLAUDE_AUDIT_LOG:-$HOME/.claude/logs/audit.log}; log=${log/#\~/$HOME}
+  [[ "$log" == */* ]] || log=./$log
+  [[ -d "${log%/*}/" ]] || mkdir -p "${log%/*}" 2>/dev/null || return 0
 
   # Rotate if >10MB
   if [[ -f "$log" ]]; then
     local size
-    size=$(stat -c%s "$log" 2>/dev/null || stat -f%z "$log" 2>/dev/null || echo 0)
+    if [[ "${OSTYPE:-}" == darwin* ]]; then size=$(stat -f%z "$log" 2>/dev/null || stat -c%s "$log" 2>/dev/null || echo 0)
+    else size=$(stat -c%s "$log" 2>/dev/null || stat -f%z "$log" 2>/dev/null || echo 0); fi
     if [[ "$size" -gt 10485760 ]]; then
       for i in 4 3 2 1; do
         [[ -f "${log}.${i}" ]] && mv -f "${log}.${i}" "${log}.$((i+1))" 2>/dev/null
@@ -272,6 +320,7 @@ log_audit() {
     fi
   fi
 
-  printf '%s\n' "$line" | redact_secrets >> "$log" 2>/dev/null || return 0
-  chmod 600 "$log" 2>/dev/null || true
+  # Created 0600, by the umask of the pipeline's own subshell: no chmod, so none on a
+  # device either (CLAUDE_AUDIT_LOG=/dev/null).
+  printf '%s\n' "$line" | { umask 077; redact_secrets >> "$log"; } 2>/dev/null || return 0
 }

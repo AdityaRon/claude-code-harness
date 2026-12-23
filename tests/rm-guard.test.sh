@@ -8,13 +8,14 @@ export HOME="$TMP/home" TMPDIR="$TMP/t"
 S="$HOME/.claude/jobs/abcd1234/tmp"
 mkdir -p "$S" "$TMPDIR"
 PASS=0; FAIL=0
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+source tests/lib.sh || exit 1
 
 check() {
   local label="$1" expect="$2" cmd="$3" cwd="${4:-$TMP}" mode="${MODE:-auto}" got out rc
   out=$(jq -nc --arg c "$cmd" --arg d "$cwd" --arg m "$mode" '{tool_name:"Bash",tool_input:{command:$c},cwd:$d,permission_mode:$m}' \
     | bash "$HOOK" 2>/dev/null); rc=$?
-  got=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision // "allow"' 2>/dev/null)
-  [[ -z "$got" ]] && got=allow
+  decision "$out"; got=$DECISION
   [[ $rc -ne 0 ]] && got="exit $rc"
   if [[ "$got" == "$expect" ]]; then echo "  OK ($expect): $label"; PASS=$((PASS+1))
   else echo "  FAIL (expected=$expect got=$got): $label  [cmd: $cmd]"; FAIL=$((FAIL+1)); fi

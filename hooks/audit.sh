@@ -12,10 +12,15 @@
 if [[ "$0" == */* ]]; then source "${0%/*}/lib.sh"; else source ./lib.sh; fi   # dirname "$0", with no process
 
 read_input
-EVENT=$(jq_get '.hook_event_name')
+# The fields of a Bash, Edit, Write or Read line, and the time, from one jq: this runs
+# after every such call. CLEAN is sanitize's first two steps, done there.
+CLEAN='? | values | tostring | sub("\n+\\z"; "") | .[0:4000] | gsub("[\n\r\t]"; " ") | gsub("[\u0001-\u001f]"; "")'
+jq_fields EVENT .hook_event_name? TS 'now | strftime("%Y-%m-%dT%H:%M:%SZ")' TOOL ".tool_name $CLEAN" \
+  CMD ".tool_input.command $CLEAN" \
+  FILE "[.tool_input | .file_path?, .path?, .notebook_path? | values | select(. != \"\")][0] $CLEAN"
 [[ -z "$EVENT" ]] && EVENT="unknown"
-TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-DIR=$(pwd)
+[[ -n "$TS" ]] || TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+DIR=$PWD
 
 # Collapse newlines, tabs, and control chars to single spaces so one log
 # line stays on one line even if the source field contains raw stderr.
@@ -95,7 +100,7 @@ case "$EVENT" in
     log_audit "$TS | config_change | ${FILE:-unknown} | $DIR"
     ;;
   *)
-    TOOL=$(sanitize "$(jq_get '.tool_name')")
+    cut_field TOOL "$TOOL"
     if [[ "$TOOL" == mcp__* ]]; then
       # MCP tools reach outside this machine (mail, drive, calendar, browser)
       # and no PreToolUse guard sees them, so this line is the only record a
@@ -129,16 +134,14 @@ case "$EVENT" in
       esac
       log_audit "$TS | $TOOL | action=${ACT:-publish} url=${URL:-new} ${EXTRA} | $DIR"
     elif [[ "$TOOL" == "Bash" ]]; then
-      CMD=$(sanitize "$(jq_get '.tool_input.command')")
+      cut_field CMD "$CMD"
       log_audit "$TS | Bash | ${CMD:-unknown} | $DIR"
     elif [[ "$TOOL" == "Monitor" ]]; then
       # A monitor runs a shell command or opens a WebSocket for up to 30 min.
       SRC=$(sanitize "$(jq_get '.tool_input.command // (.tool_input.ws.url | values | "ws " + .)')")
       log_audit "$TS | Monitor | ${SRC:-unknown} | $DIR"
     else
-      FILE=$(sanitize "$(jq_get '.tool_input.file_path')")
-      [[ -z "$FILE" ]] && FILE=$(sanitize "$(jq_get '.tool_input.path')")
-      [[ -z "$FILE" ]] && FILE=$(sanitize "$(jq_get '.tool_input.notebook_path')")
+      cut_field FILE "$FILE"
       log_audit "$TS | ${TOOL:-unknown} | ${FILE:-unknown} | $DIR"
     fi
     ;;

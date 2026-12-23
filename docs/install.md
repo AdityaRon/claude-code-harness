@@ -113,7 +113,7 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
   rules/*.md               ← copied from rules/; local-*.md and other files left alone
   local-settings/*.json    ← yours, read by install.sh and network-guard
   logs/
-    audit.log              ← append-only audit trail, 0600, rotated
+    audit.log              ← append-only audit trail, created 0600, rotated
     guard-timing.log       ← each Bash guard's seconds, status and decision per call, rotated at 10 MB
     harness-update.log     ← scheduled update runs
     harness-update-doctor.log  ← the doctor run the last update was gated on

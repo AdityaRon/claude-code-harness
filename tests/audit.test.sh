@@ -12,6 +12,10 @@ run(){ printf '%s' "$1" | bash "$HOOK" >/dev/null 2>&1; }
 
 echo "=== Bash command is logged ==="
 run '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"git status --short"}}'
+[[ "$(ls -l "$CLAUDE_AUDIT_LOG")" == -rw-------* ]] && pass "the log it creates is 0600" || fail "log mode" "$(ls -l "$CLAUDE_AUDIT_LOG")"
+chmod 640 "$CLAUDE_AUDIT_LOG"; run '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"true"}}'
+[[ "$(ls -l "$CLAUDE_AUDIT_LOG")" == -rw-r-----* ]] && pass "one that exists is never chmodded (/dev/null, as root, once was)" || fail "existing mode" "$(ls -l "$CLAUDE_AUDIT_LOG")"
+chmod 600 "$CLAUDE_AUDIT_LOG"
 grep -qF "| Bash | git status --short |" "$CLAUDE_AUDIT_LOG" && pass "bash command logged" || fail "bash command logged" "$(cat "$CLAUDE_AUDIT_LOG")"
 
 echo ""
@@ -56,7 +60,7 @@ echo "=== SessionEnd never reads the transcript, and reads its fields with one j
 # A jq -s over a long transcript outran SessionEnd's 1.5 s and the line was lost.
 # lib.sh puts Homebrew first on PATH, so the shim goes first in a copy of it.
 SHIM="$TMP/shim"; mkdir -p "$SHIM"; REAL_JQ=$(command -v jq)
-printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/jq-calls"\nexec "%s" "$@"\n' "$TMP" "$REAL_JQ" > "$SHIM/jq"; chmod +x "$SHIM/jq"
+printf '#!/bin/bash\necho $* >> "%s/jq-calls"\nexec "%s" "$@"\n' "$TMP" "$REAL_JQ" > "$SHIM/jq"; chmod +x "$SHIM/jq"
 rm -rf "$TMP/hk"; cp -R hooks "$TMP/hk"
 sed "s#^export PATH=\"#export PATH=\"$SHIM:#" hooks/lib.sh > "$TMP/hk/lib.sh"
 printf '{"message":{"role":"assistant"}}\n{"message":{"role":"assistant"}}\n' > "$TMP/t.jsonl"

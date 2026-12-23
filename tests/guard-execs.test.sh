@@ -171,6 +171,46 @@ while read -r id rest; do
 done <<< "$EXECS"
 
 echo ""
+echo "=== the hooks the dispatcher does not run: programs started, per tool ==="
+# The payloads touch a clean .py file; audit's log exists, as it does after the first call.
+printf 'x = 1\n' > "$TMP/repo/a.py"; mkdir -p "$TMP/hk2"; cp -R "$TMP/hk/." "$TMP/hk2/"
+SEVEN=$'# 1\n# 2\n# 3\n# 4\n# 5\n# 6\n# 7'
+while read -r h tool ev b; do
+  [[ -n "$h" ]] || continue
+  jq -nc --arg t "$tool" --arg ev "$ev" --arg f "$TMP/repo/a.py" --arg d "$TMP/repo" --arg s "$SEVEN" '
+    {tool_name:($t | sub("-long$"; "")), hook_event_name:$ev, cwd:$d, session_id:"t", tool_input:(
+      if $t == "Read" then {file_path:$f} elif $t == "Bash" then {command:"ls -la"}
+      elif $t == "Edit" then {file_path:$f, old_string:"x = 1", new_string:"x = 2"}
+      elif $t == "Edit-long" then {file_path:$f, old_string:"x = 1", new_string:$s}
+      else {file_path:$f, content:"x = 2\n"} end)}' > "$TMP/p/file.json"
+  : > "$CLAUDE_AUDIT_LOG"; : > "$LOG"; rm -f "$TMP"/st.*
+  if [[ $METHOD == strace ]]; then
+    ( cd "$TMP/repo" && strace -ff -qq -e trace=process -o "$TMP/st" bash "$TMP/hk2/$h.sh" < "$TMP/p/file.json" > "$TMP/out" 2>&1 )
+    st_count "$TMP/st"
+  else
+    ( cd "$TMP/repo" && bash "$TMP/hk2/$h.sh" < "$TMP/p/file.json" > "$TMP/out" 2>&1 )
+    E=$(grep -c . "$LOG")
+  fi
+  what=$(sort "$LOG" | uniq -c | awk '{ printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1 }')
+  if (( E > b )); then fail "$h on $tool: $E programs, budget $b" "$what"
+  elif (( E < 1 )); then fail "$h on $tool: nothing counted" "$(head -c 200 "$TMP/out")"
+  elif (( E < b )); then pass "$h on $tool: $E of $b programs ($((b - E)) under: lower the budget)"
+  else pass "$h on $tool: $E of $b programs"; fi
+done <<'ROWS'
+sensitive-file-guard Read  PreToolUse  4
+sensitive-file-guard Edit  PreToolUse  4
+secret-scanner       Edit  PreToolUse  4
+secret-scanner       Write PreToolUse  2
+config-guard         Edit  PreToolUse  2
+comment-budget       Edit  PostToolUse 1
+comment-budget       Write PostToolUse 1
+comment-budget       Edit-long PostToolUse 3
+memory-lint          Edit  PostToolUse 1
+audit                Bash  PostToolUse 3
+audit                Edit  PostToolUse 3
+ROWS
+
+echo ""
 echo "=== each multiplier still multiplies ==="
 # A shape that stopped doing what it is here for would pass any budget.
 W=$(cat "$TMP/what.git-guard.mult-git-add-all" 2>/dev/null)

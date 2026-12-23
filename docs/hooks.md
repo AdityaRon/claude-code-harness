@@ -67,7 +67,7 @@ PostModelSwitch line, which is synchronous because Claude Code shows a
 | `audit` | PostToolUse → Artifact/ArtifactData/ArtifactComments | Logs each publish, database write and comment action: `action`, `url`, the published file's path, `collection`/`doc_id`, `thread_id`. Never page content, `data`, or comment text. Since 2.1.268 `WebFetch` rules no longer cover these tools, so this is the only record of what went to claude.ai. |
 | `audit` | SessionEnd | Logs a session-end line **once per session**: session id, why the session ended (`clear` / `logout` / `exit`), and `turns=` when the payload carries `num_turns`, else `n/a` (cost isn't exposed to hooks). It does not read the transcript: `jq -s` over a 116 MB one took 1.27 s and 430 MB on one Mac (CLI 2.1.332, 2026-11-25), and a work Mac with larger ones logged no session-end line from 11-18 to 11-26. One jq reads the fields, and the entry sets `"timeout": 10`. Previously wired to `Stop`, which fires at *every* turn end and so wrote a mislabelled `session_end` line per turn. The hook still accepts `Stop` if you rewire it. |
 
-All entries go to `~/.claude/logs/audit.log` (`0600` perms, rotated at 10 MB, 5 backups retained).
+All entries go to `~/.claude/logs/audit.log` (created `0600`, rotated at 10 MB, 5 backups retained).
 
 ## Advisory checks on writes
 
