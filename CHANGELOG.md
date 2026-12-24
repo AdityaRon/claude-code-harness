@@ -8,6 +8,19 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.74 (2026-12-24)
+
+Merged since v1.4.73: 1 PR.
+
+### Other
+- agents: search's description is valid YAML (#487)
+
+### Benchmark vs v1.4.73
+
+Gate script and corpus from `be076a4` (v1.4.73): 515 payloads, 0 of them new in this change.
+
+hooks/ and config/settings.json match v1.4.73; benchmark skipped (both sides would run the same files).
+
 ## v1.4.73 (2026-12-23)
 
 Merged since v1.4.72: 2 PRs.
