@@ -29,7 +29,7 @@
   not too small a window.
 - Cheapest model per step: name an agent type.
 - Watch what a change costs to run repeatedly: CI time, test count, context.
-- Before saying done, a main session runs the repo's `verify` steps (none in
+- Before saying done, a main session runs the repo's own verify steps (none in
   the user's repo: offer to write them), then done-check on diff and claim.
   Stuck: it suggests a stronger `/model`; a subagent hands back.
 - A background finish wakes a whole-context turn: run commands under 2 minutes
