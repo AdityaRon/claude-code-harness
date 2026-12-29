@@ -5,7 +5,7 @@ comments, reports.
 
 ## Length
 
-- Write the terse version FIRST. Do not draft long and trim.
+- Write the terse version first.
 - One consolidated message, never a series.
 
 ## Voice
