@@ -69,7 +69,10 @@ To update a machine, run `~/.claude/harness-update.sh`: it fetches tags into
 its own clone, `~/.claude/harness-src` (or `$HARNESS_UPDATE_CLONE`; `--repo DIR`
 uses DIR), checks the newest release out there detached (it refuses that clone
 with local changes or commits), runs `doctor.sh --smoke` (`--full`: every
-suite), and installs only on green.
+suite), and installs only on green. On a Mac it holds off idle sleep for that
+run. A closed lid still sleeps, which fails the suites that time things, so a
+red run the Mac slept through is run once more; if it sleeps again, the next
+update retries, and the release is not reported as refused.
 It never touches the clone `install.sh` ran from: macOS keeps scheduled jobs
 out of `~/Desktop`, `~/Documents`, `~/Downloads` and iCloud Drive. The first run
 clones from the `origin=` that `install.sh` records in
