@@ -12,7 +12,6 @@
   `disk-space.py clone PATH` lists both, `--apply` deletes them. It keeps a linked
   worktree: `git worktree remove` that, and `disk-space.py bazel --sweep` lists
   its output base after. Not `rm -rf`.
-- Skip binary files when searching a commit: `git grep -I`.
 - Old transcripts move with `disk-space.py transcripts`, not `mv`.
 - Write memory files with Write or Edit, never a shell redirect or heredoc,
   which skip memory-lint.

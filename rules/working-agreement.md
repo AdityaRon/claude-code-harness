@@ -29,9 +29,10 @@
   not too small a window.
 - Cheapest model per step: name an agent type.
 - Watch what a change costs to run repeatedly: CI time, test count, context.
-- Fresh check before saying done: a done-check subagent with the diff and the
-  claim. Stuck: a main session says so and suggests a stronger `/model`; a
-  subagent hands back.
+- Before saying done: run the repo's `verify` skill or steps (none: offer to
+  write one, once), then a done-check subagent with the diff and the claim.
+  Stuck: a main session says so and suggests a stronger `/model`; a subagent
+  hands back.
 - A background finish wakes a whole-context turn: run commands under 2 minutes
   in the foreground (longer: a longer timeout, or background), and wait on a
   batch with one background loop.
