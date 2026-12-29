@@ -89,13 +89,19 @@ doctor_says() {
 # fails the suites that time things: v1.4.73 failed 4 installs that way, each on
 # other suites, and passed awake (2026-12-24). So caffeinate holds off idle sleep;
 # a closed lid still sleeps, and kern.sleeptime, the last time this Mac slept,
-# short wakes included, then changes. Empty where there is no such key (Linux).
+# short wakes included, then changes. Neither off a Mac, where a caffeinate can
+# be another program (Debian's caffeine) that would fail every run.
 # 0 green, 1 red, 2 red and the Mac slept during the run.
-last_sleep() { sysctl -n kern.sleeptime 2>/dev/null; }
+on_mac() { [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; }
+last_sleep() {   # "{ sec = N": the rest is usec and a date in the local time zone
+  local s=""
+  on_mac && s=$(sysctl -n kern.sleeptime 2>/dev/null)
+  echo "${s%%,*}"
+}
 run_doctor() {
   local before awake=""
   before=$(last_sleep)
-  command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -i"
+  on_mac && command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -i"
   # shellcheck disable=SC2086  # both are flags or nothing
   $awake bash "$REPO/doctor.sh" $SET > "$DOC" 2>&1 && return 0
   [[ "$(last_sleep)" == "$before" ]] || return 2
