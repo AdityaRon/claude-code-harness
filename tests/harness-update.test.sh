@@ -25,7 +25,12 @@ RC=\$(cat "$TMP/brew.rc" 2>/dev/null || echo 0)
 [ "\$1 \$RC" = "upgrade 0" ] && printf '#!/usr/bin/env bash\necho "2.1.302 (Claude Code)"\n' > "$CASK/claude"
 exit "\$RC"
 SH
-chmod +x "$TMP/bin/brew"
+# Stand-ins for the Mac's last sleep time, which moves when doctor.plan says so,
+# and for caffeinate, which logs its flag and runs the command.
+printf '#!/usr/bin/env bash\n[ "$*" = "-n kern.sleeptime" ] && echo "{ sec = $(wc -l < "%s"), usec = 0 } date $RANDOM"\n' "$HOME/sleeps" > "$TMP/bin/sysctl"
+printf '#!/usr/bin/env bash\necho "$1" >> "%s"; shift; exec "$@"\n' "$HOME/caffeinate.log" > "$TMP/bin/caffeinate"
+: > "$HOME/sleeps"
+chmod +x "$TMP/bin/brew" "$TMP/bin/sysctl" "$TMP/bin/caffeinate"
 [ "$(command -v brew)" = "$TMP/bin/brew" ] || { echo "  FAIL: the stand-in brew is not first on PATH; stopping"; exit 1; }
 # The installed copy, as launchd runs it.
 UPD="$HOME/.claude/harness-update.sh"
@@ -58,6 +63,12 @@ SH
 cat > "$SRC/doctor.sh" <<'SH'
 #!/usr/bin/env bash
 echo "$*" > "$HOME/doctor.args"; rc=$(cat "$(dirname "$0")/DOCTOR_RC"); echo "SUMMARY: stub"
+echo "$*" >> "$HOME/doctor.runs"
+# doctor.plan, one line a run, "RC slept|awake": that run's exit code, and whether the Mac slept in it.
+if [ -s "$HOME/doctor.plan" ]; then
+  read -r rc slept < "$HOME/doctor.plan"; sed 1d "$HOME/doctor.plan" > "$HOME/plan.new"; mv "$HOME/plan.new" "$HOME/doctor.plan"
+  [ "$slept" = slept ] && echo x >> "$HOME/sleeps"
+fi
 [ "$rc" = 0 ] || echo "FAILED: tests/stub.test.sh, 1 case(s); first: FAIL (expected=ask got=allow): stub case"
 exit "$rc"
 SH
@@ -231,9 +242,30 @@ head_is v1.0.1 && [ ! -e "$HOME/.claude/installed-v1.0.2" ] && pass "clone and i
   || fail "harness-latest" "$(cat "$HOME/.claude/state/harness-latest" 2>/dev/null)"
 
 echo ""
+echo "=== the Mac slept during a red doctor: one more run, and no refusal of the tag ==="
+runs() { wc -l < "$HOME/doctor.runs" | tr -d ' '; }
+REFUSED="$HOME/.claude/state/update-refused"
+: > "$HOME/doctor.runs"; : > "$HOME/caffeinate.log"; printf '1 slept\n1 slept\n0 awake\n' > "$HOME/doctor.plan"
+OUT=$(CCH_OS=Darwin CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1); RC=$?
+[ "$RC $(runs)" = "1 2" ] && [[ "$OUT" == *"slept during both doctor.sh runs on v1.0.2"* ]] && pass "slept in both runs: two runs, no third, exit 1" || fail "slept twice" "rc=$RC runs=$(runs) $OUT"
+[ ! -e "$REFUSED" ] && [[ "$OUT" != *"was not installed"* ]] && pass "no refusal recorded, no notification" || fail "slept twice: refusal" "$OUT"
+head_is v1.0.1 && [ "$(installed)" = v1.0.1 ] && pass "back at v1.0.1, still installed" || fail "slept twice: clone" "$(installed)"
+[ "$(cat "$HOME/caffeinate.log")" = $'-i\n-i' ] && pass "each run held awake with caffeinate -i" || fail "caffeinate" "$(cat "$HOME/caffeinate.log")"
+: > "$HOME/doctor.runs"; printf '1 slept\n1 awake\n' > "$HOME/doctor.plan"
+OUT=$(CCH_OS=Darwin CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1); RC=$?
+[ "$RC $(runs)" = "1 2" ] && [ "$(cat "$REFUSED" 2>/dev/null)" = v1.0.2 ] && [[ "$OUT" == *"v1.0.2 was not installed"* ]] \
+  && pass "red again while awake: the tag is refused and posted" || fail "slept, then red" "rc=$RC runs=$(runs) $OUT"
+rm -f "$REFUSED"; : > "$HOME/doctor.runs"; : > "$HOME/caffeinate.log"; printf '1 slept\n0 awake\n' > "$HOME/doctor.plan"
+OUT=$(CCH_OS=Linux CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1); RC=$?
+[ "$RC $(runs)" = "1 1" ] && [ ! -s "$HOME/caffeinate.log" ] && [ "$(cat "$REFUSED" 2>/dev/null)" = v1.0.2 ] \
+  && pass "off a Mac: a caffeinate on PATH is not run, no sleep is read, red is refused at once" || fail "Linux" "rc=$RC runs=$(runs) $OUT"
+rm -f "$REFUSED"; : > "$HOME/doctor.runs"; : > "$HOME/doctor.plan"
+
+echo ""
 echo "=== red doctor: nothing installed, clone back where it was ==="
-OUT=$(CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1); RC=$?
+OUT=$(CCH_OS=Darwin CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1); RC=$?
 [ "$RC" = 1 ] && [[ "$OUT" == *"doctor.sh failed on v1.0.2"* ]] && pass "exit 1 and says why" || fail "red doctor" "rc=$RC $OUT"
+[ "$(runs)" = 1 ] && pass "red with no sleep: not run again" || fail "red, awake: runs" "$(runs)"
 [[ "$(grep -cx 'Claude Code harness' <<< "$OUT")" == 1 && "$OUT" == *"v1.0.2 was not installed: doctor.sh failed on it"* ]] \
   && pass "a refusal posts a desktop notification" || fail "refusal notification" "$OUT"
 OUT2=$(CLAUDE_NOTIFY_DRY_RUN=1 bash "$UPD" 2>&1)
@@ -251,7 +283,9 @@ head_is v1.0.1 && pass "back at v1.0.1" || fail "back at v1.0.1" "$(git -C "$U" 
 [ "$(installed)" = v1.0.1 ] && [ ! -e "$HOME/.claude/installed-v1.0.2" ] && pass "v1.0.1 still installed" || fail "installed" "$(installed)"
 [ "$(cut -d' ' -f1 "$HOME/.claude/state/harness-latest")" = v1.0.2 ] && pass "harness-latest still names v1.0.2" || fail "latest" ""
 push_tag v1.0.3 0
-bash "$UPD" --full >/dev/null 2>&1; head_is v1.0.3 && [ "$(installed)" = v1.0.3 ] && pass "the next green tag installs" || fail "v1.0.3" "$(installed)"
+: > "$HOME/doctor.runs"; printf '1 slept\n0 slept\n' > "$HOME/doctor.plan"
+CCH_OS=Darwin bash "$UPD" --full >/dev/null 2>&1; [ "$(runs)" = 2 ] && pass "slept and red, then green though it slept: green counts" || fail "slept, then green" "$(runs)"
+head_is v1.0.3 && [ "$(installed)" = v1.0.3 ] && pass "the next green tag installs" || fail "v1.0.3" "$(installed)"
 [ ! -e "$HOME/.claude/state/update-refused" ] && pass "an install clears the refusal on record" || fail "refusal kept" "$(cat "$HOME/.claude/state/update-refused")"
 [ -z "$(cat "$HOME/doctor.args")" ] && pass "--full gates on every suite" || fail "--full" "$(cat "$HOME/doctor.args")"
 

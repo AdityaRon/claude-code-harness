@@ -15,7 +15,7 @@
 set -uo pipefail
 # launchd and cron start with a PATH that has no Homebrew; appended, so a
 # caller's own PATH still wins.
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin"
 
 VERSION_FILE="$HOME/.claude/harness.version"
 LATEST_FILE="$HOME/.claude/state/harness-latest"
@@ -84,6 +84,28 @@ doctor_says() {
   local s
   s=$(awk '/^(SUMMARY|FAILED|KILLED|TIMEOUT):/ { printf "%s%s", (n++ ? "; " : ""), $0 }' "$1" 2>/dev/null)
   echo "${s:-no SUMMARY line}; log: $1"
+}
+# doctor.sh on the tag checked out, its output in $DOC. A Mac that sleeps partway
+# fails the suites that time things: v1.4.73 failed 4 installs that way, each on
+# other suites, and passed awake (2026-12-24). So caffeinate holds off idle sleep;
+# a closed lid still sleeps, and kern.sleeptime, the last time this Mac slept,
+# short wakes included, then changes. Neither off a Mac, where a caffeinate can
+# be another program (Debian's caffeine) that would fail every run.
+# 0 green, 1 red, 2 red and the Mac slept during the run.
+on_mac() { [[ "${CCH_OS:-$(uname -s)}" == Darwin ]]; }
+last_sleep() {   # "{ sec = N": the rest is usec and a date in the local time zone
+  local s=""
+  on_mac && s=$(sysctl -n kern.sleeptime 2>/dev/null)
+  echo "${s%%,*}"
+}
+run_doctor() {
+  local before awake=""
+  before=$(last_sleep)
+  on_mac && command -v caffeinate >/dev/null 2>&1 && awake="caffeinate -i"
+  # shellcheck disable=SC2086  # both are flags or nothing
+  $awake bash "$REPO/doctor.sh" $SET > "$DOC" 2>&1 && return 0
+  [[ "$(last_sleep)" == "$before" ]] || return 2
+  return 1
 }
 slots() {   # 01:17, 07:17, 13:17 and 19:17
   local h s=""
@@ -376,8 +398,18 @@ update() {
   # costs ~90 ms. The log is kept in logs/, not $TMPDIR, which a reboot empties.
   say "checked out $LATEST (was $PREV); running doctor.sh ${SET:-(every suite)}"
   DOC="$HOME/.claude/logs/harness-update-doctor.log"
-  if ! bash "$REPO/doctor.sh" $SET > "$DOC" 2>&1; then
+  local rc
+  run_doctor; rc=$?
+  if [[ $rc == 2 ]]; then
+    say "doctor.sh failed on $LATEST, but this Mac slept during the run; running it once more: $(doctor_says "$DOC")"
+    run_doctor; rc=$?
+  fi
+  if [[ $rc != 0 ]]; then
     git -C "$REPO" checkout --quiet "$PREV" 2>/dev/null
+    if [[ $rc == 2 ]]; then   # says nothing about the tag: no refusal, no notification
+      say "this Mac slept during both doctor.sh runs on $LATEST; back on $PREV, nothing installed, the next update retries it: $(doctor_says "$DOC")"
+      exit 1
+    fi
     say "doctor.sh failed on $LATEST; back on $PREV, nothing installed: $(doctor_says "$DOC")"
     # A refusal left in the log only kept a machine two releases behind unseen
     # (2026-12-01). Once a tag, recorded only when shown: each run retries it.
