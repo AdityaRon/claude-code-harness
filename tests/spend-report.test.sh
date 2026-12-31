@@ -573,7 +573,7 @@ SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
 # A transcript gone since: the saved totals stay, and only the first run says so.
 save_old >/dev/null; mv "$R/root/proj/s2.jsonl" "$R/"
 rsnap --prices "$R/x.json"
-[[ $RC -eq 0 && "$OUT" == "spend-weeks: kept $RW as saved, model-x-20261201 unpriced: at its old prices a redo finds 2 calls (1 unpriced), \$20.00, against 3 (2), \$20.00 saved; to retry, as after restoring transcripts, delete not_redone in $R/out/$RW.json" \
+[[ $RC -eq 0 && "$OUT" == "spend-weeks: kept $RW as saved, model-x-20261201 unpriced: with its unpriced models left out, at today's prices, a redo finds 2 calls (1 unpriced), \$20.00, against 3 (2), \$20.00 saved; to retry once lost transcripts or its --prices file are back, delete not_redone in $R/out/$RW.json" \
    && "$(rw)" == "3 20.00 {'model-x-20261201': 2} ['model-x-20261201'] 2 1" ]] \
   && pass "a week whose transcripts are partly gone keeps its saved totals" || fail "partly gone (rc=$RC)" "$OUT / $(rw)"
 SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
@@ -604,6 +604,10 @@ save_old >/dev/null; mv "$R/root/proj/s2.jsonl" "$R/"; add s4 claude-opus-5-5 10
 [[ $RC -eq 0 && "$OUT" == *"finds 3 calls (1 unpriced), \$20.02, against 3 (2), \$20.00 saved"* && "$(rw)" == "3 20.00 "* ]] \
   && pass "an unpriced call lost and another gained: kept" || fail "lost unpriced (rc=$RC)" "$OUT / $(rw)"
 rm "$R/root/proj/s4.jsonl"; mv "$R/s2.jsonl" "$R/root/proj/"
+# Calls gone that were worth under a cent, no unpriced one among them: only the count shows it.
+add s3 claude-opus-5-5 1; save_old >/dev/null; rm "$R/root/proj/s3.jsonl"; rsnap --prices "$R/x.json"
+[[ $RC -eq 0 && "$OUT" == *"finds 3 calls (2 unpriced), \$20.00, against 4 (2), \$20.00 saved"* && "$(rw)" == "4 20.00 "* ]] \
+  && pass "a call lost that was worth under a cent: kept" || fail "lost cheap call (rc=$RC)" "$OUT / $(rw)"
 # A week saved with a --prices file that a later run is not given.
 add s3 model-z 1000000; echo '{"model-z": [1, 5, 0.1]}' > "$R/z.json"; save_old --prices "$R/z.json" >/dev/null
 [[ "$(rw)" == "4 25.00 {'model-x-20261201': 2} None 3 1" ]] || fail "saved with --prices" "$(rw)"

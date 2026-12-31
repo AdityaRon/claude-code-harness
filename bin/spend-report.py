@@ -67,10 +67,12 @@ unsized).
 each of the last two closed local weeks (Monday 00:00 to Monday 00:00) that DIR lacks as
 DIR/<ISO year>-W<week>.json. It rewrites a saved week, however old, in one case: a model
 the week left unpriced is in the price table now. First the week is totalled with every model
-it left unpriced still left out. If that finds fewer calls, dollars or unpriced calls than were
-saved (transcripts gone since, or a --prices file not given this time), the saved totals stay
-and the week's `not_redone` names the models, so they are not tried again; delete that field to
-retry, as after restoring transcripts. A file holds the --json totals
+it left unpriced still left out, at today's prices. If that finds fewer calls, dollars or
+unpriced calls than were saved (transcripts gone since, a --prices file not given this time, or
+a price lowered), the saved totals stay and the week's `not_redone` names the models, so they
+are not tried again; delete that field to retry, once the transcripts or the --prices file are
+back. A session lost while calls worth as much were copied in does not show: a saved week names
+no session to compare. A file holds the --json totals
 (total, advisor, advisor_calls, advisor_fresh_tokens, away, subagent_total, unpriced,
 rewrite_causes, restarts, calls, priced), counts of sessions, subagents, turns and turns whose first call was a ttl-gap
 rewrite: no session id, project or prompt. The weeks it writes are read from the
@@ -904,18 +906,18 @@ def snapshot(args, now):
 
     for name, start, end, path, old, models in todo:
         if old is not None:
-            # The week as it was saved, from today's transcripts: anything short of it (a cent is
-            # rounding) means a redo would lose something, which the newly priced spend could hide.
+            # The week as it was saved, from today's transcripts: short of it (a cent is rounding), a
+            # redo would lose something, and with the new models in, their spend could hide that.
             was = run(start, end, leave_out=old['unpriced'])
             if (was['calls'] < old['calls'] or total(was['total']) < old['spend'] - 0.01
                     or any(was['unpriced'].get(m, 0) < n for m, n in old['unpriced'].items())):
                 # First in the file, so that deleting its lines by hand leaves valid JSON.
                 rest = {k: v for k, v in old['content'].items() if k != 'not_redone'}
                 os.replace(write(path, {'not_redone': sorted({*old['tried'], *models}), **rest}), path)
-                print(f"spend-weeks: kept {name} as saved, {', '.join(models)} unpriced: at its old prices a redo finds "
+                print(f"spend-weeks: kept {name} as saved, {', '.join(models)} unpriced: with its unpriced models left out, at today's prices, a redo finds "
                       f"{was['calls']:,} calls ({sum(was['unpriced'].values()):,} unpriced), ${total(was['total']):,.2f}, against "
-                      f"{old['calls']:,} ({sum(old['unpriced'].values()):,}), ${old['spend']:,.2f} saved; to retry, as after "
-                      f"restoring transcripts, delete not_redone in {path}")
+                      f"{old['calls']:,} ({sum(old['unpriced'].values()):,}), ${old['spend']:,.2f} saved; to retry once lost "
+                      f"transcripts or its --prices file are back, delete not_redone in {path}")
                 continue
         d = run(start, end)
         turns = [t for t in tail if not t['failed'] and start <= dt.datetime.fromisoformat(t['start']) < end]
