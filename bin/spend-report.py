@@ -66,9 +66,10 @@ unsized).
 --snapshot keeps a week's totals for harness-checkup's week-over-week lines: it writes
 each of the last two closed local weeks (Monday 00:00 to Monday 00:00) that DIR lacks as
 DIR/<ISO year>-W<week>.json. It rewrites a saved week, however old, in one case: a model
-the week left unpriced is in the price table now. When the transcripts no longer hold as
-many calls as the week was saved with, the saved totals stay and the week's `not_redone`
-names those models, so they are not tried again. A file holds the --json totals
+the week left unpriced is in the price table now. When that would lose calls or spend
+(transcripts gone since, or a --prices file not given this time), the saved totals stay and
+the week's `not_redone` names those models, so they are not tried again; delete that field
+to retry, as after restoring transcripts. A file holds the --json totals
 (total, advisor, advisor_calls, advisor_fresh_tokens, away, subagent_total, unpriced,
 rewrite_causes, restarts, calls, priced), counts of sessions, subagents, turns and turns whose first call was a ttl-gap
 rewrite: no session id, project or prompt. The weeks it writes are read from the
@@ -841,12 +842,13 @@ def weeks_to_redo(args):
         try:
             with open(path) as fh:
                 old = json.load(fh)
-            left = set(old.get('unpriced') or ()) - set(old.get('not_redone') or ())
+            left = (old.get('unpriced') or {}).keys() - set(old.get('not_redone') or ())
             if not left:
                 continue
             start, end = (dt.datetime.fromisoformat(old[k]).astimezone() for k in ('since', 'until'))
-            int(old['calls'])
-        except (AttributeError, KeyError, OSError, TypeError, ValueError):
+            if type(old['calls']) is not int or not isinstance(sum(old['total'].values()), (int, float)):
+                continue
+        except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
             continue
         prices = prices or price_table(args)
         models = sorted(m for m in left if undated(m) in prices)
@@ -887,8 +889,9 @@ def snapshot(args, now):
                                      'unpriced', 'rewrite_causes', 'restarts', 'advisor_calls', 'advisor_fresh_tokens')},
                 'sessions': len(d['sessions']), 'subagents': len(d['subagents']), 'turns': len(turns),
                 'turns_ttl_gap_first': sum(t['first_call'] == 'ttl-gap' for t in turns)}
-        # Fewer calls than it was saved with: transcripts are gone, so the saved totals are the better ones.
-        kept = old is not None and d['calls'] < old['calls']
+        # Fewer calls or dollars than it was saved with (under a cent is rounding): the saved totals
+        # are the better ones. Dollars too, as calls copied in since can make up the count of lost ones.
+        kept = old is not None and (d['calls'] < old['calls'] or total(d['total']) < sum(old['total'].values()) - 0.01)
         if kept:
             snap = {**old, 'not_redone': sorted({*(old.get('not_redone') or ()), *models})}
         tmp = f'{path}.{os.getpid()}.tmp'
@@ -896,8 +899,9 @@ def snapshot(args, now):
             json.dump(snap, f, indent=1)
         if old is not None:
             os.replace(tmp, path)
-            print(f"spend-weeks: kept {name} as saved, {', '.join(models)} unpriced: its transcripts hold "
-                  f"{d['calls']:,} of its {old['calls']:,} calls now" if kept else
+            print(f"spend-weeks: kept {name} as saved, {', '.join(models)} unpriced: a redo finds {d['calls']:,} calls, "
+                  f"${total(d['total']):,.2f}, against {old['calls']:,}, ${sum(old['total'].values()):,.2f} saved; to retry, as "
+                  f"after restoring transcripts, delete not_redone in {path}" if kept else
                   f"spend-weeks: redid {name} ({d['calls']:,} calls), {', '.join(models)} now priced, in {args.snapshot}")
             continue
         try:

@@ -573,13 +573,39 @@ SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
 # A transcript gone since: the saved totals stay, and only the first run says so.
 save_old >/dev/null; mv "$R/root/proj/s2.jsonl" "$R/"
 rsnap --prices "$R/x.json"
-[[ $RC -eq 0 && "$OUT" == "spend-weeks: kept $RW as saved, model-x-20261201 unpriced: its transcripts hold 2 of its 3 calls now" \
+[[ $RC -eq 0 && "$OUT" == "spend-weeks: kept $RW as saved, model-x-20261201 unpriced: a redo finds 2 calls, \$25.00, against 3, \$20.00 saved; to retry, as after restoring transcripts, delete not_redone in $R/out/$RW.json" \
    && "$(rw)" == "3 20.00 {'model-x-20261201': 2} ['model-x-20261201'] 2 1" ]] \
   && pass "a week whose transcripts are partly gone keeps its saved totals" || fail "partly gone (rc=$RC)" "$OUT / $(rw)"
 SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
 [[ $RC -eq 0 && -z "$OUT" && "$(cat "$R/out"/* | cksum)" == "$SUM" ]] && pass "and is not tried again on the next run" || fail "kept twice (rc=$RC)" "$OUT"
-# Files that are no snapshot it can redo: left as they are.
-echo '{"unpriced": {"model-x": 1}}' > "$R/out/2020-W01.json"; echo '[1]' > "$R/out/2020-W02.json"; echo 'no' > "$R/out/2020-W03.json"
+# The transcript back and the field deleted, as that line says: redone. A recent week missing in the
+# same run is written too, and the read still starts at the older one.
+mv "$R/s2.jsonl" "$R/root/proj/"
+edit() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); exec(sys.argv[2]); json.dump(d, open(sys.argv[1], "w"))' "$R/out/$RW.json" "$1"; }
+edit 'del d["not_redone"]'; rm "$R/out/$NEWW.json"; rsnap --prices "$R/x.json"
+[[ $RC -eq 0 && "$OUT" == "spend-weeks: redid $RW (3 calls)"*$'\n'"spend-weeks: wrote $NEWW ("*", 0 calls)"* && "$(rw)" == "3 30.00 {} None 2 1" ]] \
+  && pass "with not_redone deleted the week is redone, in one run with a missing recent week" || fail "retry (rc=$RC)" "$OUT / $(rw)"
+# As many calls, less spend: a session lost and another copied in, or a --prices file left out.
+save_old >/dev/null; edit 'd["total"]["output"] = 100.0'; rsnap --prices "$R/x.json"
+[[ $RC -eq 0 && "$OUT" == "spend-weeks: kept $RW as saved"*"finds 3 calls, \$30.00, against 3, \$100.00 saved"* \
+   && "$(rw)" == "3 100.00 {'model-x-20261201': 2} ['model-x-20261201'] 2 1" ]] \
+  && pass "as many calls but a smaller total keeps the saved one" || fail "smaller total (rc=$RC)" "$OUT / $(rw)"
+# Two models priced one after the other in a kept week: both stay named, so neither is tried again.
+edit 'd["unpriced"]["model-y"] = 1'; echo '{"model-x": [1, 5, 0.1], "model-y": [1, 5, 0.1]}' > "$R/xy.json"
+rsnap --prices "$R/xy.json"; SUM=$(cat "$R/out"/* | cksum); FIRST=$OUT; rsnap --prices "$R/xy.json"
+[[ "$FIRST" == *"model-y unpriced"* && "$(rw)" == *"['model-x-20261201', 'model-y']"* && $RC -eq 0 && -z "$OUT" && "$(cat "$R/out"/* | cksum)" == "$SUM" ]] \
+  && pass "a second model priced later is added to not_redone" || fail "two models (rc=$RC)" "$FIRST / $OUT / $(rw)"
+# Files that are no snapshot it can redo, each a whole one but for one field: left as they are.
+python3 - "$R/out" <<'PY'
+import json, os, sys
+good = {'since': '2020-01-06T00:00:00+00:00', 'until': '2020-01-13T00:00:00+00:00', 'calls': 3,
+        'total': {'output': 1.0}, 'unpriced': {'model-x': 1}}
+bad = [{'calls': '3'}, {'calls': None}, {'calls': float('inf')}, {'unpriced': [5]}, {'unpriced': 'model-x'}, {'total': None},
+       {'total': {'output': '1'}}, {'since': '0001-01-01T00:00:00+14:00'}, {'since': 5}, {'not_redone': 5}]
+for i, b in enumerate(bad, 1):
+    json.dump({**good, **b}, open(os.path.join(sys.argv[1], f'2020-W{i:02d}.json'), 'w'))
+PY
+echo '{"unpriced": {"model-x": 1}}' > "$R/out/2020-W21.json"; echo '[1]' > "$R/out/2020-W22.json"; echo 'no' > "$R/out/2020-W23.json"
 SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
 [[ $RC -eq 0 && -z "$OUT" && "$(cat "$R/out"/* | cksum)" == "$SUM" ]] && pass "a file it cannot read as a snapshot is left alone" || fail "odd files (rc=$RC)" "$OUT"
 
