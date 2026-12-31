@@ -8,6 +8,22 @@ installed machine to the newest tag. After v1.4.2 the skills live in
 [claude-code-skills](https://github.com/AdityaRon/claude-code-skills), with their
 own changelog; `config/skills.pin` names the release each version installs.
 
+## v1.4.77 (2026-12-31)
+
+Merged since v1.4.76: 2 PRs.
+
+### Security
+- spend-report: price Opus 5.6 and Sonnet 5.6, and redo the weeks that lacked them (#496)
+
+### Other
+- harness-checkup: no percent drawn from a week with unpriced calls (#497)
+
+### Benchmark vs v1.4.76
+
+Gate script and corpus from `86019a5` (v1.4.76): 515 payloads, 0 of them new in this change.
+
+hooks/ and config/settings.json match v1.4.76; benchmark skipped (both sides would run the same files).
+
 ## v1.4.76 (2026-12-29)
 
 Merged since v1.4.75: 2 PRs.
