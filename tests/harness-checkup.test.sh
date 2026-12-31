@@ -273,6 +273,7 @@ F = {
     'oldprices': snap((10.0, 20.0, 30.0, 40.0), 10.0, 20.0, 30.0, (200, 300), 5, 2, priced='2026-10-01', unpriced={'claude-x': 3}),
 }
 F['unpriced'] = {**F['w50'], 'unpriced': {'claude-x': 407}}
+F['othertable'] = {**F['w49'], 'priced': '2026-10-01'}
 F['old-shape'] = {k: v for k, v in F['w49'].items() if k != 'subagent_total'}
 F['no-total'] = {k: v for k, v in F['w49'].items() if k != 'total'}
 F['v2'] = {**F['w49'], 'version': 2}
@@ -323,8 +324,11 @@ put_weeks 2026-W49=zero 2026-W50=w50; wow
 [[ "$OUT" == *'   spend: n/a: no spend the week before'* && "$OUT" == *'   cache writes: 45% of spend (n/a: no spend the week before)'* \
    && "$OUT" == *'   restart bursts: 1 (+1)'* && "$OUT" != *inf* && "$OUT" != *nan* ]] \
   && pass "a week with no spend before: n/a, not 0 and not inf" || fail "zero week" "$OUT"
+put_weeks 2026-W49=othertable 2026-W50=w50; wow
+[[ "$OUT" == *'   spend: +10.0% on the week before'*'Week over week: the two weeks were priced at different tables (2026-10-01 and 2026-11-03), so the spend change mixes them.'* ]] \
+  && pass "a price-table change is named, and what it does to the spend change" || fail "price table" "$OUT"
 put_weeks 2026-W49=oldprices 2026-W50=w50; wow
-[[ "$OUT" == *'Week over week: the two weeks were priced at different tables (2026-10-01 and 2026-11-03), so the spend change mixes them.'* \
+[[ "$OUT" == *'Week over week: the two weeks were priced at different tables (2026-10-01 and 2026-11-03).'* \
    && "$OUT" == *'Week over week: 2026-W49 has 3 unpriced calls, left out of its totals.'* ]] \
   && pass "a price-table change and unpriced calls are named" || fail "priced notes" "$OUT"
 NA='n/a: unpriced calls in 2026-W49'
@@ -348,7 +352,15 @@ put_weeks 2026-W49=w49 2026-W50=unpriced; wow; NA='n/a: unpriced calls in 2026-W
    restart bursts: 1 (-1)" ]] \
   && pass "unpriced calls in the newest week: no share of its spend either" || fail "unpriced newest" "$OUT"
 put_weeks 2026-W49=oldprices 2026-W50=unpriced; wow
-[[ "$OUT" == *'   spend: n/a: unpriced calls in 2026-W49 and 2026-W50'* ]] && pass "both weeks named when both have them" || fail "unpriced both" "$OUT"
+NA='n/a: unpriced calls in 2026-W49 and 2026-W50'
+[[ "$(grep '^   ' <<< "$OUT" | grep -v 'ttl-gap\|bursts')" == "   spend: $NA
+   cache writes: $NA
+   spent away: $NA
+   advisor: $NA
+   subagents: $NA" ]] && pass "both weeks named when both have them" || fail "unpriced both" "$OUT"
+put_weeks 2026-W49=oldprices 2026-W50=zero; wow
+[[ "$OUT" == *'   spend: n/a: unpriced calls in 2026-W49'* && "$OUT" == *'   advisor: n/a: no spend this week'* ]] \
+  && pass "a newest week that spent nothing says so, whatever the week before lacks" || fail "zero after unpriced" "$OUT"
 put_weeks 2026-W49=old-shape 2026-W50=w50; wow
 [[ "$OUT" == *'   subagents: n/a: the 2026-W49 snapshot holds no value for it'* && "$OUT" == *'   advisor: 20% of spend (+10.0 points)'* ]] \
   && pass "a field an older snapshot lacks: that line alone is n/a, the rest compare" || fail "old shape" "$OUT"
@@ -423,6 +435,14 @@ assert not spends & {round(float(n), 6) for n in nums(json.loads(sys.argv[1])["w
 python3 -c 'import json,sys; w=json.loads(sys.argv[1])["weeks"]
 assert (w["latest"], w["earlier"]) == ("2026-W50", "2026-W49") and [round(x["change"], 1) for x in w["lines"]][:2] == [10.0, 5.5], w' "$JSON" 2>&1 \
   && pass "--json carries the weeks and each change" || fail "--json weeks" "$JSON"
+# --json and the ranked lines: no share of an unpriced week's spend, a field the week before lacks included.
+put_weeks 2026-W49=old-shape 2026-W50=unpriced; check "$H/.claude/harness-checkup.py"
+python3 -c 'import json,sys; r=json.loads(sys.argv[1]); w={x["key"]: x for x in r["weeks"]["lines"]}; c={x["key"]: x for x in r["costs"]}
+for k in ("spend", "write", "away", "advisor", "subagents"):
+    assert (w[k]["value"], w[k]["change"], w[k]["unpriced"]) == (None, None, ["2026-W50"]), w[k]
+assert w["subagents"]["missing"] == "2026-W49" and "unpriced" not in w["ttl-gap"] and w["ttl-gap"]["value"] == 50.0, w
+assert c["advisor"]["detail"].endswith("; week over week n/a: unpriced calls in 2026-W50, 2026-W50 against 2026-W49"), c["advisor"]' "$JSON" 2>&1 \
+  && pass "--json and the ranked lines hold no share of an unpriced week's spend" || fail "unpriced in --json" "$JSON"
 # What spend-report.py --snapshot writes, the checkup reads: the corpus is hours old, so both closed weeks spent nothing.
 rm -rf "$W"; python3 "$REPO/bin/spend-report.py" --root "$H/.claude/projects" --snapshot "$W" >/dev/null; wow
 [[ "$OUT" == *'   spend: n/a: no spend the week before'*'   restart bursts: 0 (+0)'* ]] && pass "spend-report's own snapshots read through" \

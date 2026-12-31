@@ -325,7 +325,8 @@ def weeks(folder, sched):
         r['notes'].append(f"{r['latest']} or {r['earlier']} is not the shape this reads ({type(e).__name__})")
         return r
     # A week with unpriced calls has less spend than it cost, by no known amount: a line drawn from
-    # its spend is n/a. Counts and token shares do not use prices.
+    # its spend is n/a. Counts and token shares do not use prices. An unpriced field this cannot
+    # read is a note only, and its lines still print.
     counts = ((r['earlier'], unpriced_calls(old)), (r['latest'], unpriced_calls(new)))
     short = [n for n, x in counts if x]
     r['lines'].append({'key': 'spend', 'label': 'spend', 'value': None, 'unit': '',
@@ -338,15 +339,19 @@ def weeks(folder, sched):
                 'change_unit': ' points' if unit.startswith('%') else ''}
         if MISSING in (v, v0):   # a field an older snapshot does not hold: this line alone is n/a
             line['missing'] = ' and '.join(n for n, x in ((r['earlier'], v0), (r['latest'], v)) if x is MISSING)
-        elif short and unit == '% of spend':
-            line.update(change=None, unpriced=short, **({'value': None} if r['latest'] in short else {}))
+        if short and unit == '% of spend':
+            line['change'] = None
+            if r['latest'] in short:
+                line['value'] = None
+            if r['latest'] in short or line['value'] is not None:   # else this week spent nothing: that is why
+                line['unpriced'] = short
         r['lines'].append(line)
     if new.get('version', 1) != old.get('version', 1):
         r['notes'].append(f"the two weeks were written by different spend-report versions ({old.get('version', 1)} and "
                           f"{new.get('version', 1)}), so a count whose definition changed between them compares two definitions")
     if new.get('priced') != old.get('priced'):
-        r['notes'].append(f"the two weeks were priced at different tables ({old.get('priced')} and {new.get('priced')}), "
-                          'so the spend change mixes them')
+        r['notes'].append(f"the two weeks were priced at different tables ({old.get('priced')} and {new.get('priced')})"
+                          + ('' if short else ', so the spend change mixes them'))
     for name, n in counts:
         if n is None:
             r['notes'].append(f'{name} has an unpriced field this cannot read')
