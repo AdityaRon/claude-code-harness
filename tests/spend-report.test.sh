@@ -369,7 +369,7 @@ has ', 0 failed' "and that tick is not failed"
 
 echo "=== prices ==="
 # One call per model: 1M output, 1M cache read and 1M 1 h cache write.
-python3 - "$TMP/prices" "$(dirname "${BASH_SOURCE[0]}")/lib" claude-fable-5-2 claude-sonnet-5-5 <<'PY'
+python3 - "$TMP/prices" "$(dirname "${BASH_SOURCE[0]}")/lib" claude-fable-5-2 claude-sonnet-5-5 claude-opus-5-6 claude-sonnet-5-6 <<'PY'
 import os, sys
 sys.path.insert(0, sys.argv[2])
 import transcripts as T
@@ -387,6 +387,11 @@ price_of() {  # MODEL -> the cost of its call, or what went unpriced
 # $10 output, $0.10 cache read (0.05x, not Claude Sonnet 5's 0.1x), $4 write.
 [[ "$(price_of claude-sonnet-5-5)" == 14.10 ]] && pass "claude-sonnet-5-5 reads the cache at \$0.10" \
   || fail "claude-sonnet-5-5 price" "$(price_of claude-sonnet-5-5)"
+# $20 output, $0.20 cache read, $8 write (2x the $4 input).
+[[ "$(price_of claude-opus-5-6)" == 28.20 ]] && pass "claude-opus-5-6 is priced: \$4 in, \$20 out, \$0.20 cache read" \
+  || fail "claude-opus-5-6 price" "$(price_of claude-opus-5-6)"
+[[ "$(price_of claude-sonnet-5-6)" == 14.10 ]] && pass "claude-sonnet-5-6 is priced: \$2 in, \$10 out, \$0.10 cache read" \
+  || fail "claude-sonnet-5-6 price" "$(price_of claude-sonnet-5-6)"
 
 echo "=== --max-rewrites counts a cold or broken cache, not compactions ==="
 python3 - "$TMP/causes/mixed/proj" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
@@ -428,7 +433,7 @@ OUT=$(sr_root edge --max-rewrites 0); RC=$?
 OUT=$(python3 "$SR" --help 2>&1)
 has 'or other), not compactions' "--help says --max-rewrites leaves compactions out"
 
-echo "=== --snapshot: the last two closed weeks, totals only, never rewritten ==="
+echo "=== --snapshot: the last two closed weeks, totals only, written once ==="
 # Calls around this week's Monday 00:00 UTC (TZ=UTC below): the bounds hold [Monday, next Monday).
 EXP=$(python3 - "$TMP/weeks/root" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
 import datetime as dt, os, sys
@@ -511,6 +516,73 @@ chmod 755 "$RO"
 OUT2=$(TZ=UTC python3 "$SR" --root "$TMP/weeks/root" --snapshot /dev/null/x 2>&1); RC2=$?
 [[ $RC2 -eq 2 && "$OUT2" == 'spend-report: '* && "$OUT2" != *Traceback* ]] && pass "a folder it cannot make: exit 2, named, no traceback" \
   || fail "unwritable (rc=$RC2)" "$OUT2"
+echo "=== --snapshot redoes a saved week whose unpriced models have a price now ==="
+# A week five weeks back, long out of the last two: Opus 5.5 $20, model-x 2 calls. The last two are empty.
+R="$TMP/redo"
+RW=$(python3 - "$R/root" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
+import datetime as dt, os, sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+utc = dt.timezone.utc
+today = dt.datetime.now(utc).date()
+mon = dt.datetime.combine(today - dt.timedelta(days=today.weekday() + 35), dt.time(), utc)
+h = dt.timedelta(hours=1)
+T.write(os.path.join(sys.argv[1], 'proj', 's1.jsonl'), [
+    T.user(mon + h, 'go', 'human'), T.asst(mon + h, 'a', out=1_000_000),
+    T.asst(mon + 2 * h, 'b', model='model-x-20261201', out=1_000_000)])
+T.write(os.path.join(sys.argv[1], 'proj', 's2.jsonl'), [T.asst(mon + 3 * h, 'c', model='model-x-20261201', out=1_000_000)])
+print('%d-W%02d' % mon.isocalendar()[:2], mon.isoformat())
+PY
+)
+read -r RW RMON <<< "$RW"
+echo '{"model-x": [1, 5, 0.1]}' > "$R/x.json"; echo '{"model-y": [1, 5, 0.1]}' > "$R/y.json"
+rsnap() { OUT=$(TZ=UTC python3 "$SR" --root "$R/root" --snapshot "$R/out" "$@" 2>&1); RC=$?; }
+rsnap   # the last two
+save_old() {   # the old week, saved by the script's own code as if it had just closed
+  TZ=UTC python3 - "$SR" "$R/root" "$R/out" "$RMON" "$RW" <<'PY'
+import datetime as dt, importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('sr', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+start = dt.datetime.fromisoformat(sys.argv[4])
+m.closed_weeks = lambda now: [(sys.argv[5], start, start + dt.timedelta(days=7))]
+p = os.path.join(sys.argv[3], sys.argv[5] + '.json')
+if os.path.exists(p):
+    os.unlink(p)
+m.main(['--root', sys.argv[2], '--snapshot', sys.argv[3]])
+PY
+}
+rw() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["calls"], "%.2f" % sum(d["total"].values()), d["unpriced"], d.get("not_redone"), d["sessions"], d["turns"])' "$R/out/$RW.json" 2>&1; }
+save_old >/dev/null
+[[ "$(rw)" == "3 20.00 {'model-x-20261201': 2} None 2 1" ]] && pass "a week is saved with its unpriced calls counted" || fail "saved unpriced" "$(rw)"
+SUM=$(cat "$R/out"/* | cksum)
+OUT=$(TZ=UTC python3 - "$SR" "$R/root" "$R/out" "$R/y.json" <<'PY' 2>&1
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('sr', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+def no_read(*a):
+    raise RuntimeError('load was called')
+m.load = no_read
+print(m.main(['--root', sys.argv[2], '--snapshot', sys.argv[3], '--prices', sys.argv[4]]))
+PY
+)
+[[ "$OUT" == 0 && "$(cat "$R/out"/* | cksum)" == "$SUM" ]] && pass "a model still without a price: nothing rewritten, no transcript read" \
+  || fail "still unpriced" "$OUT"
+rsnap --prices "$R/x.json"
+[[ $RC -eq 0 && "$OUT" == "spend-weeks: redid $RW (3 calls), model-x-20261201 now priced, in $R/out" && "$(rw)" == "3 30.00 {} None 2 1" ]] \
+  && pass "once it has a price the week is redone, however old, a dated model name included" || fail "redo (rc=$RC)" "$OUT / $(rw)"
+SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
+[[ $RC -eq 0 && -z "$OUT" && "$(cat "$R/out"/* | cksum)" == "$SUM" ]] && pass "a redone week is not redone again" || fail "redo twice (rc=$RC)" "$OUT"
+# A transcript gone since: the saved totals stay, and only the first run says so.
+save_old >/dev/null; mv "$R/root/proj/s2.jsonl" "$R/"
+rsnap --prices "$R/x.json"
+[[ $RC -eq 0 && "$OUT" == "spend-weeks: kept $RW as saved, model-x-20261201 unpriced: its transcripts hold 2 of its 3 calls now" \
+   && "$(rw)" == "3 20.00 {'model-x-20261201': 2} ['model-x-20261201'] 2 1" ]] \
+  && pass "a week whose transcripts are partly gone keeps its saved totals" || fail "partly gone (rc=$RC)" "$OUT / $(rw)"
+SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
+[[ $RC -eq 0 && -z "$OUT" && "$(cat "$R/out"/* | cksum)" == "$SUM" ]] && pass "and is not tried again on the next run" || fail "kept twice (rc=$RC)" "$OUT"
+# Files that are no snapshot it can redo: left as they are.
+echo '{"unpriced": {"model-x": 1}}' > "$R/out/2020-W01.json"; echo '[1]' > "$R/out/2020-W02.json"; echo 'no' > "$R/out/2020-W03.json"
+SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
+[[ $RC -eq 0 && -z "$OUT" && "$(cat "$R/out"/* | cksum)" == "$SUM" ]] && pass "a file it cannot read as a snapshot is left alone" || fail "odd files (rc=$RC)" "$OUT"
+
 # Turns around the Monday bounds, and which cause a turn's first call had (TZ=UTC).
 EXP=$(python3 - "$TMP/weeks/root2" "$(dirname "${BASH_SOURCE[0]}")/lib" <<'PY'
 import datetime as dt, os, sys
