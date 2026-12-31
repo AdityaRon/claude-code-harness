@@ -539,7 +539,7 @@ echo '{"model-x": [1, 5, 0.1]}' > "$R/x.json"; echo '{"model-y": [1, 5, 0.1]}' >
 rsnap() { OUT=$(TZ=UTC python3 "$SR" --root "$R/root" --snapshot "$R/out" "$@" 2>&1); RC=$?; }
 rsnap   # the last two
 save_old() {   # the old week, saved by the script's own code as if it had just closed
-  TZ=UTC python3 - "$SR" "$R/root" "$R/out" "$RMON" "$RW" <<'PY'
+  TZ=UTC python3 - "$SR" "$R/root" "$R/out" "$RMON" "$RW" "$@" <<'PY'
 import datetime as dt, importlib.util, os, sys
 spec = importlib.util.spec_from_file_location('sr', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 start = dt.datetime.fromisoformat(sys.argv[4])
@@ -547,7 +547,7 @@ m.closed_weeks = lambda now: [(sys.argv[5], start, start + dt.timedelta(days=7))
 p = os.path.join(sys.argv[3], sys.argv[5] + '.json')
 if os.path.exists(p):
     os.unlink(p)
-m.main(['--root', sys.argv[2], '--snapshot', sys.argv[3]])
+m.main(['--root', sys.argv[2], '--snapshot', sys.argv[3], *sys.argv[6:]])
 PY
 }
 rw() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["calls"], "%.2f" % sum(d["total"].values()), d["unpriced"], d.get("not_redone"), d["sessions"], d["turns"])' "$R/out/$RW.json" 2>&1; }
@@ -573,7 +573,7 @@ SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
 # A transcript gone since: the saved totals stay, and only the first run says so.
 save_old >/dev/null; mv "$R/root/proj/s2.jsonl" "$R/"
 rsnap --prices "$R/x.json"
-[[ $RC -eq 0 && "$OUT" == "spend-weeks: kept $RW as saved, model-x-20261201 unpriced: a redo finds 2 calls, \$25.00, against 3, \$20.00 saved; to retry, as after restoring transcripts, delete not_redone in $R/out/$RW.json" \
+[[ $RC -eq 0 && "$OUT" == "spend-weeks: kept $RW as saved, model-x-20261201 unpriced: at its old prices a redo finds 2 calls (1 unpriced), \$20.00, against 3 (2), \$20.00 saved; to retry, as after restoring transcripts, delete not_redone in $R/out/$RW.json" \
    && "$(rw)" == "3 20.00 {'model-x-20261201': 2} ['model-x-20261201'] 2 1" ]] \
   && pass "a week whose transcripts are partly gone keeps its saved totals" || fail "partly gone (rc=$RC)" "$OUT / $(rw)"
 SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
@@ -582,14 +582,35 @@ SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
 # same run is written too, and the read still starts at the older one.
 mv "$R/s2.jsonl" "$R/root/proj/"
 edit() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); exec(sys.argv[2]); json.dump(d, open(sys.argv[1], "w"))' "$R/out/$RW.json" "$1"; }
-edit 'del d["not_redone"]'; rm "$R/out/$NEWW.json"; rsnap --prices "$R/x.json"
+sed -i.bak '2,4d' "$R/out/$RW.json"; rm "$R/out/$RW.json.bak" "$R/out/$NEWW.json"; rsnap --prices "$R/x.json"
 [[ $RC -eq 0 && "$OUT" == "spend-weeks: redid $RW (3 calls)"*$'\n'"spend-weeks: wrote $NEWW ("*", 0 calls)"* && "$(rw)" == "3 30.00 {} None 2 1" ]] \
-  && pass "with not_redone deleted the week is redone, in one run with a missing recent week" || fail "retry (rc=$RC)" "$OUT / $(rw)"
-# As many calls, less spend: a session lost and another copied in, or a --prices file left out.
-save_old >/dev/null; edit 'd["total"]["output"] = 100.0'; rsnap --prices "$R/x.json"
-[[ $RC -eq 0 && "$OUT" == "spend-weeks: kept $RW as saved"*"finds 3 calls, \$30.00, against 3, \$100.00 saved"* \
-   && "$(rw)" == "3 100.00 {'model-x-20261201': 2} ['model-x-20261201'] 2 1" ]] \
-  && pass "as many calls but a smaller total keeps the saved one" || fail "smaller total (rc=$RC)" "$OUT / $(rw)"
+  && pass "with not_redone's lines deleted by hand the week is redone, in one run with a missing recent week" || fail "retry (rc=$RC)" "$OUT / $(rw)"
+# As many calls, a session lost and another copied in, and new spend that outweighs the loss.
+add() { python3 - "$R/root" "$(dirname "${BASH_SOURCE[0]}")/lib" "$RMON" "$@" <<'PY'
+import datetime as dt, os, sys
+sys.path.insert(0, sys.argv[2])
+import transcripts as T
+t = dt.datetime.fromisoformat(sys.argv[3]) + dt.timedelta(hours=5)
+T.write(os.path.join(sys.argv[1], 'proj', sys.argv[4] + '.jsonl'), [T.asst(t, sys.argv[4], model=sys.argv[5], out=int(sys.argv[6]))])
+PY
+}
+echo '{"model-x": [100, 500, 10]}' > "$R/dear.json"
+add s3 claude-opus-5-5 500000; save_old >/dev/null; rm "$R/root/proj/s3.jsonl"; add s4 claude-opus-5-5 1000; rsnap --prices "$R/dear.json"
+[[ $RC -eq 0 && "$OUT" == *"finds 4 calls (2 unpriced), \$20.02, against 4 (2), \$30.00 saved"* && "$(rw)" == "4 30.00 {'model-x-20261201': 2} ['model-x-20261201'] 3 1" ]] \
+  && pass "priced spend lost under as many calls and dearer new ones: kept" || fail "hidden loss (rc=$RC)" "$OUT / $(rw)"
+rm "$R/root/proj/s4.jsonl"
+# The same for a lost call of the model itself, which no saved dollar shows.
+save_old >/dev/null; mv "$R/root/proj/s2.jsonl" "$R/"; add s4 claude-opus-5-5 1000; rsnap --prices "$R/x.json"
+[[ $RC -eq 0 && "$OUT" == *"finds 3 calls (1 unpriced), \$20.02, against 3 (2), \$20.00 saved"* && "$(rw)" == "3 20.00 "* ]] \
+  && pass "an unpriced call lost and another gained: kept" || fail "lost unpriced (rc=$RC)" "$OUT / $(rw)"
+rm "$R/root/proj/s4.jsonl"; mv "$R/s2.jsonl" "$R/root/proj/"
+# A week saved with a --prices file that a later run is not given.
+add s3 model-z 1000000; echo '{"model-z": [1, 5, 0.1]}' > "$R/z.json"; save_old --prices "$R/z.json" >/dev/null
+[[ "$(rw)" == "4 25.00 {'model-x-20261201': 2} None 3 1" ]] || fail "saved with --prices" "$(rw)"
+rsnap --prices "$R/dear.json"
+[[ $RC -eq 0 && "$OUT" == "spend-weeks: kept $RW "*"\$20.00, against 4 (2), \$25.00 saved"* && "$(rw)" == "4 25.00 "* ]] \
+  && pass "a week saved with a --prices file, redone without it: kept" || fail "--prices left out (rc=$RC)" "$OUT / $(rw)"
+rm "$R/root/proj/s3.jsonl"; save_old >/dev/null; mv "$R/root/proj/s2.jsonl" "$R/"; rsnap --prices "$R/x.json"; mv "$R/s2.jsonl" "$R/root/proj/"
 # Two models priced one after the other in a kept week: both stay named, so neither is tried again.
 edit 'd["unpriced"]["model-y"] = 1'; echo '{"model-x": [1, 5, 0.1], "model-y": [1, 5, 0.1]}' > "$R/xy.json"
 rsnap --prices "$R/xy.json"; SUM=$(cat "$R/out"/* | cksum); FIRST=$OUT; rsnap --prices "$R/xy.json"
@@ -601,11 +622,17 @@ import json, os, sys
 good = {'since': '2020-01-06T00:00:00+00:00', 'until': '2020-01-13T00:00:00+00:00', 'calls': 3,
         'total': {'output': 1.0}, 'unpriced': {'model-x': 1}}
 bad = [{'calls': '3'}, {'calls': None}, {'calls': float('inf')}, {'unpriced': [5]}, {'unpriced': 'model-x'}, {'total': None},
-       {'total': {'output': '1'}}, {'since': '0001-01-01T00:00:00+14:00'}, {'since': 5}, {'not_redone': 5}]
+       {'total': {'output': '1'}}, {'since': '0001-01-01T00:00:00+14:00'}, {'since': '0001-01-01T00:00:00+00:00'}, {'since': 5},
+       {'until': '9999-12-31T00:00:00+00:00'}, {'total': {'output': 10**400}}, {'total': {'output': float('nan')}},
+       {'not_redone': 5}, {'not_redone': [5]}, {'not_redone': 'model-z'}, {'unpriced': {'model-x': '1'}}]
 for i, b in enumerate(bad, 1):
     json.dump({**good, **b}, open(os.path.join(sys.argv[1], f'2020-W{i:02d}.json'), 'w'))
 PY
-echo '{"unpriced": {"model-x": 1}}' > "$R/out/2020-W21.json"; echo '[1]' > "$R/out/2020-W22.json"; echo 'no' > "$R/out/2020-W23.json"
+echo '{"unpriced": {"model-x": 1}}' > "$R/out/2020-W31.json"; echo '[1]' > "$R/out/2020-W32.json"; echo 'no' > "$R/out/2020-W33.json"
+python3 -c 'print("[" * 200000)' > "$R/out/2020-W34.json"; rm "$R/out/$NEWW.json"
+rsnap --prices "$R/x.json"
+[[ $RC -eq 0 && "$OUT" == "spend-weeks: wrote $NEWW ("* && "$OUT" != *$'\n'* ]] && pass "beside unreadable files a missing recent week is still written" \
+  || fail "odd files and a missing week (rc=$RC)" "${OUT:0:600}"
 SUM=$(cat "$R/out"/* | cksum); rsnap --prices "$R/x.json"
 [[ $RC -eq 0 && -z "$OUT" && "$(cat "$R/out"/* | cksum)" == "$SUM" ]] && pass "a file it cannot read as a snapshot is left alone" || fail "odd files (rc=$RC)" "$OUT"
 

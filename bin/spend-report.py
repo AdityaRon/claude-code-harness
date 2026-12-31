@@ -66,10 +66,11 @@ unsized).
 --snapshot keeps a week's totals for harness-checkup's week-over-week lines: it writes
 each of the last two closed local weeks (Monday 00:00 to Monday 00:00) that DIR lacks as
 DIR/<ISO year>-W<week>.json. It rewrites a saved week, however old, in one case: a model
-the week left unpriced is in the price table now. When that would lose calls or spend
-(transcripts gone since, or a --prices file not given this time), the saved totals stay and
-the week's `not_redone` names those models, so they are not tried again; delete that field
-to retry, as after restoring transcripts. A file holds the --json totals
+the week left unpriced is in the price table now. First the week is totalled with every model
+it left unpriced still left out. If that finds fewer calls, dollars or unpriced calls than were
+saved (transcripts gone since, or a --prices file not given this time), the saved totals stay
+and the week's `not_redone` names the models, so they are not tried again; delete that field to
+retry, as after restoring transcripts. A file holds the --json totals
 (total, advisor, advisor_calls, advisor_fresh_tokens, away, subagent_total, unpriced,
 rewrite_causes, restarts, calls, priced), counts of sessions, subagents, turns and turns whose first call was a ttl-gap
 rewrite: no session id, project or prompt. The weeks it writes are read from the
@@ -86,7 +87,7 @@ Exit status: 0; 1 when a --max-* limit is passed (each printed as ALERT); 2 on a
 bad argument or a file it cannot read or write, named on stderr. --snapshot exits 0
 whatever a --max-* limit says.
 """
-import argparse, bisect, collections, copy, datetime as dt, glob, json, os, re, sys
+import argparse, bisect, collections, copy, datetime as dt, glob, json, math, os, re, sys
 
 PRICED = '2026-12-30'
 # model: input, output, cache read, in USD per million tokens. A cache write costs
@@ -140,6 +141,8 @@ def price_table(args):
     prices = dict(PRICES)
     if args.prices:
         prices.update({k: tuple(v) for k, v in json.load(open(args.prices)).items()})
+    for m in getattr(args, 'leave_out', ()):   # snapshot()'s, for a week as it was saved
+        prices.pop(undated(m), None)
     return prices
 
 
@@ -830,30 +833,41 @@ def closed_weeks(now):
     return out
 
 
+def saved_week(path, away):
+    """A saved week that names a model left unpriced and not yet tried: its bounds, calls, spend,
+    unpriced counts, models tried before and whole content; else None. Whatever is wrong with a
+    file, it is left alone: one bad file must not stop the other weeks."""
+    try:
+        with open(path) as f:
+            old = json.load(f)
+        unpriced, tried = old.get('unpriced') or {}, old.get('not_redone') or []
+        if not unpriced.keys() - set(tried):
+            return None
+        start, end = (dt.datetime.fromisoformat(old[k]).astimezone() for k in ('since', 'until'))
+        start - dt.timedelta(minutes=away), end + dt.timedelta(days=1)   # snapshot() reads this far
+        spend = float(sum(old['total'].values()))
+        if not (start < end and math.isfinite(spend) and isinstance(tried, list) and all(isinstance(m, str) for m in tried)
+                and all(type(n) is int for n in (old['calls'], *unpriced.values()))):
+            return None
+    except Exception:
+        return None
+    return {'start': start, 'end': end, 'calls': old['calls'], 'spend': spend, 'unpriced': unpriced,
+            'tried': tried, 'content': old}
+
+
 def weeks_to_redo(args):
-    """The saved weeks that left a model unpriced which the table has now: (name, start, end,
-    path, saved snapshot, those models). A model tried before and not redone is not named
-    again. A file this cannot read as a snapshot is left alone."""
+    """The saved weeks that left a model unpriced which the table has now, and that was not tried
+    before: (name, start, end, path, saved_week(), those models)."""
     out, prices = [], None
     for f in sorted(os.listdir(args.snapshot)):
-        if not re.fullmatch(r'\d{4}-W\d{2}\.json', f):
-            continue
         path = os.path.join(args.snapshot, f)
-        try:
-            with open(path) as fh:
-                old = json.load(fh)
-            left = (old.get('unpriced') or {}).keys() - set(old.get('not_redone') or ())
-            if not left:
-                continue
-            start, end = (dt.datetime.fromisoformat(old[k]).astimezone() for k in ('since', 'until'))
-            if type(old['calls']) is not int or not isinstance(sum(old['total'].values()), (int, float)):
-                continue
-        except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):
+        old = saved_week(path, args.away) if re.fullmatch(r'\d{4}-W\d{2}\.json', f) else None
+        if old is None:
             continue
         prices = prices or price_table(args)
-        models = sorted(m for m in left if undated(m) in prices)
+        models = sorted(m for m in old['unpriced'].keys() - set(old['tried']) if undated(m) in prices)
         if models:
-            out.append((f[:-len('.json')], start, end, path, old, models))
+            out.append((f[:-len('.json')], old['start'], old['end'], path, old, models))
     return out
 
 
@@ -874,14 +888,35 @@ def snapshot(args, now):
     # One read of the transcripts for every week in todo, from the first one's start less --away.
     data = load(args.root, todo[0][1] - dt.timedelta(minutes=args.away))
 
-    def run(since, until):
+    def run(since, until, leave_out=()):
         window = argparse.Namespace(**{**vars(args), 'since': since.isoformat(), 'until': until.isoformat(),
-                                       'tick_prompt': None, 'turns': False})
+                                       'tick_prompt': None, 'turns': False, 'leave_out': leave_out})
         return report(window, now, emit=False, data=copy.deepcopy(data))[1]
     # Turns from one window reaching a day past the last week's end: a turn typed before a
     # Monday 00:00 whose first call came after counts in the week it was typed in, once.
     tail = run(todo[0][1], min(now, todo[-1][2] + dt.timedelta(days=1)))['turns']
+
+    def write(path, snap):
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(snap, f, indent=1)
+        return tmp
+
     for name, start, end, path, old, models in todo:
+        if old is not None:
+            # The week as it was saved, from today's transcripts: anything short of it (a cent is
+            # rounding) means a redo would lose something, which the newly priced spend could hide.
+            was = run(start, end, leave_out=old['unpriced'])
+            if (was['calls'] < old['calls'] or total(was['total']) < old['spend'] - 0.01
+                    or any(was['unpriced'].get(m, 0) < n for m, n in old['unpriced'].items())):
+                # First in the file, so that deleting its lines by hand leaves valid JSON.
+                rest = {k: v for k, v in old['content'].items() if k != 'not_redone'}
+                os.replace(write(path, {'not_redone': sorted({*old['tried'], *models}), **rest}), path)
+                print(f"spend-weeks: kept {name} as saved, {', '.join(models)} unpriced: at its old prices a redo finds "
+                      f"{was['calls']:,} calls ({sum(was['unpriced'].values()):,} unpriced), ${total(was['total']):,.2f}, against "
+                      f"{old['calls']:,} ({sum(old['unpriced'].values()):,}), ${old['spend']:,.2f} saved; to retry, as after "
+                      f"restoring transcripts, delete not_redone in {path}")
+                continue
         d = run(start, end)
         turns = [t for t in tail if not t['failed'] and start <= dt.datetime.fromisoformat(t['start']) < end]
         snap = {'week': name, 'version': SNAPSHOT_VERSION, 'written': now.isoformat(),
@@ -889,20 +924,10 @@ def snapshot(args, now):
                                      'unpriced', 'rewrite_causes', 'restarts', 'advisor_calls', 'advisor_fresh_tokens')},
                 'sessions': len(d['sessions']), 'subagents': len(d['subagents']), 'turns': len(turns),
                 'turns_ttl_gap_first': sum(t['first_call'] == 'ttl-gap' for t in turns)}
-        # Fewer calls or dollars than it was saved with (under a cent is rounding): the saved totals
-        # are the better ones. Dollars too, as calls copied in since can make up the count of lost ones.
-        kept = old is not None and (d['calls'] < old['calls'] or total(d['total']) < sum(old['total'].values()) - 0.01)
-        if kept:
-            snap = {**old, 'not_redone': sorted({*(old.get('not_redone') or ()), *models})}
-        tmp = f'{path}.{os.getpid()}.tmp'
-        with open(tmp, 'w') as f:
-            json.dump(snap, f, indent=1)
+        tmp = write(path, snap)
         if old is not None:
             os.replace(tmp, path)
-            print(f"spend-weeks: kept {name} as saved, {', '.join(models)} unpriced: a redo finds {d['calls']:,} calls, "
-                  f"${total(d['total']):,.2f}, against {old['calls']:,}, ${sum(old['total'].values()):,.2f} saved; to retry, as "
-                  f"after restoring transcripts, delete not_redone in {path}" if kept else
-                  f"spend-weeks: redid {name} ({d['calls']:,} calls), {', '.join(models)} now priced, in {args.snapshot}")
+            print(f"spend-weeks: redid {name} ({d['calls']:,} calls), {', '.join(models)} now priced, in {args.snapshot}")
             continue
         try:
             os.link(tmp, path)   # fails if another run wrote the week first: never overwritten
