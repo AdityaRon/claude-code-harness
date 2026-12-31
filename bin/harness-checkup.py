@@ -264,6 +264,16 @@ def week_value(f, d, spend):
         return MISSING
 
 
+def unpriced_calls(d):
+    """How many of a snapshot's calls had no price, so are in none of its spend; None when unreadable."""
+    try:
+        n = sum((d.get('unpriced') or {}).values())
+        f'{n:,}'
+        return n
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def iso_week(name):
     """Whether NAME ('2026-W50') is a real ISO week: 2026-W54 matches the pattern and is not."""
     try:
@@ -314,8 +324,13 @@ def weeks(folder, sched):
     except (AttributeError, KeyError, TypeError, ValueError) as e:
         r['notes'].append(f"{r['latest']} or {r['earlier']} is not the shape this reads ({type(e).__name__})")
         return r
+    # A week with unpriced calls has less spend than it cost, by no known amount: a line drawn from
+    # its spend is n/a. Counts and token shares do not use prices.
+    counts = ((r['earlier'], unpriced_calls(old)), (r['latest'], unpriced_calls(new)))
+    short = [n for n, x in counts if x]
     r['lines'].append({'key': 'spend', 'label': 'spend', 'value': None, 'unit': '',
-                       'change': pct(spend_new - spend_old, spend_old), 'change_unit': '%'})
+                       'change': None if short else pct(spend_new - spend_old, spend_old), 'change_unit': '%',
+                       **({'unpriced': short} if short else {})})
     for k, label, unit, f in WEEK_LINES:
         v, v0 = week_value(f, new, spend_new), week_value(f, old, spend_old)
         line = {'key': k, 'label': label, 'value': None if v is MISSING else v, 'unit': unit,
@@ -323,6 +338,8 @@ def weeks(folder, sched):
                 'change_unit': ' points' if unit.startswith('%') else ''}
         if MISSING in (v, v0):   # a field an older snapshot does not hold: this line alone is n/a
             line['missing'] = ' and '.join(n for n, x in ((r['earlier'], v0), (r['latest'], v)) if x is MISSING)
+        elif short and unit == '% of spend':
+            line.update(change=None, unpriced=short, **({'value': None} if r['latest'] in short else {}))
         r['lines'].append(line)
     if new.get('version', 1) != old.get('version', 1):
         r['notes'].append(f"the two weeks were written by different spend-report versions ({old.get('version', 1)} and "
@@ -330,14 +347,10 @@ def weeks(folder, sched):
     if new.get('priced') != old.get('priced'):
         r['notes'].append(f"the two weeks were priced at different tables ({old.get('priced')} and {new.get('priced')}), "
                           'so the spend change mixes them')
-    for name, d in ((r['earlier'], old), (r['latest'], new)):
-        try:
-            n = sum((d.get('unpriced') or {}).values())
-            f'{n:,}'
-        except (AttributeError, TypeError, ValueError):
+    for name, n in counts:
+        if n is None:
             r['notes'].append(f'{name} has an unpriced field this cannot read')
-            continue
-        if n:
+        elif n:
             r['notes'].append(f'{name} has {n:,} unpriced calls, left out of its totals')
     return r
 
@@ -439,17 +452,19 @@ def number(v, unit):
 
 
 def week_line(x):
-    """'24% of spend (+3.1 points)', '8 (+2)', '+12.0% on the week before', or n/a where a week had none."""
+    """'24% of spend (+3.1 points)', '8 (+2)', '+12.0% on the week before', or n/a where a week had none
+    or its spend leaves out unpriced calls."""
+    short = f"n/a: unpriced calls in {' and '.join(x['unpriced'])}" if x.get('unpriced') else ''
     if x['key'] == 'spend':
-        return 'n/a: no spend the week before' if x['change'] is None else f"{x['change']:+.1f}% on the week before"
+        return short or 'n/a: no spend the week before' if x['change'] is None else f"{x['change']:+.1f}% on the week before"
     if x.get('missing'):
         return f"n/a: the {x['missing']} snapshot holds no value for it"
     base = x['unit'][len('% of '):] if x['unit'].startswith('% of ') else 'value'   # what a share is of
     if x['value'] is None:
-        return f'n/a: no {base} this week'
+        return short or f'n/a: no {base} this week'
     now = f"{x['value']:.0f}{x['unit']}" if x['unit'] else f"{x['value']:,}"
     if x['change'] is None:
-        return f'{now} (n/a: no {base} the week before)'
+        return f"{now} ({short or f'n/a: no {base} the week before'})"
     return f"{now} ({x['change']:+.1f}{x['change_unit']})" if x['change_unit'] else f"{now} ({x['change']:+,})"
 
 

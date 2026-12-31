@@ -272,6 +272,7 @@ F = {
     'zero': snap((0.0, 0.0, 0.0, 0.0), 0.0, 0.0, 0.0, (0, 0), 0, 0, written=0),
     'oldprices': snap((10.0, 20.0, 30.0, 40.0), 10.0, 20.0, 30.0, (200, 300), 5, 2, priced='2026-10-01', unpriced={'claude-x': 3}),
 }
+F['unpriced'] = {**F['w50'], 'unpriced': {'claude-x': 407}}
 F['old-shape'] = {k: v for k, v in F['w49'].items() if k != 'subagent_total'}
 F['no-total'] = {k: v for k, v in F['w49'].items() if k != 'total'}
 F['v2'] = {**F['w49'], 'version': 2}
@@ -326,6 +327,28 @@ put_weeks 2026-W49=oldprices 2026-W50=w50; wow
 [[ "$OUT" == *'Week over week: the two weeks were priced at different tables (2026-10-01 and 2026-11-03), so the spend change mixes them.'* \
    && "$OUT" == *'Week over week: 2026-W49 has 3 unpriced calls, left out of its totals.'* ]] \
   && pass "a price-table change and unpriced calls are named" || fail "priced notes" "$OUT"
+NA='n/a: unpriced calls in 2026-W49'
+[[ "$(grep '^   ' <<< "$OUT")" == "   spend: $NA
+   cache writes: 45% of spend ($NA)
+   ttl-gap rewrites: 50% of cache-write tokens (+25.0 points)
+   spent away: 30% of spend ($NA)
+   advisor: 20% of spend ($NA)
+   subagents: 40% of spend ($NA)
+   turns whose first call was a ttl-gap rewrite: 8 (+3)
+   restart bursts: 1 (-1)" ]] \
+  && pass "unpriced calls the week before: no change drawn from its spend; tokens and counts still compare" || fail "unpriced before" "$OUT"
+put_weeks 2026-W49=w49 2026-W50=unpriced; wow; NA='n/a: unpriced calls in 2026-W50'
+[[ "$(grep '^   ' <<< "$OUT")" == "   spend: $NA
+   cache writes: $NA
+   ttl-gap rewrites: 50% of cache-write tokens (+25.0 points)
+   spent away: $NA
+   advisor: $NA
+   subagents: $NA
+   turns whose first call was a ttl-gap rewrite: 8 (+3)
+   restart bursts: 1 (-1)" ]] \
+  && pass "unpriced calls in the newest week: no share of its spend either" || fail "unpriced newest" "$OUT"
+put_weeks 2026-W49=oldprices 2026-W50=unpriced; wow
+[[ "$OUT" == *'   spend: n/a: unpriced calls in 2026-W49 and 2026-W50'* ]] && pass "both weeks named when both have them" || fail "unpriced both" "$OUT"
 put_weeks 2026-W49=old-shape 2026-W50=w50; wow
 [[ "$OUT" == *'   subagents: n/a: the 2026-W49 snapshot holds no value for it'* && "$OUT" == *'   advisor: 20% of spend (+10.0 points)'* ]] \
   && pass "a field an older snapshot lacks: that line alone is n/a, the rest compare" || fail "old shape" "$OUT"
