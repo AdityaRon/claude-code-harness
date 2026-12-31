@@ -76,7 +76,9 @@ Paths inside `~/.claude` are flat: every file in the repo's `bin/` lands at
   net-allowlist.sh  sandbox.sh  sandbox-trial.sh
   spend-report.py          ← what sessions, subagents and loop ticks cost; comms-hub's tick runs it daily;
                              each run of harness-update.sh has it write the last two closed weeks' totals
-                             it lacks into state/spend-weeks/ (no session, project or prompt), once each
+                             it lacks into state/spend-weeks/ (no session, project or prompt), once each; a saved week
+                             is redone when a model it left unpriced has a price now, unless its transcripts are
+                             partly gone: then its `not_redone` names the model (delete that to retry)
   disk-space.py            ← what job folders and Bazel output bases hold; a run of harness-update.sh
                              writes its stamp (daily only once `harness-update.sh --schedule` is set up), and again after each install, into state/disk-usage (sizes, idle transcripts of 150 MB
                              or more, the guards' p90), which session-start reads; report also

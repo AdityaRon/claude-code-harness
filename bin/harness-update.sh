@@ -265,9 +265,9 @@ disk_stamp() {
 }
 
 # Each run, beside disk_stamp: the last two closed weeks' spend totals that
-# ~/.claude/state/spend-weeks lacks, for harness-checkup's week-over-week lines.
-# spend-report.py returns at once, reading no transcript, once both are there; the
-# first run reads two weeks of them. Never fails the run.
+# ~/.claude/state/spend-weeks lacks, for harness-checkup's week-over-week lines, and any
+# saved week whose unpriced models have a price now. spend-report.py returns at once,
+# reading no transcript, when there is neither; the first run reads two weeks of them. Never fails the run.
 spend_weeks() {
   local tool="$HOME/.claude/spend-report.py" out
   [[ -f "$tool" ]] || return 0
