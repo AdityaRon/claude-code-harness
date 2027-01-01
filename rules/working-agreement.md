@@ -28,10 +28,10 @@
 - Scope a probe before widening it. A slow probe is usually the wrong predicate,
   not too small a window.
 - Cheapest model per step: name an agent type.
-- Watch what a change costs per run: CI time, test count, context.
+- Watch a change's recurring cost: CI time, test count, context.
 - Before saying done, a main session runs the repo's verify steps (none in the
-  user's repo: offer to write them), then done-check on diff and claim, or says
-  why not. Stuck: it suggests a stronger `/model`; a subagent hands back.
+  user's repo: offer to write them), then done-check on diff and claim (or says
+  why not). Stuck: it suggests a stronger `/model`; a subagent hands back.
 - A background finish wakes a whole-context turn: run commands under 2 minutes
   in the foreground (else a longer timeout or background), and wait on a
   batch with one background loop.
